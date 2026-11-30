@@ -19,6 +19,7 @@ import { AiCoachCard, GreetingButton, TodayLoads } from '../components/HomeExtra
 import type { DailyBriefState } from '../hooks/useDailyBrief';
 import type { CardioActivityType } from '../data/types';
 import { WeeklyRecapCard } from '../components/WeeklyRecapCard';
+import { StreakPill } from '../components/StreakPill';
 import { refreshBinome, useBinome } from '../hooks/useBinome';
 import { markNudgesSeen, sendNudge } from '../lib/binome';
 import { ProgressRings } from '../components/ProgressRings';
@@ -1174,9 +1175,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
 
         {/* Header */}
         <div style={headerSection}>
+          {/* La date et, juste à côté, la série de séances (voir components/StreakPill.tsx).
+              Sur sa propre ligne : à côté des 5 boutons, un téléphone n'a que ~110 px pour
+              la date, qui passait déjà sur deux lignes avant d'y ajouter la pastille. */}
+          <div className="streak-row" style={{ marginBottom: 8 }}><span className="home-eyebrow">{todayLabel}</span><StreakPill /></div>
           <div style={logoRow}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-              <span className="home-eyebrow">{todayLabel}</span>
               {/* Avec un prénom, le « Bonjour » passe sur sa propre ligne, pleine largeur, sous cette rangée. */}
               {!(firstName && onOpenSummary) && <h1 className="home-title">PPL Tracker</h1>}
               <p className="home-small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeProgram.focusLabel}</p>

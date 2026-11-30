@@ -26,6 +26,7 @@ import { markNudgesSeen, sendNudge } from '../lib/binome';
 import { ProgressRings } from '../components/ProgressRings';
 import { IconActivity, IconBarChart, IconBattery, IconClock, IconClose, IconGauge, IconLightbulb, IconMoon, IconPMark, IconScale, IconSettings, IconSun, IconTarget, IconTrendingUp, IconTrophy, IconUtensils } from '../components/Icons';
 import { GoalNumber } from '../components/GoalNumber';
+import { StreakPill } from '../components/StreakPill';
 import { useScrollTilt } from '../hooks/useScrollTilt';
 
 const CARDIO_TYPES: CardioActivityType[] = ['velo', 'marche', 'course', 'autre'];
@@ -243,6 +244,10 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
   const loadStatus = trainingStatus.status === 'none'
     ? null
     : { level: trainingStatus.status === 'overreaching' ? 'spike' : 'ok', label: `Statut : ${STATUS_LABEL[trainingStatus.status]}`, detail: trainingStatus.detail };
+
+  // La ligne « date + flamme » n'existe que pour la flamme : sans elle (cachée
+  // depuis Profil), l'en-tête redevient celui d'avant.
+  const streakPillEnabled = useWorkoutStore((s) => s.streakPillEnabled);
 
   // ── Effet holographique du titre ─────────────────────────────────────────
   // Le dégradé animé (.titre-irise) bouge déjà tout seul en boucle. On
@@ -973,6 +978,13 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
 
         {/* Header */}
         <div style={headerSection}>
+          {/* La date et la série de séances, comme sur l'accueil Nouveau (voir components/StreakPill.tsx). */}
+          {streakPillEnabled && (
+            <div className="streak-row" style={{ marginBottom: 12 }}>
+              <span className="home-eyebrow">{new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+              <StreakPill />
+            </div>
+          )}
           <div style={logoRow}>
             <div style={{ ...logoBadge, width: iconSizes.logo, height: iconSizes.logo }}><span style={{ display: 'inline-flex', lineHeight: 1 }}><IconPMark size={iconSizes.logo * 0.6} color="#ffffff" /></span></div>
             <div>

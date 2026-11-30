@@ -14,6 +14,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-11-30-serie-seances',
+    title: 'Ta série de séances, en haut de l’accueil',
+    items: [
+      'À côté de la date, une flamme compte tes séances d’affilée. Touche-la pour voir le détail : tes 7 derniers jours, tes gels et ton record.',
+      'Les jours de repos ne cassent rien : jusqu’à 2 jours d’affilée sans séance, la série tient. Au-delà, chaque jour coûte un gel ; sans gel, elle repart à 0.',
+      'Tu gagnes un gel chaque semaine (du lundi au dimanche) où tu atteins ton objectif de séances, 2 au maximum en réserve.',
+      'Dans Profil, la carte « Ta série » : cacher la flamme, choisir 1 à 3 jours de repos permis, ou mettre ta série en pause pendant des vacances ou une blessure.',
+      'Ta série est calculée à partir de ton historique : elle tient déjà compte de tes séances passées.',
+    ],
+  },
+  {
     id: '2026-11-22-accueil-coach-ia',
     title: 'Un accueil plus clair, un coach IA plus rapide',
     items: [

@@ -100,6 +100,27 @@ export const IconFlame: React.FC<IconProps> = ({ size = 18, color = 'currentColo
   </svg>
 );
 
+// Gel de série (voir utils/streak.ts).
+export const IconSnowflake: React.FC<IconProps> = ({ size = 18, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" {...base} stroke={color}>
+    <path d="M2 12h20M12 2v20M20 16l-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4" />
+  </svg>
+);
+
+// Série en pause, et sa relance (voir Profil).
+export const IconPause: React.FC<IconProps> = ({ size = 18, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" {...base} stroke={color}>
+    <rect x="6" y="4" width="4" height="16" rx="1" />
+    <rect x="14" y="4" width="4" height="16" rx="1" />
+  </svg>
+);
+
+export const IconPlay: React.FC<IconProps> = ({ size = 18, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" {...base} stroke={color}>
+    <polygon points="6 3 20 12 6 21 6 3" />
+  </svg>
+);
+
 export const IconDumbbell: React.FC<IconProps> = ({ size = 18, color = 'currentColor' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" {...base} stroke={color}>
     <rect x="1" y="9" width="4" height="6" rx="1.5" />

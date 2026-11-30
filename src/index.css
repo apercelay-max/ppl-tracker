@@ -2261,3 +2261,120 @@ html[data-points="on"] .pr-svg {
 .today-loads li b { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--h-text, var(--text-primary)); }
 .today-loads li b i { font-style: normal; font-weight: 500; color: var(--h-muted, var(--text-muted)); margin-left: 8px; }
 .today-loads-more { margin: 6px 0 0; text-align: left; font-size: 12px; color: var(--h-muted, var(--text-muted)); }
+
+/* ─── Série de séances : pastille de l'accueil et sa fiche (utils/streak.ts) ── */
+/* Orange « flamme » et bleu « gel » fixes, comme dans les applis de série : ils
+   restent lisibles dans les 5 styles et les deux thèmes. */
+.streak-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* L'accueil Classique n'a pas les couleurs --h-* : on retombe sur celles du thème. */
+.streak-row > .home-eyebrow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--h-muted, var(--text-muted)); }
+.streak-pill {
+  --streak: #FF7A1A;
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  height: 24px; padding: 0 9px 0 7px; border-radius: 999px;
+  font-size: 13px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums;
+  color: var(--streak);
+  background: rgba(255, 122, 26, 0.13);
+  border: 1px solid rgba(255, 122, 26, 0.34);
+  cursor: pointer;
+}
+.streak-pill b { font-weight: 800; color: inherit; }
+[data-theme="light"] .streak-pill { --streak: #D4560A; background: rgba(212, 86, 10, 0.10); border-color: rgba(212, 86, 10, 0.30); }
+.streak-pill.is-frozen { --streak: #3FA9F5; background: rgba(63, 169, 245, 0.13); border-color: rgba(63, 169, 245, 0.36); }
+[data-theme="light"] .streak-pill.is-frozen { --streak: #1A78BD; background: rgba(26, 120, 189, 0.10); border-color: rgba(26, 120, 189, 0.30); }
+.streak-pill.is-paused { --streak: #8FA3B8; background: rgba(143, 163, 184, 0.13); border-color: rgba(143, 163, 184, 0.36); }
+[data-theme="light"] .streak-pill.is-paused { --streak: #5B6F84; background: rgba(91, 111, 132, 0.10); border-color: rgba(91, 111, 132, 0.30); }
+/* Pas de série (jamais commencée ou éteinte) : la flamme est grise. */
+.streak-pill.is-none, .streak-pill.is-lost { color: var(--h-muted, var(--text-muted)); background: transparent; border-color: var(--h-line, var(--border-mid)); }
+/* Dernier jour avant de perdre un gel (ou la série) : la pastille respire. */
+.streak-pill.is-at-risk { animation: streakPulse 1.8s ease-in-out infinite; }
+@keyframes streakPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 122, 26, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(255, 122, 26, 0); }
+}
+
+.streak-backdrop {
+  position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.62);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.streak-sheet {
+  width: 100%; max-width: 380px; max-height: 88vh; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 20px 18px 16px; border-radius: 22px;
+  background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-mid);
+}
+/* Le détail (fiche de l'accueil et carte de Profil) : sa couleur suit l'état du jour. */
+.streak-details { --streak-accent: #FF7A1A; display: flex; flex-direction: column; gap: 14px; }
+.streak-details.is-done { --streak-accent: #3DBE7A; }
+.streak-details.is-safe { --streak-accent: var(--text-muted); }
+.streak-details.is-frozen { --streak-accent: #3FA9F5; }
+.streak-details.is-paused { --streak-accent: #8FA3B8; }
+.streak-details.is-lost { --streak-accent: var(--text-dim); }
+.streak-hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.streak-hero-icon {
+  width: 64px; height: 64px; border-radius: 999px; display: grid; place-items: center; color: #FF7A1A;
+  background: radial-gradient(circle, rgba(255, 122, 26, 0.30), rgba(255, 122, 26, 0) 70%);
+}
+.streak-details.is-frozen .streak-hero-icon { color: #3FA9F5; background: radial-gradient(circle, rgba(63, 169, 245, 0.30), rgba(63, 169, 245, 0) 70%); }
+.streak-details.is-paused .streak-hero-icon { color: #8FA3B8; background: radial-gradient(circle, rgba(143, 163, 184, 0.26), rgba(143, 163, 184, 0) 70%); }
+.streak-details.is-none .streak-hero-icon, .streak-details.is-lost .streak-hero-icon { color: var(--text-dim); background: none; }
+.streak-hero b { font-size: 46px; font-weight: 800; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.streak-hero > span:last-child { margin-top: 4px; font-size: 13px; color: var(--text-muted); }
+.streak-status { padding: 10px 12px; border-radius: 14px; background: var(--bg-elevated); border-left: 3px solid var(--streak-accent); }
+.streak-status strong { display: block; font-size: 14px; font-weight: 700; }
+.streak-status p { margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--text-secondary); }
+.streak-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.streak-week span { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.streak-week i {
+  display: grid; place-items: center; width: 28px; height: 28px; margin: 4px auto 0; border-radius: 999px;
+  background: var(--bg-elevated); color: #fff;
+}
+.streak-week .done i { background: #FF7A1A; }
+.streak-week .frozen i { background: #3FA9F5; }
+.streak-week .paused i { background: #8FA3B8; }
+.streak-week .is-today span { color: var(--text-primary); font-weight: 800; }
+.streak-week .is-today i { box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px #FF7A1A; }
+.streak-ice-row { display: flex; align-items: center; gap: 12px; }
+.streak-ice { display: inline-flex; gap: 4px; flex: none; }
+.streak-ice span {
+  width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center;
+  color: var(--text-dim); background: var(--bg-elevated);
+}
+.streak-ice span.on { color: #fff; background: #3FA9F5; }
+.streak-ice-text { min-width: 0; }
+.streak-ice-text b { display: block; font-size: 14px; font-weight: 700; }
+.streak-ice-text p { margin-top: 1px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.streak-record { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+.streak-record svg { flex: none; color: #E8B53D; }
+.streak-record b { color: var(--text-primary); }
+.streak-rule { font-size: 11.5px; line-height: 16px; color: var(--text-muted); }
+.streak-ok {
+  width: 100%; padding: 12px 0; border-radius: 12px; border: none; cursor: pointer;
+  font-size: 14px; font-weight: 700; color: #fff; background: var(--brand-1);
+}
+.streak-hint { font-size: 12px; text-align: center; color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) { .streak-pill.is-at-risk { animation: none; } }
+
+/* Carte « Ta série » de Profil : le détail, puis les réglages. */
+.streak-card {
+  display: flex; flex-direction: column; gap: 16px; padding: 16px; border-radius: 14px;
+  background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-mid);
+}
+.streak-settings { display: flex; flex-direction: column; gap: 16px; padding-top: 16px; border-top: 1px solid var(--border-mid); }
+.streak-setting-row { display: flex; align-items: center; gap: 12px; }
+.streak-setting-title { font-size: 14px; font-weight: 700; color: var(--text-secondary); }
+.streak-setting-sub { margin-top: 2px; font-size: 11.5px; line-height: 15px; color: var(--text-dim); }
+.streak-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.streak-seg button {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px; border-radius: 10px; cursor: pointer;
+  font-size: 13px; font-weight: 700; color: var(--text-secondary); background: var(--bg-elevated); border: 1px solid var(--border);
+}
+.streak-seg button small { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.streak-seg button.on { color: var(--text-primary); background: rgba(255, 122, 26, 0.12); border-color: #FF7A1A; }
+.streak-seg button.on small { color: #FF7A1A; }
+.streak-pause-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 10px; padding: 11px 0;
+  border-radius: 12px; cursor: pointer; font-size: 14px; font-weight: 700;
+  color: var(--text-primary); background: var(--bg-elevated); border: 1px solid var(--border-mid);
+}
+.streak-pause-btn.is-resume { color: #fff; background: #FF7A1A; border-color: #FF7A1A; }

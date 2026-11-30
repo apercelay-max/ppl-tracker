@@ -9,6 +9,7 @@ import { Program } from '../data/programs';
 import { bucketByWeek, computeTonnage } from '../utils/training';
 import { getNextStep, setDoneIn } from '../utils/supersets';
 import type { TrainingProfile } from '../utils/onboardingQuiz';
+import { closeEndedPauses, STREAK_DEFAULT_REST_DAYS, STREAK_REST_DAY_CHOICES, type StreakPause } from '../utils/streak';
 
 const notifSupported = typeof Notification !== 'undefined';
 let notifTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -384,6 +385,14 @@ voiceVerbosity: VoiceVerbosity;
 totalSessionsCompleted: number;
 totalCardioSessions: number;
 bestWeekStreak: number;
+// ─── Série de séances (flamme de l'accueil, voir utils/streak.ts) ────────
+// La série elle-même est recalculée depuis l'historique : seuls ses réglages
+// sont enregistrés (et synchronisés). Les pauses finies sont gardées, car la
+// série est rejouée depuis le début : oublier une pause ferait réapparaître le
+// trou des vacances et casserait la série après coup.
+streakPillEnabled: boolean;
+streakRestDays: number;
+streakPauses: StreakPause[];
 hapticsEnabled: boolean;
 ultraAnimationsEnabled: boolean;
 // Style visuel des effets "Ultra animations" (confettis par défaut, ou
@@ -504,6 +513,10 @@ importHistory: (program: Program, entries: HistoryEntry[]) => { added: number; d
 upsertCustomProgram: (program: Program) => void;
 removeCustomProgram: (id: string) => void;
 setBadgesEnabled: (enabled: boolean) => void;
+setStreakPillEnabled: (enabled: boolean) => void;
+setStreakRestDays: (days: number) => void;
+startStreakPause: () => void;
+endStreakPause: () => void;
 setVoiceCoachEnabled: (enabled: boolean) => void;
 setVoiceRate: (rate: number) => void;
 setVoiceVerbosity: (v: VoiceVerbosity) => void;
@@ -637,6 +650,9 @@ voiceVerbosity: 'court',
 totalSessionsCompleted: 0,
 totalCardioSessions: 0,
 bestWeekStreak: 0,
+streakPillEnabled: true,
+streakRestDays: STREAK_DEFAULT_REST_DAYS,
+streakPauses: [],
 hapticsEnabled: true,
 ultraAnimationsEnabled: false,
 ultraAnimationStyle: 'confetti',
@@ -1372,6 +1388,20 @@ activeProgramId: state.activeProgramId === id ? 'strict-v10' : state.activeProgr
 },
 
 setBadgesEnabled: (enabled) => set({ badgesEnabled: enabled }),
+setStreakPillEnabled: (enabled) => set({ streakPillEnabled: enabled }),
+setStreakRestDays: (days) => set({ streakRestDays: Math.min(3, Math.max(1, Math.round(days))) }),
+// Une seule pause ouverte à la fois : on ferme d'abord celles qu'une séance a
+// déjà terminées (s'entraîner, c'est revenir), et on n'en empile pas une
+// deuxième par-dessus une pause en cours.
+startStreakPause: () => set((state) => {
+const pauses = closeEndedPauses(state.streakPauses, state.history);
+if (pauses.some((p) => p.to === null)) return { streakPauses: pauses };
+// 100 pauses gardées, soit des années de vacances : la liste ne grossit pas sans fin.
+return { streakPauses: [...pauses, { from: Date.now(), to: null }].slice(-100) };
+}),
+endStreakPause: () => set((state) => ({
+streakPauses: closeEndedPauses(state.streakPauses, state.history).map((p) => (p.to === null ? { ...p, to: Date.now() } : p)),
+})),
 setVoiceCoachEnabled: (enabled) => set({ voiceCoachEnabled: enabled }),
 setVoiceRate: (rate) => set({ voiceRate: rate }),
 setVoiceVerbosity: (v) => set({ voiceVerbosity: v }),
@@ -1466,6 +1496,9 @@ voiceVerbosity: state.voiceVerbosity,
 totalSessionsCompleted: state.totalSessionsCompleted,
 totalCardioSessions: state.totalCardioSessions,
 bestWeekStreak: state.bestWeekStreak,
+streakPillEnabled: state.streakPillEnabled,
+streakRestDays: state.streakRestDays,
+streakPauses: state.streakPauses,
 hapticsEnabled: state.hapticsEnabled,
 ultraAnimationsEnabled: state.ultraAnimationsEnabled,
 ultraAnimationStyle: state.ultraAnimationStyle,
@@ -1585,6 +1618,15 @@ const baseGoal = p.weeklySessionGoal ?? current.weeklySessionGoal;
 merged.totalSessionsCompleted = p.totalSessionsCompleted ?? baseHistory.length;
 merged.totalCardioSessions = p.totalCardioSessions ?? baseCardio.length;
 merged.bestWeekStreak = p.bestWeekStreak ?? computeCurrentWeekStreak(baseHistory, baseGoal);
+// Série de séances (30 nov 2026) : réglages absents des anciennes sauvegardes.
+// Les valeurs sont vérifiées, car elles peuvent arriver du cloud.
+merged.streakPillEnabled = p.streakPillEnabled ?? true;
+merged.streakRestDays = typeof p.streakRestDays === 'number' && (STREAK_REST_DAY_CHOICES as readonly number[]).includes(p.streakRestDays)
+? p.streakRestDays
+: STREAK_DEFAULT_REST_DAYS;
+merged.streakPauses = Array.isArray(p.streakPauses)
+? p.streakPauses.filter((x) => !!x && typeof x.from === 'number' && (x.to === null || typeof x.to === 'number'))
+: [];
 // Vibrations — activées par défaut, comme le reste des retours
 // sensoriels (bip, wake lock).
 merged.hapticsEnabled = p.hapticsEnabled ?? true;
