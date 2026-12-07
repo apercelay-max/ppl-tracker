@@ -1,6 +1,7 @@
 import type { CardioEntry, HistoryEntry } from '../data/types';
 import { isPerformedSet } from './weight';
 import { getMuscleRecoverySummary } from './training';
+import { t } from '../i18n';
 
 // ─── Statut d'entraînement (dans l'esprit de celui des montres Garmin) ──────
 //
@@ -190,33 +191,33 @@ export const computeTrainingStatus = (
 
   const span = first === null ? 0 : (now - first) / DAY_MS;
   if (history.length < THRESHOLDS.minSessions || span < THRESHOLDS.minSpanDays) {
-    return make('none', "Il faut au moins deux semaines et quelques séances pour établir un statut. Continue, il apparaîtra tout seul.");
+    return make('none', t("Il faut au moins deux semaines et quelques séances pour établir un statut. Continue, il apparaîtra tout seul."));
   }
   if (daysSinceLast !== null && daysSinceLast >= THRESHOLDS.detrainingDays) {
-    return make('detraining', `Aucune activité depuis ${daysSinceLast} jours : la forme commence à retomber. Une séance, même courte, relance la machine.`);
+    return make('detraining', t('Aucune activité depuis {n} jours : la forme commence à retomber. Une séance, même courte, relance la machine.', { n: daysSinceLast }));
   }
   if (ratio === null) {
-    return make('none', "Pas assez d'activité sur les 4 dernières semaines pour comparer ta charge.");
+    return make('none', t("Pas assez d'activité sur les 4 dernières semaines pour comparer ta charge."));
   }
 
-  const trendTxt = changePct === null ? '' : ` (force ${changePct > 0 ? '+' : ''}${changePct} %)`;
+  const trendTxt = changePct === null ? '' : ` (${t('force {p} %', { p: `${changePct > 0 ? '+' : ''}${changePct}` })})`;
   if (ratio > THRESHOLDS.ratioVeryHighFrom) {
     return trend === 'down'
-      ? make('overreaching', `Charge très supérieure à ta moyenne et force en baisse${trendTxt} : le corps ne suit plus. Allège quelques jours.`)
-      : make('productive', `Charge très supérieure à ta moyenne${trendTxt}, mais tu progresses encore. Surveille la fatigue : ça ne peut pas durer.`);
+      ? make('overreaching', t('Charge très supérieure à ta moyenne et force en baisse{tr} : le corps ne suit plus. Allège quelques jours.', { tr: trendTxt }))
+      : make('productive', t('Charge très supérieure à ta moyenne{tr}, mais tu progresses encore. Surveille la fatigue : ça ne peut pas durer.', { tr: trendTxt }));
   }
   if (ratio < THRESHOLDS.ratioLow) {
-    if (trend === 'up') return make('peaking', `Charge en baisse et force en hausse${trendTxt} : tu es frais et fort, bon moment pour tenter des records.`);
+    if (trend === 'up') return make('peaking', t('Charge en baisse et force en hausse{tr} : tu es frais et fort, bon moment pour tenter des records.', { tr: trendTxt }));
     if (trend === 'down' && daysSinceLast !== null && daysSinceLast >= 7) {
-      return make('detraining', `Très peu de charge cette semaine et force en baisse${trendTxt}. Reprends progressivement.`);
+      return make('detraining', t('Très peu de charge cette semaine et force en baisse{tr}. Reprends progressivement.', { tr: trendTxt }));
     }
-    return make('recovery', "Charge légère cette semaine : le corps a bien récupéré. Tu peux relancer une séance dès que l'envie est là.");
+    return make('recovery', t("Charge légère cette semaine : le corps a bien récupéré. Tu peux relancer une séance dès que l'envie est là."));
   }
-  if (trend === 'up') return make('productive', `Charge adaptée et force en hausse${trendTxt} : ton entraînement porte ses fruits.`);
-  if (trend === 'down') return make('unproductive', `Charge normale mais force en baisse${trendTxt} : sommeil, nutrition ou volume à revoir.`);
+  if (trend === 'up') return make('productive', t('Charge adaptée et force en hausse{tr} : ton entraînement porte ses fruits.', { tr: trendTxt }));
+  if (trend === 'down') return make('unproductive', t('Charge normale mais force en baisse{tr} : sommeil, nutrition ou volume à revoir.', { tr: trendTxt }));
   return make('maintaining', trend === 'unknown'
-    ? "Charge régulière. La tendance de force n'est pas encore lisible (il faut les mêmes exercices sur plusieurs semaines)."
-    : "Charge régulière et force stable : tu entretiens tes acquis. Pour progresser, augmente un peu la charge ou le volume.");
+    ? t("Charge régulière. La tendance de force n'est pas encore lisible (il faut les mêmes exercices sur plusieurs semaines).")
+    : t('Charge régulière et force stable : tu entretiens tes acquis. Pour progresser, augmente un peu la charge ou le volume.'));
 };
 
 // ── Aptitude à l'entraînement (état de forme du jour) ───────────────────────

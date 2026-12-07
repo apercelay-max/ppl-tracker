@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../i18n';
 
 interface SessionRestBigProps {
   secondsLeft: number;
@@ -27,10 +28,10 @@ export const SessionRestBig: React.FC<SessionRestBigProps> = ({
   return (
     <div style={scrollArea}>
       <div style={inner}>
-        <p style={screenTitle}>REPOS EN COURS</p>
+        <p style={screenTitle}>{t('REPOS EN COURS')}</p>
         <div style={{ ...timeCard, borderColor: accentColor + '55' }}>
           <p key={final ? `f${secondsLeft}` : finished ? 'go' : 'run'} className={final ? 'rest-final' : finished ? 'rest-go' : undefined} style={{ ...bigTime, color: accentColor }}>{finished ? '0:00' : formattedTime}</p>
-          <p style={nextLabelStyle}>{isPaused ? 'En pause' : finished ? 'On repart !' : (nextLabel ?? 'Repos')}</p>
+          <p style={nextLabelStyle}>{isPaused ? t('En pause') : finished ? t('On repart !') : (nextLabel ?? t('Repos'))}</p>
           <div style={track}>
             <div style={{ ...fillBar, width: fillPct + '%', background: accentColor }} />
           </div>
@@ -46,11 +47,11 @@ export const SessionRestBig: React.FC<SessionRestBigProps> = ({
             onClick={onSkip}
             style={{ ...skipBtnBig, ...(finished ? skipBtnBigReady : {}) }}
           >
-            {finished ? 'Continuer' : 'Passer le repos'}
+            {finished ? t('Continuer') : t('Passer le repos')}
           </button>
           <button onClick={onAdd} style={sideBtn}>+30s</button>
         </div>
-        <button onClick={onTogglePause} style={pauseBtnBig}>{isPaused ? '▶ Reprendre' : '⏸ Mettre en pause'}</button>
+        <button onClick={onTogglePause} style={pauseBtnBig}>{isPaused ? t('▶ Reprendre') : t('⏸ Mettre en pause')}</button>
       </div>
     </div>
   );

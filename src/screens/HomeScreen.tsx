@@ -25,6 +25,7 @@ import { useFlip } from '../hooks/useFlip';
 import { useScrollTilt } from '../hooks/useScrollTilt';
 import { GoalNumber } from '../components/GoalNumber';
 import { formatReps, sentenceCase, shortExerciseName } from '../utils/homeProgram';
+import { dateLocale, t, useLang } from '../i18n';
 
 const CARDIO_TYPES: CardioActivityType[] = ['velo', 'marche', 'course', 'autre'];
 
@@ -33,10 +34,10 @@ const CARDIO_TYPES: CardioActivityType[] = ['velo', 'marche', 'course', 'autre']
 const formatRelativeDate = (ts: number): string => {
   // Jours calendaires (et non tranches de 24 h) : une séance d'hier 21 h n'est pas « aujourd'hui ».
   const diffDays = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86400000);
-  if (diffDays <= 0) return "Aujourd'hui";
-  if (diffDays === 1) return 'Hier';
-  if (diffDays < 7) return `Il y a ${diffDays} j`;
-  return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  if (diffDays <= 0) return t("Aujourd'hui");
+  if (diffDays === 1) return t('Hier');
+  if (diffDays < 7) return t('Il y a {n} j', { n: diffDays });
+  return new Date(ts).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' });
 };
 
 // Petit sparkline SVG normalisé (poids du corps, progression d'exercice) —
@@ -237,17 +238,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     return () => { mq.removeEventListener('change', onChange); window.removeEventListener('resize', onChange); };
   }, []);
 
-  const todayLabel = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const todayLabel = new Date().toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' });
 
   // ── Charge d'entraînement (alerte pic de charge) ─────────────────────────
   // Compare la charge de la semaine en cours à la moyenne des semaines
   // précédentes — voir computeLoadStatus (utils/training.ts). Renvoie null
   // si pas assez de données plutôt que d'inventer un statut.
   // Même statut que le Dashboard (voir utils/trainingStatus.ts), pas de carte à part.
-  const trainingStatus = React.useMemo(() => computeTrainingStatus(history, cardioHistory), [history, cardioHistory]);
+  // La langue fait partie des dépendances : le détail du statut est une phrase traduite.
+  const lang = useLang();
+  const trainingStatus = React.useMemo(() => computeTrainingStatus(history, cardioHistory), [history, cardioHistory, lang]);
   const loadStatus = trainingStatus.status === 'none'
     ? null
-    : { level: trainingStatus.status === 'overreaching' ? 'spike' : 'ok', label: `Statut : ${STATUS_LABEL[trainingStatus.status]}`, detail: trainingStatus.detail };
+    : { level: trainingStatus.status === 'overreaching' ? 'spike' : 'ok', label: t('Statut : {s}', { s: t(STATUS_LABEL[trainingStatus.status]) }), detail: trainingStatus.detail };
 
   const cycleColor = blockColor('cycle', 'var(--brand-1)');
   // Le suivi "semaine / RIR / objectif" (mésocycle 11 semaines) est propre
@@ -261,7 +264,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     <div key="cycle" className="glass-card" style={{ ...weekCard, ...(homeSectionColors.cycle ? { borderLeft: `3px solid ${cycleColor}` } : {}) }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <div>
-          <p style={sectionLabel}>CYCLE EN COURS</p>
+          <p style={sectionLabel}>{t('CYCLE EN COURS')}</p>
           <p style={{ color: 'var(--text-secondary)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>{weekData.phase}</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -270,15 +273,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
               className="week-btn"
               style={{ ...weekBtn, width: 'auto', padding: '0 8px', fontSize: 11, fontWeight: 700 }}
               onClick={() => setCurrentWeek(homeWeekBaseline)}
-              title="Revenir à la semaine en cours"
+              title={t('Revenir à la semaine en cours')}
             >
-              ↺ Sem. {homeWeekBaseline}
+              ↺ {t('Sem.')} {homeWeekBaseline}
             </button>
           )}
           <div className="glass-tile" style={weekSelectorRow}>
             <button className="week-btn" style={weekBtn} onClick={() => setCurrentWeek(currentWeek - 1)} disabled={currentWeek <= 1}>‹</button>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0, minWidth: 28 }}>
-              <span style={{ color: 'var(--text-muted)', fontSize: 9, fontWeight: 700, letterSpacing: 1 }}>SEM.</span>
+              <span style={{ color: 'var(--text-muted)', fontSize: 9, fontWeight: 700, letterSpacing: 1 }}>{t('SEM.')}</span>
               <span style={{ color: 'var(--text-primary)', fontWeight: 800, fontSize: 18, lineHeight: '1' }}>{currentWeek}</span>
             </div>
             <button className="week-btn" style={weekBtn} onClick={() => setCurrentWeek(currentWeek + 1)} disabled={currentWeek >= MESOCYCLE_WEEKS}>›</button>
@@ -292,11 +295,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: -0.5, color: '#4CAF50' }}>{weekData.rir.replace('RIR ', '')}</span>
         </div>
         <div className="glass-tile" style={weekMetric}>
-          <span style={weekMetricLabel}>REPOS</span>
+          <span style={weekMetricLabel}>{t('REPOS')}</span>
           <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: -0.5, color: cycleColor }}>3:00</span>
         </div>
         <div className="glass-tile" style={{ ...weekMetric, flex: 2 }}>
-          <span style={weekMetricLabel}>OBJECTIF</span>
+          <span style={weekMetricLabel}>{t('OBJECTIF')}</span>
           <span style={{ color: 'var(--text-muted)', fontSize: 11, lineHeight: '14px' }}>{weekData.objective}</span>
         </div>
       </div>
@@ -311,13 +314,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           }} />
         ))}
       </div>
-      <p style={{ color: 'var(--text-micro)', fontSize: 10 }}>Semaine {currentWeek} / {MESOCYCLE_WEEKS} · {Math.round(cycleProgress)}% du cycle</p>
+      <p style={{ color: 'var(--text-micro)', fontSize: 10 }}>{t('Semaine {w} / {n} · {p}% du cycle', { w: currentWeek, n: MESOCYCLE_WEEKS, p: Math.round(cycleProgress) })}</p>
     </div>
   );
 
   const seancesSection = (
     <div key="seances" className="home-seances">
-      <p style={{ ...sectionLabel, marginBottom: 10 }}>SÉANCES</p>
+      <p style={{ ...sectionLabel, marginBottom: 10 }}>{t('SÉANCES')}</p>
       <div className="home-seances-list">
         {activeProgram.workouts.map((workout, idx) => {
           const accent = activeProgram.dayAccents[workout.id] ?? FALLBACK_ACCENT;
@@ -337,7 +340,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                 borderRight: `1px solid ${accent}22`,
               }}>
                 <span style={{ color: accent, fontSize: 10, fontWeight: 800, letterSpacing: 1.5 }}>{typeLabel}</span>
-                <span style={{ color: `${accent}60`, fontSize: 11, fontWeight: 700 }}>J{workout.dayNumber}</span>
+                <span style={{ color: `${accent}60`, fontSize: 11, fontWeight: 700 }}>{t('J{n}', { n: workout.dayNumber })}</span>
               </div>
               <div style={{ flex: 1, padding: '14px 14px', textAlign: 'left' }}>
                 <p style={{ color: 'var(--h-text)', fontFamily: 'var(--h-cond)', fontSize: 24, fontWeight: 700, lineHeight: 1, textTransform: 'uppercase', marginBottom: 5 }}>{workout.name}</p>
@@ -348,13 +351,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                       background: 'rgba(76,175,80,0.12)', border: '1px solid rgba(76,175,80,0.3)',
                       borderRadius: 6, padding: '2px 8px',
                       color: '#4CAF50', fontSize: 10, fontWeight: 700,
-                    }}>✓ Fait ce cycle</span>
+                    }}>✓ {t('Fait ce cycle')}</span>
                   ) : (
                     <span style={{
                       background: `${accent}15`, border: `1px solid ${accent}25`,
                       borderRadius: 6, padding: '2px 8px',
                       color: accent, fontSize: 10, fontWeight: 700,
-                    }}>{workout.exercises.length} exercices</span>
+                    }}>{t('{n} exercices', { n: workout.exercises.length })}</span>
                   )}
                   <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{workout.estimatedDuration}</span>
                 </div>
@@ -381,7 +384,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       <div key="coach" className="glass-card home-card" style={homeSectionColors.coach ? { borderColor: homeSectionColors.coach } : undefined}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <span className="home-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <IconLightbulb size={13} />Le coach
+            <IconLightbulb size={13} />{t('Le coach')}
           </span>
           <span style={{ width: 8, height: 8, borderRadius: 4, background: tone.color, flexShrink: 0 }} aria-hidden="true" />
         </div>
@@ -406,7 +409,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const justTrained = lastSessionEndedAt > 0 && Date.now() - lastSessionEndedAt < NUTRITION_WINDOW_MS;
   const nutritionSection = homeSections.nutrition && (
     <div key="nutrition" className="glass-card glass-gold" style={{ ...nutritionCard, ...(homeSectionColors.nutrition ? { borderLeft: `3px solid ${homeSectionColors.nutrition}` } : {}) }}>
-      <p style={{ color: 'var(--text-gold-label)', fontSize: 11, fontWeight: 700, marginBottom: 6 }}><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconUtensils size={13} /></span>Nutrition post-training</p>
+      <p style={{ color: 'var(--text-gold-label)', fontSize: 11, fontWeight: 700, marginBottom: 6 }}><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconUtensils size={13} /></span>{t('Nutrition post-training')}</p>
       <p style={{ color: 'var(--text-gold-body)', fontSize: 12, lineHeight: '18px' }}>{nutritionAdvice.main}</p>
       <p style={{ color: 'var(--text-gold-body)', fontSize: 12, lineHeight: '18px', marginTop: 6, opacity: 0.82 }}>{nutritionAdvice.secondary}</p>
     </div>
@@ -420,19 +423,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     return (
       <div key="muscleAlert" className="glass-card" style={{ ...muscleAlertCard, ...(homeSectionColors.muscleAlert ? { borderLeft: `3px solid ${homeSectionColors.muscleAlert}` } : {}) }}>
         <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, marginBottom: statuses.length ? 8 : 0 }}>
-          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconTarget size={13} /></span>Groupes musculaires
+          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconTarget size={13} /></span>{t('Groupes musculaires')}
         </p>
         {statuses.length === 0 ? (
           <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: '17px' }}>
-            Tout est à jour, aucun groupe musculaire délaissé. 👍
+            {t('Tout est à jour, aucun groupe musculaire délaissé.')} 👍
           </p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {statuses.map((s) => (
               <div key={s.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{s.group}</span>
+                <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t(s.group)}</span>
                 <span style={{ color: homeSectionColors.muscleAlert ?? '#f5a623', fontSize: 12, fontWeight: 700 }}>
-                  {s.daysSince === null ? 'jamais travaillé' : `${s.daysSince} j`}
+                  {s.daysSince === null ? t('jamais travaillé') : t('{n} j', { n: s.daysSince })}
                 </span>
               </div>
             ))}
@@ -451,9 +454,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       borderRadius: 18, padding: 16,
       ...(homeSectionColors.supersetRule ? { borderLeft: `3px solid ${homeSectionColors.supersetRule}` } : {}),
     }}>
-      <p style={{ color: 'var(--text-ss-label)', fontSize: 12, fontWeight: 700, marginBottom: 5 }}>⟳ Règle Superset</p>
+      <p style={{ color: 'var(--text-ss-label)', fontSize: 12, fontWeight: 700, marginBottom: 5 }}>⟳ {t('Règle Superset')}</p>
       <p style={{ color: 'var(--text-ss-body)', fontSize: 12, lineHeight: '17px' }}>
-        Enchaîne les deux exercices SS sans repos. Le minuteur de 3 min démarre uniquement après la paire. Push A & B uniquement.
+        {t('Enchaîne les deux exercices SS sans repos. Le minuteur de 3 min démarre uniquement après la paire. Push A & B uniquement.')}
       </p>
     </div>
   );
@@ -462,39 +465,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const cardioSection = homeSections.cardio && (
     <div key="cardio" className="glass-card" style={{ ...cardioCard, ...(homeSectionColors.cardio ? { borderLeft: `3px solid ${cardioColor}` } : {}) }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: cardioFormOpen || cardioHistory.length ? 10 : 0 }}>
-        <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700 }}><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconActivity size={13} /></span>Cardio</p>
+        <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700 }}><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconActivity size={13} /></span>{t('Cardio')}</p>
         {!cardioFormOpen && (
-          <button onClick={() => setCardioFormOpen(true)} style={{ ...cardioAddBtn, color: cardioColor }}>+ Ajouter</button>
+          <button onClick={() => setCardioFormOpen(true)} style={{ ...cardioAddBtn, color: cardioColor }}>+ {t('Ajouter')}</button>
         )}
       </div>
 
       {cardioFormOpen && (
         <div style={{ marginBottom: 12 }}>
           <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-            {CARDIO_TYPES.map((t) => (
+            {CARDIO_TYPES.map((ct) => (
               <button
-                key={t}
-                onClick={() => setCardioType(t)}
+                key={ct}
+                onClick={() => setCardioType(ct)}
                 style={{
                   ...cardioTypeBtn,
-                  background: cardioType === t ? cardioColor : 'var(--bg-elevated)',
-                  color: cardioType === t ? '#fff' : 'var(--text-muted)',
+                  background: cardioType === ct ? cardioColor : 'var(--bg-elevated)',
+                  color: cardioType === ct ? '#fff' : 'var(--text-muted)',
                 }}
               >
-                <span style={{ display: 'inline-flex' }}><DataIcon name={CARDIO_TYPE_LABELS[t].icon} size={15} /></span>
-                <span style={{ fontSize: 9, fontWeight: 700 }}>{CARDIO_TYPE_LABELS[t].label}</span>
+                <span style={{ display: 'inline-flex' }}><DataIcon name={CARDIO_TYPE_LABELS[ct].icon} size={15} /></span>
+                <span style={{ fontSize: 9, fontWeight: 700 }}>{t(CARDIO_TYPE_LABELS[ct].label)}</span>
               </button>
             ))}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: 12, flex: 1 }}>Durée</span>
+            <span style={{ color: 'var(--text-muted)', fontSize: 12, flex: 1 }}>{t('Durée')}</span>
             <button onClick={() => setCardioDuration((d) => Math.max(5, d - 5))} style={cardioStepBtn}>−</button>
             <span style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 800, width: 56, textAlign: 'center' }}>{cardioDuration} min</span>
             <button onClick={() => setCardioDuration((d) => Math.min(240, d + 5))} style={cardioStepBtn}>+</button>
           </div>
 
-          <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 6 }}>Ressenti (facultatif)</p>
+          <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 6 }}>{t('Ressenti (facultatif)')}</p>
           <div style={{ display: 'flex', gap: 4, marginBottom: 12 }}>
             {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
               <button
@@ -510,8 +513,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           </div>
 
           <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={handleAddCardio} style={{ ...cardioValidateBtn, background: `linear-gradient(135deg, ${cardioColor}, var(--brand-2))` }}>Enregistrer</button>
-            <button onClick={() => setCardioFormOpen(false)} style={cardioCancelBtn}>Annuler</button>
+            <button onClick={handleAddCardio} style={{ ...cardioValidateBtn, background: `linear-gradient(135deg, ${cardioColor}, var(--brand-2))` }}>{t('Enregistrer')}</button>
+            <button onClick={() => setCardioFormOpen(false)} style={cardioCancelBtn}>{t('Annuler')}</button>
           </div>
         </div>
       )}
@@ -520,7 +523,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         <div key={entry.id} style={cardioRow}>
           <span style={{ display: 'inline-flex', color: 'var(--text-muted)' }}><DataIcon name={CARDIO_TYPE_LABELS[entry.type].icon} size={16} /></span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700 }}>{CARDIO_TYPE_LABELS[entry.type].label}</p>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700 }}>{t(CARDIO_TYPE_LABELS[entry.type].label)}</p>
             <p style={{ color: 'var(--text-dim)', fontSize: 11 }}>
               {formatRelativeDate(entry.date)} · {entry.durationMin} min · {entry.calories} kcal{entry.rpe ? ` · RPE ${entry.rpe}` : ''}
             </p>
@@ -562,12 +565,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       if (!res.ok) { setNudgeMsg(res.message); return; }
       if (!res.data.sent) {
         const h = Math.max(1, Math.ceil((new Date(res.data.nextAllowedAt).getTime() - Date.now()) / 3600000));
-        setNudgeMsg(`Déjà relancé. Prochaine relance possible dans ${h} h.`);
+        setNudgeMsg(t('Déjà relancé. Prochaine relance possible dans {h} h.', { h }));
         return;
       }
       setNudgeMsg(res.data.push === 'envoye'
-        ? `Relance envoyée à ${p.nom}.`
-        : `Relance enregistrée — ${p.nom} la verra en ouvrant l'app.`);
+        ? t('Relance envoyée à {nom}.', { nom: p.nom })
+        : t("Relance enregistrée — {nom} la verra en ouvrant l'app.", { nom: p.nom }));
       void refreshBinome();
     };
 
@@ -575,7 +578,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       <div className="glass-card" style={{ ...weeklyGoalCard, marginTop: 0, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
         {nudgedBy && (
           <button onClick={() => setNudgedBy(null)} style={nudgeBanner}>
-            <span style={{ flex: 1, textAlign: 'left' }}>{nudgedBy} te met un coup de pied. C'est l'heure d'aller à la salle.</span>
+            <span style={{ flex: 1, textAlign: 'left' }}>{t("{nom} te met un coup de pied. C'est l'heure d'aller à la salle.", { nom: nudgedBy })}</span>
             <IconClose size={13} />
           </button>
         )}
@@ -593,21 +596,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           <div style={{ flex: 1, minWidth: 0 }}>
             <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 800 }}>
               {p.nom} · {p.semaine} / {p.objectif}{' '}
-              <span style={{ fontWeight: 500, color: 'var(--text-muted)', fontSize: 12 }}>cette semaine</span>
+              <span style={{ fontWeight: 500, color: 'var(--text-muted)', fontSize: 12 }}>{t('cette semaine')}</span>
             </p>
             <p style={{ color: inactive ? '#f5a623' : 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>
               {inactive
-                ? `Rien depuis 3 semaines — tu peux changer de binôme dans les Réglages.`
-                : last ? `Dernière séance : ${formatRelativeDate(last).toLowerCase()}` : 'Pas encore de séance partagée'}
+                ? t('Rien depuis 3 semaines — tu peux changer de binôme dans les Réglages.')
+                : last ? t('Dernière séance : {d}', { d: formatRelativeDate(last).toLowerCase() }) : t('Pas encore de séance partagée')}
             </p>
           </div>
           <button
             onClick={handleNudge}
             disabled={nudging || !canNudge}
             style={{ ...nudgeBtn, opacity: nudging || !canNudge ? 0.5 : 1 }}
-            title={canNudge ? `Relancer ${p.nom}` : `Prochaine relance dans ${cooldownH} h`}
+            title={canNudge ? t('Relancer {nom}', { nom: p.nom }) : t('Prochaine relance dans {h} h', { h: cooldownH })}
           >
-            {nudging ? '…' : canNudge ? 'Relancer' : `${cooldownH} h`}
+            {nudging ? '…' : canNudge ? t('Relancer') : `${cooldownH} h`}
           </button>
         </div>
         {nudgeMsg && <p style={{ color: 'var(--text-dim)', fontSize: 11 }}>{nudgeMsg}</p>}
@@ -620,10 +623,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   // binôme se gère dans Réglages → « Données & compte ».
   const binomeInviteCard = binome?.connecte && !binome.en_binome && (
     <div className="glass-card home-card">
-      <span className="home-eyebrow">Binôme</span>
-      <p style={{ color: 'var(--h-text)', fontSize: 14, fontWeight: 700 }}>S'entraîner avec un pote</p>
-      <p className="home-small">Voyez vos semaines côte à côte et relancez-vous quand l'un lâche.</p>
-      <button onClick={() => (onOpenSettingsCategory ? onOpenSettingsCategory('donnees') : onOpenSettings())} style={nudgeBtn}>Inviter un pote</button>
+      <span className="home-eyebrow">{t('Binôme')}</span>
+      <p style={{ color: 'var(--h-text)', fontSize: 14, fontWeight: 700 }}>{t("S'entraîner avec un pote")}</p>
+      <p className="home-small">{t("Voyez vos semaines côte à côte et relancez-vous quand l'un lâche.")}</p>
+      <button onClick={() => (onOpenSettingsCategory ? onOpenSettingsCategory('donnees') : onOpenSettings())} style={nudgeBtn}>{t('Inviter un pote')}</button>
     </div>
   );
 
@@ -646,8 +649,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       const dayEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
       return {
         key: dayStart,
-        label: d.toLocaleDateString('fr-FR', { weekday: 'narrow' }),
-        name: d.toLocaleDateString('fr-FR', { weekday: 'long' }),
+        label: d.toLocaleDateString(dateLocale(), { weekday: 'narrow' }),
+        name: d.toLocaleDateString(dateLocale(), { weekday: 'long' }),
         done: history.some((e) => e.date >= dayStart && e.date < dayEnd),
         today: i === 6,
       };
@@ -655,20 +658,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     return (
       <div key="weeklyGoal" className="home-stack">
       <div className="glass-card home-card" style={homeSectionColors.weeklyGoal ? { borderColor: goalColor } : undefined}>
-        <span className="home-eyebrow">Semaine</span>
+        <span className="home-eyebrow">{t('Semaine')}</span>
         <div className="home-big">
           <GoalNumber value={sessionsThisWeek} reached={goalReached} style={{ color: goalReached ? 'var(--h-good)' : 'var(--h-text)' }} />
-          <i>/ {weeklySessionGoal} séances</i>
+          <i>/ {t('{n} séances', { n: weeklySessionGoal })}</i>
         </div>
         <div className="home-days" style={homeSectionColors.weeklyGoal ? { ['--brand-1' as string]: homeSectionColors.weeklyGoal } : undefined}>
           {days.map((d) => (
-            <div key={d.key} className={`${d.done ? 'done' : ''} ${d.today ? 'today' : ''}`} title={`${d.name}${d.done ? ' : séance faite' : ''}`}>
+            <div key={d.key} className={`${d.done ? 'done' : ''} ${d.today ? 'today' : ''}`} title={`${d.name}${d.done ? t(' : séance faite') : ''}`}>
               <i /><span>{d.label}</span>
             </div>
           ))}
         </div>
         <p className="home-small" style={goalReached ? { color: 'var(--h-good)' } : undefined}>
-          {goalReached ? 'Objectif atteint' : `Encore ${weeklySessionGoal - sessionsThisWeek} pour l'objectif`}
+          {goalReached ? t('Objectif atteint') : t("Encore {n} pour l'objectif", { n: weeklySessionGoal - sessionsThisWeek })}
         </p>
       </div>
       <WeeklyRecapCard history={history} weeklySessionGoal={weeklySessionGoal} />
@@ -687,8 +690,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const nextColor = blockColor('nextSession', 'var(--brand-1)');
   const splitGroups = (groups: string) => groups.split(/\s*[/,·+]\s*/).map((g) => g.trim()).filter(Boolean);
   const lastSessionLine = lastEntry
-    ? `Dernière séance : ${formatRelativeDate(lastEntry.date).toLowerCase()}${getWorkout(lastEntry.dayId)?.name ? ` · ${getWorkout(lastEntry.dayId)?.name}` : ''}`
-    : 'Ce sera ta première séance';
+    ? `${t('Dernière séance : {d}', { d: formatRelativeDate(lastEntry.date).toLowerCase() })}${getWorkout(lastEntry.dayId)?.name ? ` · ${getWorkout(lastEntry.dayId)?.name}` : ''}`
+    : t('Ce sera ta première séance');
   const playIcon = <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5Z" /></svg>;
 
   // Sur grand écran la séance montre aussi son programme (la place est là) ;
@@ -696,46 +699,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const showProgram = isWide && !homeEditMode;
 
   const nextSessionSection = homeSections.nextSession && !resumeWorkout && nextWorkout && (
-    <section key="nextSession" className="glass-card home-hero" aria-label="Prochaine séance">
+    <section key="nextSession" className="glass-card home-hero" aria-label={t('Prochaine séance')}>
       {/* Sur téléphone ce conteneur disparaît de la mise en page (display: contents) : la carte garde ses deux blocs, comme avant. */}
       <div className="home-hero-left">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="home-hero-head">
             <span className="home-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--h-text2)' }}>
               <span style={{ width: 8, height: 8, borderRadius: 4, background: dayAccent }} aria-hidden="true" />
-              Prochaine séance
+              {t('Prochaine séance')}
             </span>
-            <span className="home-small">{[activeProgram.dayTypeLabels[nextWorkout.id], `J${nextWorkout.dayNumber}`].filter(Boolean).join(' · ')}</span>
+            <span className="home-small">{[activeProgram.dayTypeLabels[nextWorkout.id], t('J{n}', { n: nextWorkout.dayNumber })].filter(Boolean).join(' · ')}</span>
           </div>
           <h2 className="home-hero-title">{nextWorkout.name}</h2>
           <div className="home-chips">
-            {splitGroups(nextWorkout.muscleGroups).map((g) => <span key={g}>{g}</span>)}
+            {splitGroups(nextWorkout.muscleGroups).map((g) => <span key={g}>{t(g)}</span>)}
           </div>
-          <p className="home-small">{nextWorkout.exercises.length} exercices{nextWorkout.estimatedDuration ? ` · ${nextWorkout.estimatedDuration}` : ''}</p>
+          <p className="home-small">{t('{n} exercices', { n: nextWorkout.exercises.length })}{nextWorkout.estimatedDuration ? ` · ${nextWorkout.estimatedDuration}` : ''}</p>
         </div>
         <div className="home-hero-foot">
           <button className="home-start" style={homeSectionColors.nextSession ? { background: nextColor } : undefined} onClick={() => onSelectDay(nextWorkout.id)}>
-            {playIcon}{isSport ? 'GO' : 'Commencer la séance'}
+            {playIcon}{isSport ? 'GO' : t('Commencer la séance')}
           </button>
           <span className="home-hero-last">{lastSessionLine}</span>
         </div>
       </div>
       {showProgram && nextWorkout.exercises.length > 0 && (
         <div className="home-prog">
-          <span className="home-eyebrow">Au programme</span>
+          <span className="home-eyebrow">{t('Au programme')}</span>
           <ol>
             {nextWorkout.exercises.slice(0, PROGRAM_PREVIEW_MAX).map((ex, i) => (
               <li key={ex.id}>
                 <b>{String(i + 1).padStart(2, '0')}</b>
                 <div>
                   <p>{shortExerciseName(ex.name)}</p>
-                  <span><em>{ex.sets} × {formatReps(ex.targetReps)}</em>{ex.muscleGroup ? ` · ${sentenceCase(ex.muscleGroup)}` : ''}</span>
+                  <span><em>{ex.sets} × {formatReps(ex.targetReps)}</em>{ex.muscleGroup ? ` · ${t(sentenceCase(ex.muscleGroup))}` : ''}</span>
                 </div>
               </li>
             ))}
           </ol>
           {nextWorkout.exercises.length > PROGRAM_PREVIEW_MAX && (
-            <span className="home-small">+ {nextWorkout.exercises.length - PROGRAM_PREVIEW_MAX} autres exercices</span>
+            <span className="home-small">+ {t('{n} autres exercices', { n: nextWorkout.exercises.length - PROGRAM_PREVIEW_MAX })}</span>
           )}
         </div>
       )}
@@ -752,7 +755,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     return (
       <div key="lastSession" className="glass-card" style={{ ...cardioCard, ...(homeSectionColors.lastSession ? { borderLeft: `3px solid ${homeSectionColors.lastSession}` } : {}) }}>
         <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, marginBottom: 10 }}>
-          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconClock size={13} /></span>Séance précédente
+          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconClock size={13} /></span>{t('Séance précédente')}
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
           <div style={{ width: 6, alignSelf: 'stretch', borderRadius: 3, background: accent, flexShrink: 0 }} />
@@ -762,9 +765,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <div className="glass-tile" style={statTile}><span style={statTileLabel}>DURÉE</span><span style={statTileValue}>{durationMin} min</span></div>
-          <div className="glass-tile" style={statTile}><span style={statTileLabel}>TONNAGE</span><span style={statTileValue}>{tonnage.toLocaleString('fr-FR')} kg</span></div>
-          <div className="glass-tile" style={statTile}><span style={statTileLabel}>SÉRIES</span><span style={statTileValue}>{setsCount}</span></div>
+          <div className="glass-tile" style={statTile}><span style={statTileLabel}>{t('DURÉE')}</span><span style={statTileValue}>{durationMin} min</span></div>
+          <div className="glass-tile" style={statTile}><span style={statTileLabel}>TONNAGE</span><span style={statTileValue}>{tonnage.toLocaleString(dateLocale())} kg</span></div>
+          <div className="glass-tile" style={statTile}><span style={statTileLabel}>{t('SÉRIES')}</span><span style={statTileValue}>{setsCount}</span></div>
         </div>
       </div>
     );
@@ -780,12 +783,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     return (
       <div key="weeklyStats" className="glass-card" style={{ ...cardioCard, ...(homeSectionColors.weeklyStats ? { borderLeft: `3px solid ${homeSectionColors.weeklyStats}` } : {}) }}>
         <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, marginBottom: 10 }}>
-          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconBarChart size={13} /></span>Stats de la semaine
+          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconBarChart size={13} /></span>{t('Stats de la semaine')}
         </p>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
           <div>
-            <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>Tonnage cette semaine</p>
-            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{thisWeek.tonnage.toLocaleString('fr-FR')} kg</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>{t('Tonnage cette semaine')}</p>
+            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{thisWeek.tonnage.toLocaleString(dateLocale())} kg</p>
           </div>
           {pct !== null && (
             <span style={{
@@ -805,7 +808,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                 opacity: i === buckets.length - 1 ? 1 : 0.75,
               }} />
               <span style={{ color: i === buckets.length - 1 ? 'var(--text-secondary)' : 'var(--text-micro)', fontSize: 8, fontWeight: 700 }}>
-                {i === buckets.length - 1 ? 'S' : `-${buckets.length - 1 - i}`}
+                {i === buckets.length - 1 ? t('S') : `-${buckets.length - 1 - i}`}
               </span>
             </div>
           ))}
@@ -823,11 +826,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     return (
       <div key="bodyWeight" className="glass-card" style={{ ...cardioCard, ...(homeSectionColors.bodyWeight ? { borderLeft: `3px solid ${homeSectionColors.bodyWeight}` } : {}) }}>
         <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, marginBottom: 10 }}>
-          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconScale size={13} /></span>Poids du corps
+          <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconScale size={13} /></span>{t('Poids du corps')}
         </p>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
           <div>
-            <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>Dernière pesée · {formatRelativeDate(last.date)}</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>{t('Dernière pesée')} · {formatRelativeDate(last.date)}</p>
             <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{last.weightKg} kg</p>
           </div>
           {deltaKg !== null && deltaKg !== 0 && (
@@ -842,7 +845,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             <polyline className="chart-draw" pathLength={100} points={sparklinePoints(trend, 280, 36)} fill="none" stroke="var(--brand-1)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         ) : (
-          <p style={{ color: 'var(--text-dim)', fontSize: 11 }}>Ajoute une autre pesée pour voir la tendance.</p>
+          <p style={{ color: 'var(--text-dim)', fontSize: 11 }}>{t('Ajoute une autre pesée pour voir la tendance.')}</p>
         )}
       </div>
     );
@@ -854,10 +857,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     <div key="personalRecord" className="glass-card glass-gold" style={{ ...personalRecordCard, ...(homeSectionColors.personalRecord ? { borderLeft: `3px solid ${homeSectionColors.personalRecord}` } : {}) }}>
       <div style={personalRecordIcon}><IconTrophy size={20} color="#f5a623" /></div>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <p style={{ color: '#f5a623', fontSize: 9, fontWeight: 700, letterSpacing: 1.5, marginBottom: 3 }}>NOUVEAU RECORD</p>
+        <p style={{ color: '#f5a623', fontSize: 9, fontWeight: 700, letterSpacing: 1.5, marginBottom: 3 }}>{t('NOUVEAU RECORD')}</p>
         <p style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 800 }}>{recentPR.exerciseName} — {recentPR.weight} kg</p>
         <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>
-          +{Math.round((recentPR.weight - recentPR.previousMax) * 10) / 10} kg vs le record précédent · {formatRelativeDate(recentPR.date)}
+          {t('+{n} kg vs le record précédent', { n: Math.round((recentPR.weight - recentPR.previousMax) * 10) / 10 })} · {formatRelativeDate(recentPR.date)}
         </p>
       </div>
     </div>
@@ -871,7 +874,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       <div key="exerciseProgress" className="glass-card" style={{ ...cardioCard, ...(homeSectionColors.exerciseProgress ? { borderLeft: `3px solid ${homeSectionColors.exerciseProgress}` } : {}) }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700 }}>
-            <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconTrendingUp size={13} /></span>Progression
+            <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconTrendingUp size={13} /></span>{t('Progression')}
           </p>
           <span style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', borderRadius: 8, padding: '3px 8px', color: 'var(--text-muted)', fontSize: 10, fontWeight: 700 }}>
             {featuredProgress.exerciseName}
@@ -879,11 +882,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
           <div>
-            <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>1RM estimé</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>{t('1RM estimé')}</p>
             <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{featuredProgress.currentE1RM} kg</p>
           </div>
           <span style={{ fontSize: 10, fontWeight: 800, borderRadius: 6, padding: '3px 7px', color: '#4CAF50', background: 'rgba(76,175,80,0.12)', border: '1px solid rgba(76,175,80,0.25)' }}>
-            +{featuredProgress.deltaKg} kg / {featuredProgress.weeksSpan} sem.
+            +{featuredProgress.deltaKg} kg / {featuredProgress.weeksSpan} {t('sem.')}
           </span>
         </div>
         <svg width="100%" height="36" viewBox="0 0 280 36" preserveAspectRatio="none" style={{ display: 'block' }}>
@@ -901,23 +904,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     <div key="plateau" className="glass-card" style={{ ...cardioCard, ...(homeSectionColors.plateau ? { borderLeft: `3px solid ${homeSectionColors.plateau}` } : {}) }}>
       <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, marginBottom: 10 }}>
         <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconGauge size={13} /></span>
-        {plateaus.length === 1 ? 'Un exercice stagne' : `${plateaus.length} exercices stagnent`}
+        {plateaus.length === 1 ? t('Un exercice stagne') : t('{n} exercices stagnent', { n: plateaus.length })}
       </p>
       {plateaus.slice(0, 3).map((pl) => (
         <div key={pl.exerciseId} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--border-subtle)' }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <p style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pl.exerciseName}</p>
             <p style={{ color: 'var(--text-dim)', fontSize: 10.5, marginTop: 1 }}>
-              {pl.bestE1RM} kg estimés, inchangé depuis {pl.weeksStuck} semaine{pl.weeksStuck > 1 ? 's' : ''}
+              {t(pl.weeksStuck > 1 ? '{kg} kg estimés, inchangé depuis {n} semaines' : '{kg} kg estimés, inchangé depuis {n} semaine', { kg: pl.bestE1RM, n: pl.weeksStuck })}
             </p>
           </div>
           <span style={{ fontSize: 10, fontWeight: 800, borderRadius: 8, padding: '3px 8px', color: '#e0a030', background: 'rgba(224,160,48,0.12)', border: '1px solid rgba(224,160,48,0.25)', flexShrink: 0 }}>
-            {pl.sessions} séances
+            {t('{n} séances', { n: pl.sessions })}
           </span>
         </div>
       ))}
       <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 10, lineHeight: '16px' }}>
-        Une piste : baisse d'une série et monte le poids, ou change l'angle du mouvement pendant deux semaines.
+        {t("Une piste : baisse d'une série et monte le poids, ou change l'angle du mouvement pendant deux semaines.")}
       </p>
     </div>
   );
@@ -934,7 +937,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     const sessionsDelta = thisW.sessionCount - prevW.sessionCount;
     const tonnagePct = prevW.tonnage > 0 ? Math.round(((thisW.tonnage - prevW.tonnage) / prevW.tonnage) * 100) : null;
     const maxTonnage = Math.max(1, ...weeks.map((w) => w.tonnage));
-    const formatT = (kg: number) => (kg >= 1000 ? (kg / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : String(Math.round(kg)));
+    const formatT = (kg: number) => (kg >= 1000 ? (kg / 1000).toLocaleString(dateLocale(), { maximumFractionDigits: 1 }) : String(Math.round(kg)));
     const tUnit = thisW.tonnage >= 1000 ? 't' : 'kg';
     // Durée moyenne des 4 dernières semaines, comparée aux 4 d'avant.
     const DAY = 86400000;
@@ -954,17 +957,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       .slice(0, 4);
     const pctColor = (p: number) => (p >= 0.8 ? 'var(--h-good)' : p >= 0.5 ? 'var(--h-warn)' : 'var(--h-bad)');
     const delta = (v: number | null, suffix: string, betterWhenUp = true) => {
-      if (v === null || v === 0) return <span className="sp-delta">= S-1</span>;
+      if (v === null || v === 0) return <span className="sp-delta">= {t('S-1')}</span>;
       const good = betterWhenUp ? v > 0 : v < 0;
       return <span className={`sp-delta ${good ? 'up' : 'down'}`}>{v > 0 ? '▲' : '▼'} {Math.abs(v)}{suffix}</span>;
     };
     return (
-      <section className="sp-summary" aria-label="Chiffres de la semaine" style={{ marginBottom: 16 }}>
+      <section className="sp-summary" aria-label={t('Chiffres de la semaine')} style={{ marginBottom: 16 }}>
         <div className="sp-stats">
           <div>
-            <span className="sp-lbl">Semaine</span>
+            <span className="sp-lbl">{t('Semaine')}</span>
             <span><span className="sp-num">{thisW.sessionCount}</span><span className="sp-unit">/{weeklySessionGoal}</span></span>
-            {delta(sessionsDelta, ' vs S-1')}
+            {delta(sessionsDelta, ` vs ${t('S-1')}`)}
           </div>
           <div>
             <span className="sp-lbl">Tonnage</span>
@@ -972,29 +975,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             {delta(tonnagePct, ' %')}
           </div>
           <div>
-            <span className="sp-lbl">Durée moy.</span>
+            <span className="sp-lbl">{t('Durée moy.')}</span>
             <span><span className="sp-num">{avgNow ?? '—'}</span>{avgNow !== null && <span className="sp-unit">min</span>}</span>
-            {avgNow !== null && avgBefore !== null ? delta(avgNow - avgBefore, ' min', false) : <span className="sp-delta">4 sem.</span>}
+            {avgNow !== null && avgBefore !== null ? delta(avgNow - avgBefore, ' min', false) : <span className="sp-delta">4 {t('sem.')}</span>}
           </div>
         </div>
         <div className="sp-band">
-          <div className="sp-band-head"><span className="sp-lbl">Charge · 8 semaines</span><span className="sp-delta">{formatT(thisW.tonnage)} {tUnit}</span></div>
-          <div className="sp-bars" role="img" aria-label={`Tonnage des 8 dernières semaines, de ${formatT(weeks[0].tonnage)} à ${formatT(thisW.tonnage)}`}>
+          <div className="sp-band-head"><span className="sp-lbl">{t('Charge · 8 semaines')}</span><span className="sp-delta">{formatT(thisW.tonnage)} {tUnit}</span></div>
+          <div className="sp-bars" role="img" aria-label={t('Tonnage des 8 dernières semaines, de {a} à {b}', { a: formatT(weeks[0].tonnage), b: formatT(thisW.tonnage) })}>
             {weeks.map((w, i) => (
               <div key={i} className={i === weeks.length - 1 ? 'on' : undefined} style={{ height: `${Math.max(3, Math.round((w.tonnage / maxTonnage) * 100))}%` }} title={`${w.label} : ${Math.round(w.tonnage)} kg`} />
             ))}
           </div>
           <div className="sp-axis" aria-hidden="true">
-            {weeks.map((w, i) => <span key={i} className={i === weeks.length - 1 ? 'on' : undefined}>{i === weeks.length - 1 ? 'S' : `S-${weeks.length - 1 - i}`}</span>)}
+            {weeks.map((w, i) => <span key={i} className={i === weeks.length - 1 ? 'on' : undefined}>{i === weeks.length - 1 ? t('S') : `${t('S')}-${weeks.length - 1 - i}`}</span>)}
           </div>
         </div>
         {recovery.length > 0 && (
           <div className="sp-band">
-            <div className="sp-band-head"><span className="sp-lbl">Récupération</span><span className="sp-lbl">{recovery.length === 1 ? 'Groupe travaillé' : 'Les moins reposés'}</span></div>
+            <div className="sp-band-head"><span className="sp-lbl">{t('Récupération')}</span><span className="sp-lbl">{recovery.length === 1 ? t('Groupe travaillé') : t('Les moins reposés')}</span></div>
             <div className="sp-rows">
               {recovery.map((m) => (
                 <div key={m.group} className="sp-row">
-                  <span>{m.group}</span>
+                  <span>{t(m.group)}</span>
                   <div className="sp-track"><i style={{ width: `${Math.round(m.pct * 100)}%`, background: pctColor(m.pct) }} /></div>
                   <span className="v">{Math.round(m.pct * 100)}</span>
                 </div>
@@ -1015,22 +1018,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     const weekTonnage = bucketByWeek(history, 1)[0]?.tonnage ?? 0;
     const pr = getMostRecentPersonalRecord(history);
     return (
-      <section className="ep-list" aria-label="Résumé de la semaine">
+      <section className="ep-list" aria-label={t('Résumé de la semaine')}>
         <div className="ep-item">
-          <span>Cette semaine</span>
+          <span>{t('Cette semaine')}</span>
           <b>
             <span className="ep-dots" aria-hidden="true">
               {Array.from({ length: weeklySessionGoal }, (_, i) => <i key={i} className={i < weekSessions ? 'on' : undefined} />)}
             </span>
-            {weekSessions} sur {weeklySessionGoal}
+            {t('{a} sur {b}', { a: weekSessions, b: weeklySessionGoal })}
           </b>
         </div>
-        <div className="ep-item"><span>Récupération</span><b>{Math.round(averagePct * 100)} %</b></div>
+        <div className="ep-item"><span>{t('Récupération')}</span><b>{Math.round(averagePct * 100)} %</b></div>
         <div className="ep-item">
-          <span>Tonnage de la semaine</span>
-          <b>{weekTonnage >= 1000 ? `${(weekTonnage / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} t` : `${Math.round(weekTonnage)} kg`}</b>
+          <span>{t('Tonnage de la semaine')}</span>
+          <b>{weekTonnage >= 1000 ? `${(weekTonnage / 1000).toLocaleString(dateLocale(), { maximumFractionDigits: 1 })} t` : `${Math.round(weekTonnage)} kg`}</b>
         </div>
-        {pr && <div className="ep-item"><span>Dernier record</span><b>{pr.exerciseName} · {pr.weight} kg</b></div>}
+        {pr && <div className="ep-item"><span>{t('Dernier record')}</span><b>{pr.exerciseName} · {pr.weight} kg</b></div>}
       </section>
     );
   })();
@@ -1149,12 +1152,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     color: '#fff', fontSize: 12, fontWeight: 700, flexShrink: 0,
                   }}
-                >Terminé</button>
+                >{t('Terminé')}</button>
               ) : (
                 <button
                   onClick={() => setHomeEditMode(true)}
                   className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
-                  title="Personnaliser l'accueil"
+                  title={t("Personnaliser l'accueil")}
                 >
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
                 </button>
@@ -1162,7 +1165,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
               <button
                 onClick={onOpenSettings}
                 className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
-                title="Réglages"
+                title={t('Réglages')}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span>
               </button>
@@ -1177,7 +1180,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                 <button
                   onClick={() => setWakeLockEnabled(!wakeLockEnabled)}
                   className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header, background: wakeLockEnabled ? 'rgba(76,175,80,0.12)' : 'var(--bg-elevated)', borderColor: wakeLockEnabled ? 'rgba(76,175,80,0.3)' : 'var(--border)' }}
-                  title={wakeLockEnabled ? 'Écran toujours allumé (actif)' : 'Écran toujours allumé (inactif)'}
+                  title={wakeLockEnabled ? t('Écran toujours allumé (actif)') : t('Écran toujours allumé (inactif)')}
                 >
                   {wakeLockEnabled ? <IconSun size={18} filled /> : <IconSun size={18} />}
                 </button>
@@ -1185,7 +1188,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
               <button
                 onClick={() => setThemeMode(theme === 'dark' ? 'light' : 'dark')}
                 className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
-                title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+                title={theme === 'dark' ? t('Mode clair') : t('Mode sombre')}
               >
                 {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
               </button>
@@ -1213,15 +1216,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             // (la place existe, et ça remplace le simple « Priorité : … »).
             <div key="recovery" className="glass-card home-card">
               <div className="home-rec-head">
-                <span className="home-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><IconBattery size={13} />Récupération</span>
+                <span className="home-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><IconBattery size={13} />{t('Récupération')}</span>
                 <div className="home-big">
-                  <b style={{ color: recoveryColor }}>{Math.round(averagePct * 100)}</b><i>% en moyenne</i>
+                  <b style={{ color: recoveryColor }}>{Math.round(averagePct * 100)}</b><i>{t('% en moyenne')}</i>
                 </div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {recoveryRows.map((m) => (
                   <div key={m.group} className="home-mr">
-                    <span>{m.group}</span>
+                    <span>{t(m.group)}</span>
                     <div className="home-bar"><div style={{ width: `${Math.round(m.pct * 100)}%`, background: recoveryPctColor(m.pct) }} /></div>
                     <em>{Math.round(m.pct * 100)}</em>
                   </div>
@@ -1230,20 +1233,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             </div>
           ) : (
             <div key="recovery" className="glass-card home-card">
-              <span className="home-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><IconBattery size={13} />Récupération</span>
+              <span className="home-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><IconBattery size={13} />{t('Récupération')}</span>
               <div className="home-big">
-                <b style={{ color: recoveryColor }}>{Math.round(averagePct * 100)}</b><i>% en moyenne</i>
+                <b style={{ color: recoveryColor }}>{Math.round(averagePct * 100)}</b><i>{t('% en moyenne')}</i>
               </div>
               {needsRecovery ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
-                    <span className="home-note">Priorité : <strong style={{ color: 'var(--h-text)', fontWeight: 600 }}>{needsRecovery.group}</strong></span>
+                    <span className="home-note">{t('Priorité :')} <strong style={{ color: 'var(--h-text)', fontWeight: 600 }}>{t(needsRecovery.group)}</strong></span>
                     <span style={{ color: 'var(--h-warn)', fontSize: 12, fontWeight: 700 }}>{Math.round(needsRecovery.pct * 100)} %</span>
                   </div>
                   <div className="home-bar"><div style={{ width: `${Math.round(needsRecovery.pct * 100)}%`, background: 'var(--h-warn)' }} /></div>
                 </div>
               ) : (
-                <span className="home-note">Tous les muscles sont prêts</span>
+                <span className="home-note">{t('Tous les muscles sont prêts')}</span>
               )}
             </div>
           ));
@@ -1258,20 +1261,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
 
           // Reprise d'une séance en cours : prend la place de la séance du jour.
           const resumeBlock = resumeWorkout && (
-            <section key="resume" className="glass-card glass-red home-hero" aria-label="Séance en cours">
+            <section key="resume" className="glass-card glass-red home-hero" aria-label={t('Séance en cours')}>
               <div className="home-hero-left">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div className="home-hero-head">
-                    <span className="home-eyebrow amber-pulse" style={{ color: 'var(--brand-1)' }}>Séance en cours</span>
+                    <span className="home-eyebrow amber-pulse" style={{ color: 'var(--brand-1)' }}>{t('Séance en cours')}</span>
                   </div>
                   <h2 className="home-hero-title">{resumeWorkout.name}</h2>
                   <div className="home-chips">
-                    {splitGroups(resumeWorkout.muscleGroups).map((g) => <span key={g}>{g}</span>)}
+                    {splitGroups(resumeWorkout.muscleGroups).map((g) => <span key={g}>{t(g)}</span>)}
                   </div>
                 </div>
                 <div className="home-hero-foot">
                   <button className="home-start" onClick={() => onSelectDay(resumeWorkout.id)}>
-                    {playIcon}Reprendre la séance
+                    {playIcon}{t('Reprendre la séance')}
                   </button>
                 </div>
               </div>
@@ -1280,8 +1283,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
 
           const editBanner = homeEditMode && (
             <p key="editBanner" className="home-small" style={{ lineHeight: '17px' }}>
-              Réorganise, retire ou ajoute des widgets. L'étoile garde un bloc
-              dans la partie simple, toujours visible sans déplier.
+              {t("Réorganise, retire ou ajoute des widgets. L'étoile garde un bloc dans la partie simple, toujours visible sans déplier.")}
             </p>
           );
 
@@ -1309,7 +1311,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                     <button
                       onClick={() => setHomeEssential(key, !homeEssentials[key])}
                       style={{ ...widgetCtrlBtn, color: homeEssentials[key] ? '#f5a623' : 'var(--text-muted)' }}
-                      title={homeEssentials[key] ? 'Retirer de la partie simple' : 'Garder toujours visible'}
+                      title={homeEssentials[key] ? t('Retirer de la partie simple') : t('Garder toujours visible')}
                       aria-pressed={!!homeEssentials[key]}
                     >
                       <svg width="12" height="12" viewBox="0 0 24 24" fill={homeEssentials[key] ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.1 8.6 22 9.6 17 14.5 18.2 21.4 12 18.1 5.8 21.4 7 14.5 2 9.6 8.9 8.6 12 2" /></svg>
@@ -1339,7 +1341,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
               style={showAllBtn}
               aria-expanded={showAllSections}
             >
-              {showAllSections ? 'Réduire' : `Tout voir · ${extraKeys.length} bloc${extraKeys.length > 1 ? 's' : ''}`}
+              {showAllSections ? t('Réduire') : t(extraKeys.length > 1 ? 'Tout voir · {n} blocs' : 'Tout voir · {n} bloc', { n: extraKeys.length })}
               <svg
                 width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
@@ -1353,7 +1355,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           const addWidgetButton = homeEditMode && availableKeys.length > 0 && (
             <button key="addWidget" onClick={() => setWidgetPickerOpen(true)} style={addWidgetBtn}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-              Ajouter un widget
+              {t('Ajouter un widget')}
             </button>
           );
 
@@ -1410,7 +1412,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           <div style={{ ...pickerLayer, bottom: navBarEnabled ? 'calc(max(10px, env(safe-area-inset-bottom)) + 74px)' : 'max(10px, env(safe-area-inset-bottom))' }}>
             <div className="navbar-glass nav-drawer-in" style={pickerSheet} role="menu">
               <div style={pickerHandle} aria-hidden="true" />
-              <p style={pickerTitle}>Ajouter un widget</p>
+              <p style={pickerTitle}>{t('Ajouter un widget')}</p>
               <div style={pickerList}>
                 {availableKeys.map((key) => {
                   const meta = HOME_SECTION_META[key];
@@ -1423,8 +1425,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                     >
                       <div style={pickerIconWrap}>{WIDGET_PICKER_ICONS[key]}</div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-                        <span style={pickerLabel}>{meta.label}</span>
-                        <span style={pickerHint}>{meta.desc}</span>
+                        <span style={pickerLabel}>{t(meta.label)}</span>
+                        <span style={pickerHint}>{t(meta.desc)}</span>
                       </div>
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--brand-1)" strokeWidth="2.4" strokeLinecap="round" style={{ flexShrink: 0 }}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
                     </button>

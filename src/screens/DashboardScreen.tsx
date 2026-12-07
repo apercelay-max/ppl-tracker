@@ -17,16 +17,17 @@ import {
   computeTrainingStatus, computeReadiness, weeklyLoads, STATUS_LABEL, READINESS_LABEL,
   type TrainingStatus, type TrainingStatusKey, type Readiness, type ReadinessLevel, type LoadZone,
 } from '../utils/trainingStatus';
+import { dateLocale, t, useLang } from '../i18n';
 
 interface DashboardScreenProps { onBack: () => void; }
 
 const formatDate = (ts: number): string => {
   // Jours calendaires (et non tranches de 24 h) : une séance d'hier 21 h n'est pas « aujourd'hui ».
   const diffDays = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86400000);
-  if (diffDays <= 0) return "Aujourd'hui";
-  if (diffDays === 1) return 'Hier';
-  if (diffDays < 7) return `Il y a ${diffDays} j`;
-  return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  if (diffDays <= 0) return t("Aujourd'hui");
+  if (diffDays === 1) return t('Hier');
+  if (diffDays < 7) return t('Il y a {n} j', { n: diffDays });
+  return new Date(ts).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' });
 };
 
 const formatAxisValue = (v: number): string => {
@@ -72,7 +73,7 @@ const WeeklyBarChart: React.FC<{
                 }} />
               </div>
               <span style={{ color: isCurrent ? 'var(--text-secondary)' : 'var(--text-micro)', fontSize: 8, fontWeight: 700 }}>
-                {isCurrent ? 'S' : `-${b.weeksAgo}`}
+                {isCurrent ? t('S') : `-${b.weeksAgo}`}
               </span>
             </div>
           );
@@ -121,9 +122,9 @@ const ProgressionChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) =>
     const trendUp = last.maxWeight >= first.maxWeight;
     const lineColor = trendUp ? '#4CAF50' : '#f5a623';
     const midVal = (min + max) / 2;
-    const dateFmt = (ts: number) => new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+    const dateFmt = (ts: number) => new Date(ts).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' });
     // Plage étroite (ex. 80 → 82,5 kg) : une décimale, sinon repères identiques.
-    const axisFmt = (v: number) => (range < 6 ? (Math.round(v * 10) / 10).toLocaleString('fr-FR') : String(Math.round(v)));
+    const axisFmt = (v: number) => (range < 6 ? (Math.round(v * 10) / 10).toLocaleString(dateLocale()) : String(Math.round(v)));
 
     svgContent = (
       <>
@@ -157,14 +158,14 @@ const ProgressionChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) =>
   } else {
     svgContent = (
       <p style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '20px 0' }}>
-        Pas encore assez de séances avec cet exercice pour voir une courbe.
+        {t('Pas encore assez de séances avec cet exercice pour voir une courbe.')}
       </p>
     );
   }
 
   return (
     <div style={chartCard}>
-      <p style={{ ...sectionLabel, marginBottom: 8 }}>PROGRESSION PAR EXERCICE</p>
+      <p style={{ ...sectionLabel, marginBottom: 8 }}>{t('PROGRESSION PAR EXERCICE')}</p>
       <select
         value={exerciseId}
         onChange={(e) => setExerciseId(e.target.value)}
@@ -194,7 +195,7 @@ const MuscleGroupVolumeChart: React.FC<{ history: HistoryEntry[] }> = ({ history
   return (
     <div style={chartCard}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <p style={{ ...sectionLabel, marginBottom: 0 }}>VOLUME PAR GROUPE MUSCULAIRE (4 SEM.)</p>
+        <p style={{ ...sectionLabel, marginBottom: 0 }}>{t('VOLUME PAR GROUPE MUSCULAIRE (4 SEM.)')}</p>
         <div style={unitToggleTrack}>
           <button onClick={() => setUnit('kg')} style={{ ...unitToggleBtn, background: unit === 'kg' ? 'var(--brand-1)' : 'transparent', color: unit === 'kg' ? '#fff' : 'var(--text-muted)' }}>kg</button>
           <button onClick={() => setUnit('reps')} style={{ ...unitToggleBtn, background: unit === 'reps' ? 'var(--brand-1)' : 'transparent', color: unit === 'reps' ? '#fff' : 'var(--text-muted)' }}>reps</button>
@@ -202,7 +203,7 @@ const MuscleGroupVolumeChart: React.FC<{ history: HistoryEntry[] }> = ({ history
       </div>
       {!anyData ? (
         <p style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '10px 0' }}>
-          Pas encore de séries chiffrées sur les 4 dernières semaines.
+          {t('Pas encore de séries chiffrées sur les 4 dernières semaines.')}
         </p>
       ) : (
         <>
@@ -219,9 +220,9 @@ const MuscleGroupVolumeChart: React.FC<{ history: HistoryEntry[] }> = ({ history
               return (
                 <div key={v.group} style={{ opacity: isZero ? 0.45 : 1 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: 11, fontWeight: 700 }}>{v.group}</span>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: 11, fontWeight: 700 }}>{t(v.group)}</span>
                     <span style={{ color: 'var(--text-dim)', fontSize: 11, fontWeight: 700 }}>
-                      {isZero ? 'pas travaillé' : `${val.toLocaleString('fr-FR')} ${unit === 'kg' ? 'kg' : 'reps'}`}
+                      {isZero ? t('pas travaillé') : `${val.toLocaleString(dateLocale())} ${unit === 'kg' ? 'kg' : 'reps'}`}
                     </span>
                   </div>
                   <div style={{ height: 7, borderRadius: 4, background: 'var(--bg-elevated)', overflow: 'hidden' }}>
@@ -259,16 +260,16 @@ const EffectiveSetsChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) 
   return (
     <div style={chartCard}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <p style={{ ...sectionLabel, marginBottom: 0 }}>SÉRIES EFFECTIVES / SEMAINE</p>
+        <p style={{ ...sectionLabel, marginBottom: 0 }}>{t('SÉRIES EFFECTIVES / SEMAINE')}</p>
         <div style={unitToggleTrack}>
-          <button onClick={() => setWeeks(1)} style={{ ...unitToggleBtn, background: weeks === 1 ? 'var(--brand-1)' : 'transparent', color: weeks === 1 ? '#fff' : 'var(--text-muted)' }}>7 j</button>
-          <button onClick={() => setWeeks(4)} style={{ ...unitToggleBtn, background: weeks === 4 ? 'var(--brand-1)' : 'transparent', color: weeks === 4 ? '#fff' : 'var(--text-muted)' }}>4 sem.</button>
+          <button onClick={() => setWeeks(1)} style={{ ...unitToggleBtn, background: weeks === 1 ? 'var(--brand-1)' : 'transparent', color: weeks === 1 ? '#fff' : 'var(--text-muted)' }}>{t('7 j')}</button>
+          <button onClick={() => setWeeks(4)} style={{ ...unitToggleBtn, background: weeks === 4 ? 'var(--brand-1)' : 'transparent', color: weeks === 4 ? '#fff' : 'var(--text-muted)' }}>{t('4 sem.')}</button>
         </div>
       </div>
 
       {volumes.length === 0 ? (
         <p style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '10px 0' }}>
-          Pas encore de séries validées sur la période.
+          {t('Pas encore de séries validées sur la période.')}
         </p>
       ) : (
         <>
@@ -276,9 +277,9 @@ const EffectiveSetsChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) 
             {volumes.map((v) => (
               <div key={v.group}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <span style={{ color: 'var(--text-secondary)', fontSize: 11, fontWeight: 700 }}>{v.group}</span>
+                  <span style={{ color: 'var(--text-secondary)', fontSize: 11, fontWeight: 700 }}>{t(v.group)}</span>
                   <span style={{ color: colorFor(v.perWeek), fontSize: 11, fontWeight: 700 }}>
-                    {v.perWeek.toLocaleString('fr-FR')} séries
+                    {v.perWeek.toLocaleString(dateLocale())} {t('séries')}
                   </span>
                 </div>
                 <div style={{ position: 'relative', height: 7, borderRadius: 4, background: 'var(--bg-elevated)', overflow: 'hidden' }}>
@@ -300,11 +301,7 @@ const EffectiveSetsChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) 
             ))}
           </div>
           <p style={{ color: 'var(--text-muted)', fontSize: 10, lineHeight: '14px', marginTop: 10 }}>
-            Les muscles synergistes comptent pour une demi-série : un développé couché vaut
-            1 série pour les pecs et 0,5 pour les triceps et les épaules. Les trois faisceaux de
-            deltoïdes sont regroupés sous ÉPAULES — le catalogue ne les distingue pas dans les
-            muscles secondaires. La bande verte est le repère courant de{' '}
-            {EFFECTIVE_SETS_MIN} à {EFFECTIVE_SETS_MAX} séries par semaine : un repère, pas une règle.
+            {t('Les muscles synergistes comptent pour une demi-série : un développé couché vaut 1 série pour les pecs et 0,5 pour les triceps et les épaules. Les trois faisceaux de deltoïdes sont regroupés sous ÉPAULES — le catalogue ne les distingue pas dans les muscles secondaires. La bande verte est le repère courant de {a} à {b} séries par semaine : un repère, pas une règle.', { a: EFFECTIVE_SETS_MIN, b: EFFECTIVE_SETS_MAX })}
           </p>
         </>
       )}
@@ -333,7 +330,7 @@ const LoadGauge: React.FC<{ status: TrainingStatus; color: string }> = ({ status
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
         <span style={axisLabel}>0</span>
-        <span style={axisLabel}>zone optimale {status.optimalRange.min}–{status.optimalRange.max}</span>
+        <span style={axisLabel}>{t('zone optimale {a}–{b}', { a: status.optimalRange.min, b: status.optimalRange.max })}</span>
       </div>
     </div>
   );
@@ -343,23 +340,23 @@ const TrainingStatusCard: React.FC<{ status: TrainingStatus }> = ({ status }) =>
   const color = STATUS_COLOR[status.status];
   return (
     <div style={{ ...statusCard, borderColor: color + '40' }}>
-      <p style={sectionLabel}>STATUT D'ENTRAÎNEMENT<InfoTip term="CHARGE" /></p>
-      <p style={{ fontSize: 20, fontWeight: 800, color, marginBottom: 4 }}>{STATUS_LABEL[status.status]}</p>
+      <p style={sectionLabel}>{t("STATUT D'ENTRAÎNEMENT")}<InfoTip term="CHARGE" /></p>
+      <p style={{ fontSize: 20, fontWeight: 800, color, marginBottom: 4 }}>{t(STATUS_LABEL[status.status])}</p>
       <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: '17px' }}>{status.detail}</p>
       {status.status !== 'none' && (
         <>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <div style={miniStat}>
               <span style={miniValue}>{status.acuteLoad}</span>
-              <span style={statLabel}>CHARGE AIGUË 7 J</span>
+              <span style={statLabel}>{t('CHARGE AIGUË 7 J')}</span>
             </div>
             <div style={miniStat}>
               <span style={miniValue}>{status.chronicLoad}</span>
-              <span style={statLabel}>HABITUELLE / SEM.</span>
+              <span style={statLabel}>{t('HABITUELLE / SEM.')}</span>
             </div>
             <div style={miniStat}>
-              <span style={{ ...miniValue, color }}>{status.zone ? ZONE_LABEL[status.zone] : '–'}</span>
-              <span style={statLabel}>ZONE{status.ratio !== null ? ` · ×${status.ratio}` : ''}</span>
+              <span style={{ ...miniValue, color }}>{status.zone ? t(ZONE_LABEL[status.zone]) : '–'}</span>
+              <span style={statLabel}>{t('ZONE')}{status.ratio !== null ? ` · ×${status.ratio}` : ''}</span>
             </div>
           </div>
           <LoadGauge status={status} color={color} />
@@ -367,7 +364,7 @@ const TrainingStatusCard: React.FC<{ status: TrainingStatus }> = ({ status }) =>
       )}
       {status.loadEstimated && status.status !== 'none' && (
         <p style={{ color: 'var(--text-dim)', fontSize: 10.5, marginTop: 10, lineHeight: '15px' }}>
-          Une partie de la charge est estimée (RPE ou durée manquants). Note ton ressenti à la fin des séances pour l'affiner.
+          {t("Une partie de la charge est estimée (RPE ou durée manquants). Note ton ressenti à la fin des séances pour l'affiner.")}
         </p>
       )}
     </div>
@@ -378,21 +375,21 @@ const ReadinessCard: React.FC<{ readiness: Readiness }> = ({ readiness }) => {
   const color = READINESS_COLOR[readiness.level];
   return (
     <div style={chartCard}>
-      <p style={sectionLabel}>APTITUDE À L'ENTRAÎNEMENT<InfoTip term="APTITUDE" /></p>
+      <p style={sectionLabel}>{t("APTITUDE À L'ENTRAÎNEMENT")}<InfoTip term="APTITUDE" /></p>
       <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
         <div style={{ width: 56, height: 56, borderRadius: 28, border: `4px solid ${color}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <span style={{ color: 'var(--text-primary)', fontSize: 18, fontWeight: 800 }}>{readiness.score}</span>
         </div>
         <div style={{ minWidth: 0 }}>
-          <p style={{ color, fontSize: 16, fontWeight: 800 }}>{READINESS_LABEL[readiness.level]}</p>
+          <p style={{ color, fontSize: 16, fontWeight: 800 }}>{t(READINESS_LABEL[readiness.level])}</p>
           <p style={{ color: 'var(--text-muted)', fontSize: 11.5, lineHeight: '16px', marginTop: 2 }}>
-            {readiness.factors.length ? `Pèse dans le score : ${readiness.factors.join(', ')}.` : 'Rien ne freine ta forme aujourd\'hui.'}
+            {readiness.factors.length ? t('Pèse dans le score : {f}.', { f: readiness.factors.map((f) => t(f)).join(', ') }) : t("Rien ne freine ta forme aujourd'hui.")}
           </p>
         </div>
       </div>
       {readiness.missing.length > 0 && (
         <p style={{ color: 'var(--text-dim)', fontSize: 10.5, marginTop: 10, lineHeight: '15px' }}>
-          Score calculé sans {readiness.missing.join(' ni ')} : il s'affinera quand l'app pourra lire Apple Santé ou Garmin Connect.
+          {t("Score calculé sans {m} : il s'affinera quand l'app pourra lire Apple Santé ou Garmin Connect.", { m: readiness.missing.map((m) => t(m)).join(t(' ni ')) })}
         </p>
       )}
     </div>
@@ -410,7 +407,8 @@ const screenClass = useScreenClass();
   // Charge par semaine avec estimation quand le RPE manque, et cardio compris :
   // sans ça, les séances importées ou sans RPE comptaient pour zéro.
   const loadByWeek = React.useMemo(() => weeklyLoads(history, cardioHistory, 8), [history, cardioHistory]);
-  const trainingStatus = React.useMemo(() => computeTrainingStatus(history, cardioHistory), [history, cardioHistory]);
+  const lang = useLang();
+  const trainingStatus = React.useMemo(() => computeTrainingStatus(history, cardioHistory), [history, cardioHistory, lang]);
   const readiness = React.useMemo(() => computeReadiness(history, trainingStatus), [history, trainingStatus]);
 
   const totalSessions = history.length;
@@ -424,8 +422,8 @@ const screenClass = useScreenClass();
           <button onClick={onBack} className="glass-icon" style={backBtn}><IconArrowLeft size={17} /></button>
           <GlassIcon size={38} accent><IconBarChart size={19} /></GlassIcon>
           <div>
-            <h1 style={titleStyle}>Dashboard</h1>
-            <p style={subtitleStyle}>Historique & charge d'entraînement</p>
+            <h1 style={titleStyle}>{t('Dashboard')}</h1>
+            <p style={subtitleStyle}>{t("Historique & charge d'entraînement")}</p>
           </div>
         </div>
 
@@ -433,7 +431,7 @@ const screenClass = useScreenClass();
           <div style={emptyCard}>
             <span style={{ display: 'inline-flex', color: 'var(--text-dim)' }}><IconBarChart size={32} /></span>
             <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 10, lineHeight: '18px' }}>
-              Pas encore de séance terminée. Reviens ici après ton premier entraînement !
+              {t('Pas encore de séance terminée. Reviens ici après ton premier entraînement !')}
             </p>
           </div>
         ) : (
@@ -442,15 +440,15 @@ const screenClass = useScreenClass();
             <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
               <div style={statBlock}>
                 <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalSessions}</span>
-                <span style={statLabel}>SÉANCES</span>
+                <span style={statLabel}>{t('SÉANCES')}</span>
               </div>
               <div style={statBlock}>
-                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalTonnage.toLocaleString('fr-FR')}</span>
-                <span style={statLabel}>KG SOULEVÉS</span>
+                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalTonnage.toLocaleString(dateLocale())}</span>
+                <span style={statLabel}>{t('KG SOULEVÉS')}</span>
               </div>
               <div style={statBlock}>
                 <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalMinutes}</span>
-                <span style={statLabel}>MIN AU TOTAL</span>
+                <span style={statLabel}>{t('MIN AU TOTAL')}</span>
               </div>
             </div>
 
@@ -459,13 +457,13 @@ const screenClass = useScreenClass();
 
             {/* Charge d'entraînement hebdo */}
             <div style={chartCard}>
-              <p style={sectionLabel}>CHARGE D'ENTRAÎNEMENT / SEMAINE</p>
+              <p style={sectionLabel}>{t("CHARGE D'ENTRAÎNEMENT / SEMAINE")}</p>
               <WeeklyBarChart buckets={buckets} valueFn={(b) => loadByWeek[b.weeksAgo] ?? 0} color="var(--brand-1)" />
             </div>
 
             {/* Tonnage hebdo */}
             <div style={chartCard}>
-              <p style={sectionLabel}>TONNAGE / SEMAINE (KG)<InfoTip term="TONNAGE" /></p>
+              <p style={sectionLabel}>{t('TONNAGE / SEMAINE (KG)')}<InfoTip term="TONNAGE" /></p>
               <WeeklyBarChart buckets={buckets} valueFn={(b) => b.tonnage} color="#5560cc" />
             </div>
 
@@ -479,7 +477,7 @@ const screenClass = useScreenClass();
             <ProgressionChart history={history} />
 
             {/* Historique */}
-            <p style={{ ...sectionLabel, marginBottom: 10 }}>SÉANCES RÉCENTES</p>
+            <p style={{ ...sectionLabel, marginBottom: 10 }}>{t('SÉANCES RÉCENTES')}</p>
             <div>
               {history.slice(0, 20).map((entry) => (
                 <SessionRow key={entry.id} entry={entry} />
@@ -514,7 +512,7 @@ const SessionRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
           <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{formatDate(entry.date)}</span>
         </div>
         <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
-          {setsCompleted} séries · {durationMin} min
+          {setsCompleted} {t('séries')} · {durationMin} min
           {entry.tonnage ? ` · ${entry.tonnage} kg` : ''}
         </p>
         {entry.note && (

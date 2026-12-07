@@ -5,6 +5,7 @@ import { useWorkoutStore } from '../store/workoutStore';
 import { computeTonnage } from '../utils/training';
 import { kgToLbs } from '../utils/weight';
 import { prefersReducedMotion } from '../utils/motion';
+import { dateLocale, t } from '../i18n';
 
 // Séance sur grand écran (iPad en paysage) : l'exercice en cours au centre, le
 // précédent et le suivant en cartes inclinées derrière, et trois gestes.
@@ -100,20 +101,20 @@ const DeckInfo: React.FC<{ startTime: number; pausedAt: number | null; progress:
   const { formatted } = useSessionChrono(startTime, pausedAt);
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const kg = computeTonnage(progress);
-  const t = weightUnit === 'lbs'
-    ? { v: Math.round(kgToLbs(kg)).toLocaleString('fr-FR'), u: 'lbs' }
+  const tn = weightUnit === 'lbs'
+    ? { v: Math.round(kgToLbs(kg)).toLocaleString(dateLocale()), u: 'lbs' }
     : kg >= 1000
-    ? { v: (kg / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 }), u: 't' }
+    ? { v: (kg / 1000).toLocaleString(dateLocale(), { maximumFractionDigits: 1 }), u: 't' }
     : { v: String(Math.round(kg)), u: 'kg' };
   return (
     <div className="deck-info">
       <div>
-        <span className="deck-lbl">{pausedAt != null ? 'En pause' : 'Durée'}</span>
+        <span className="deck-lbl">{pausedAt != null ? t('En pause') : t('Durée')}</span>
         <b style={{ color: pausedAt != null ? 'var(--h-warn, #ffb020)' : undefined }}>{formatted}</b>
       </div>
       <div>
-        <span className="deck-lbl">Poids soulevé</span>
-        <b>{t.v}<i>{t.u}</i></b>
+        <span className="deck-lbl">{t('Poids soulevé')}</span>
+        <b>{tn.v}<i>{tn.u}</i></b>
       </div>
     </div>
   );
@@ -565,9 +566,9 @@ export const SessionDeck: React.FC<SessionDeckProps> = ({
     if (!c) return null;
     return (
       <button type="button" key={`${dir}-${c.key}`} ref={(el) => { sideEls.current[dir] = el; }} className={`deck-side deck-side-${dir}`} onClick={() => goNeighbour(dir === 'next' ? 1 : -1)}
-        aria-label={`${dir === 'prev' ? 'Carte précédente' : 'Carte suivante'} : ${c.title}`}>
+        aria-label={`${dir === 'prev' ? t('Carte précédente') : t('Carte suivante')} : ${c.title}`}>
         <span className="deck-side-inner">
-          <span className="deck-lbl">{dir === 'prev' ? '‹ Précédent' : 'Suivant ›'}</span>
+          <span className="deck-lbl">{dir === 'prev' ? t('‹ Précédent') : t('Suivant ›')}</span>
           <span className="deck-side-name">{c.title}</span>
           <span className="deck-side-meta">
             <span className={`deck-chip${c.chipOk ? ' ok' : ''}`}>{c.chipOk ? '✓ ' : ''}{c.chip}</span>
@@ -624,33 +625,33 @@ export const SessionDeck: React.FC<SessionDeckProps> = ({
       <DeckInfo startTime={startTime} pausedAt={pausedAt} progress={progress} />
       <div className="deck-ctl">
         <button type="button" className="deck-pause" onClick={onTogglePause}
-          aria-label={pausedAt != null ? 'Reprendre la séance' : 'Mettre la séance en pause'}>
+          aria-label={pausedAt != null ? t('Reprendre la séance') : t('Mettre la séance en pause')}>
           {pausedAt != null ? (
             <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.6c0-.9 1-1.5 1.8-1L18 11.1a1.1 1.1 0 0 1 0 1.8L9.8 19.4c-.8.5-1.8-.1-1.8-1V5.6Z" /></svg>
           ) : (
             <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.4" /><rect x="13.5" y="5" width="4" height="14" rx="1.4" /></svg>
           )}
         </button>
-        <button type="button" className="deck-stop" onClick={onStop} aria-label="Arrêter la séance">
+        <button type="button" className="deck-stop" onClick={onStop} aria-label={t("Arrêter la séance")}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.4" /></svg>
         </button>
       </div>
 
-      <div className="deck-edge deck-edge-t"><button type="button" className="deck-pill" onClick={() => openSheet('stats')}><Chevron />Stats</button></div>
-      <div className="deck-edge deck-edge-b"><button type="button" className="deck-pill" onClick={() => openSheet('programme')}><Chevron up />Exercices</button></div>
+      <div className="deck-edge deck-edge-t"><button type="button" className="deck-pill" onClick={() => openSheet('stats')}><Chevron />{t('Stats')}</button></div>
+      <div className="deck-edge deck-edge-b"><button type="button" className="deck-pill" onClick={() => openSheet('programme')}><Chevron up />{t('Exercices')}</button></div>
 
       {/* Bande du bas : capte le glissement vers le haut (Programme) même quand la carte défile. */}
       <div className="deck-zone-b" aria-hidden="true" />
 
       <div ref={scrimRef} className="deck-scrim" aria-hidden="true" />
-      {sheetShell('stats', 'Glisse vers le haut pour revenir', 'Fermer', statsSheet)}
-      {sheetShell('programme', 'Glisse vers le bas pour revenir', 'Fermer', renderProgramme(closeSheet))}
+      {sheetShell('stats', t('Glisse vers le haut pour revenir'), t('Fermer'), statsSheet)}
+      {sheetShell('programme', t('Glisse vers le bas pour revenir'), t('Fermer'), renderProgramme(closeSheet))}
 
       <div ref={drawerScrimRef} className="deck-drawer-scrim" onClick={closeDrawer} aria-hidden="true" />
-      <div ref={drawerRef} className={`deck-drawer${drawerOpen ? ' is-open' : ''}`} role="dialog" aria-label="Toutes les stats de la séance" aria-hidden={!drawerOpen}>
+      <div ref={drawerRef} className={`deck-drawer${drawerOpen ? ' is-open' : ''}`} role="dialog" aria-label={t("Toutes les stats de la séance")} aria-hidden={!drawerOpen}>
         <div className="deck-drawer-bar">
-          <span className="deck-sheet-hint">Glisse vers la gauche pour fermer</span>
-          <button type="button" className="deck-sheet-close" onClick={closeDrawer}>Fermer</button>
+          <span className="deck-sheet-hint">{t('Glisse vers la gauche pour fermer')}</span>
+          <button type="button" className="deck-sheet-close" onClick={closeDrawer}>{t('Fermer')}</button>
         </div>
         <div className="deck-drawer-body">{drawerReady || drawerOpen ? statsSheet : null}</div>
       </div>

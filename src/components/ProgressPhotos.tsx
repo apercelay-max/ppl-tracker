@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { addPhoto, deletePhoto, listPhotos, type ProgressPhoto } from '../lib/progressPhotos';
+import { dateLocale } from '../i18n';
 
 // Photos de progression (écran Poids) : on les ajoute au fil des semaines et on
 // compare deux dates côte à côte. Rangées sur le téléphone seulement, voir
 // lib/progressPhotos.ts.
 
-const formatDay = (ts: number) => new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+const formatDay = (ts: number) => new Date(ts).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
 
 const gapLabel = (from: number, to: number): string => {
   const days = Math.round(Math.abs(to - from) / 86400000);

@@ -8,6 +8,7 @@ import { useScreenClass } from '../hooks/useScreenClass';
 import { removeRow } from '../utils/removeRow';
 import { WeightGauge } from '../components/WeightGauge';
 import { ProgressPhotos } from '../components/ProgressPhotos';
+import { dateLocale } from '../i18n';
 
 interface PoidsScreenProps { onBack: () => void; }
 
@@ -17,7 +18,7 @@ const formatDate = (ts: number): string => {
   if (diffDays <= 0) return "Aujourd'hui";
   if (diffDays === 1) return 'Hier';
   if (diffDays < 7) return `Il y a ${diffDays} j`;
-  return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  return new Date(ts).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long' });
 };
 
 const formatMass = (value: number, unit: MassUnit): string => (unit === 'percent' ? `${value} %` : `${value} kg`);

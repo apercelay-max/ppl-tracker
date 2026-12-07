@@ -4,6 +4,7 @@ import { computeTonnage } from '../utils/training';
 import { useWorkoutStore } from '../store/workoutStore';
 import { kgToLbs } from '../utils/weight';
 import type { ExerciseProgress, HistoryEntry } from '../data/types';
+import { dateLocale, t } from '../i18n';
 
 interface Props {
   startTime: number;
@@ -27,27 +28,27 @@ export const SportLiveStats: React.FC<Props> = ({ startTime, pausedAt, exerciseP
   // Tonnage stocké en kg : affiché dans l'unité choisie (comme l'onglet Stats).
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const fmt = (kg: number) => (weightUnit === 'lbs'
-    ? { v: Math.round(kgToLbs(kg)).toLocaleString('fr-FR'), u: 'lbs' }
+    ? { v: Math.round(kgToLbs(kg)).toLocaleString(dateLocale()), u: 'lbs' }
     : kg >= 1000
-    ? { v: (kg / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 }), u: 't' }
+    ? { v: (kg / 1000).toLocaleString(dateLocale(), { maximumFractionDigits: 1 }), u: 't' }
     : { v: String(Math.round(kg)), u: 'kg' });
-  const t = fmt(tonnage);
+  const tn = fmt(tonnage);
 
   return (
     <div className="sp-live">
       <div>
-        <span className="sp-lbl">{pausedAt != null ? 'En pause' : 'Temps'}</span>
+        <span className="sp-lbl">{pausedAt != null ? t('En pause') : t('Temps')}</span>
         <span className="sp-num" style={{ color: pausedAt != null ? 'var(--h-warn)' : 'var(--brand-1)' }}>{formatted}</span>
       </div>
       <div>
-        <span className="sp-lbl">Tonnage</span>
-        <span><span className="sp-num">{t.v}</span><span className="sp-unit">{t.u}</span></span>
+        <span className="sp-lbl">{t('Tonnage')}</span>
+        <span><span className="sp-num">{tn.v}</span><span className="sp-unit">{tn.u}</span></span>
       </div>
       <div>
-        <span className="sp-lbl">Dernière fois</span>
+        <span className="sp-lbl">{t('Dernière fois')}</span>
         {pct !== null
-          ? <span title="Part du tonnage de la dernière fois déjà soulevée"><span className="sp-num">{pct}</span><span className="sp-unit">% fait</span></span>
-          : <span className="sp-delta" style={{ paddingTop: 6 }}>1re fois</span>}
+          ? <span title={t('Part du tonnage de la dernière fois déjà soulevée')}><span className="sp-num">{pct}</span><span className="sp-unit">{t('% fait')}</span></span>
+          : <span className="sp-delta" style={{ paddingTop: 6 }}>{t('1re fois')}</span>}
       </div>
     </div>
   );

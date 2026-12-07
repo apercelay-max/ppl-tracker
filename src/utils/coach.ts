@@ -26,6 +26,7 @@
 import { isPerformedSet } from './weight';
 import type { HistoryEntry, SetEntry, WorkoutDay } from '../data/types';
 import { computeTonnage, parseRepRange, detectPlateaus, getEffectiveWeeklySets, suggestNextLoad } from './training';
+import { dateLocale, t } from '../i18n';
 
 export const COACH_LIMITS = {
   /** Séries effectives / muscle / semaine — sous ce seuil, c'est trop peu pour progresser. (NSCA, Lloyd 2014) */
@@ -71,7 +72,7 @@ const roundTo = (kg: number, increment: number, mode: 'down' | 'up'): number => 
 /** Décimale à la française : 1.6 → « 1,6 ». */
 const fr = (n: number): string => String(n).replace('.', ',');
 // Français : singulier en dessous de 2 (« 1 série », « 1,5 série »).
-const serieLabel = (n: number): string => (n < 2 ? 'série' : 'séries');
+const serieLabel = (n: number): string => (n < 2 ? t('série') : t('séries'));
 
 const numericReps = (entry: SetEntry): number | null => {
   const n = parseInt(entry.reps, 10);
@@ -201,10 +202,10 @@ export const getNextTimeSuggestion = (
   const weight = Math.round(suggestion.weight * 100) / 100;
   if (suggestion.kind === 'up') {
     // On repart du bas de la fourchette avec la charge plus lourde.
-    return { text: `essaie ${formatKg(weight)} × ${range.min}`, tone: 'up' };
+    return { text: t('essaie {w} × {r}', { w: formatKg(weight), r: range.min }), tone: 'up' };
   }
   const goal = suggestion.kind === 'down' ? range.min : range.max;
-  return { text: `garde ${formatKg(weight)}, vise ${goal} reps`, tone: 'hold' };
+  return { text: t('garde {w}, vise {g} reps', { w: formatKg(weight), g: goal }), tone: 'hold' };
 };
 
 // ─── Récap d'accueil ───────────────────────────────────────────────────────
@@ -221,9 +222,9 @@ export interface CoachBrief {
 
 const agoLabel = (ts: number): string => {
   const days = Math.floor((Date.now() - ts) / 86400000);
-  if (days <= 0) return "aujourd'hui";
-  if (days === 1) return 'hier';
-  return `il y a ${days} j`;
+  if (days <= 0) return t("aujourd'hui");
+  if (days === 1) return t('hier');
+  return t('il y a {n} j', { n: days });
 };
 
 const countCompletedSets = (entry: HistoryEntry): number =>
@@ -286,11 +287,11 @@ export const getCoachBrief = (
     const previousTonnage = tonnageOf(previous);
     if (previousTonnage > 0 && tonnage > 0) {
       const pct = Math.round(((tonnage - previousTonnage) / previousTonnage) * 100);
-      if (pct !== 0) deltaLabel = ` (${pct > 0 ? '+' : '−'}${Math.abs(pct)} % vs la fois d'avant)`;
+      if (pct !== 0) deltaLabel = ` (${t("{p} % vs la fois d'avant", { p: `${pct > 0 ? '+' : '−'}${Math.abs(pct)}` })})`;
       if (pct < 0) tonnageDropPct = -pct;
     }
   }
-  const recap = `${name}, ${agoLabel(last.date)} : ${sets} ${serieLabel(sets)}, ${tonnage.toLocaleString('fr-FR')} kg${deltaLabel}.`;
+  const recap = t('{name}, {ago} : {n} {series}, {kg} kg{delta}.', { name, ago: agoLabel(last.date), n: sets, series: serieLabel(sets), kg: tonnage.toLocaleString(dateLocale()), delta: deltaLabel });
 
   // ── Ligne 2 et 3 : un seul point, le plus prioritaire ──
 
@@ -302,8 +303,8 @@ export const getCoachBrief = (
   if (overloaded) {
     return {
       recap,
-      focus: `Trop de volume sur ${overloaded.group.toLowerCase()} : ${fr(overloaded.directPerWeek)} ${serieLabel(overloaded.directPerWeek)} directes cette semaine, au-delà de ${COACH_LIMITS.volumeMax} la récupération ne suit plus.`,
-      action: `Coupe une série d'isolation sur ce groupe aujourd'hui.`,
+      focus: t('Trop de volume sur {g} : {n} {series} directes cette semaine, au-delà de {max} la récupération ne suit plus.', { g: t(overloaded.group).toLowerCase(), n: fr(overloaded.directPerWeek), series: serieLabel(overloaded.directPerWeek), max: COACH_LIMITS.volumeMax }),
+      action: t("Coupe une série d'isolation sur ce groupe aujourd'hui."),
       tone: 'warn',
     };
   }
@@ -315,8 +316,8 @@ export const getCoachBrief = (
     if (beforeTonnage > 0 && previousTonnage < beforeTonnage * (1 - COACH_LIMITS.perfDropPct / 100)) {
       return {
         recap,
-        focus: `Deuxième séance de suite en baisse (−${tonnageDropPct} %) : c'est de la fatigue accumulée, pas un manque de motivation.`,
-        action: `Semaine de décharge : 2 séries par exercice au lieu de 3, −15 % de charge, pendant 7 jours.`,
+        focus: t("Deuxième séance de suite en baisse (−{p} %) : c'est de la fatigue accumulée, pas un manque de motivation.", { p: tonnageDropPct }),
+        action: t('Semaine de décharge : 2 séries par exercice au lieu de 3, −15 % de charge, pendant 7 jours.'),
         tone: 'warn',
       };
     }
@@ -327,8 +328,8 @@ export const getCoachBrief = (
   if (plateau) {
     return {
       recap,
-      focus: `${plateau.exerciseName} stagne depuis ${plateau.weeksStuck} semaines au même niveau.`,
-      action: `Change l'angle du mouvement, ou baisse de 10 % une semaine avant de relancer.`,
+      focus: t('{ex} stagne depuis {n} semaines au même niveau.', { ex: plateau.exerciseName, n: plateau.weeksStuck }),
+      action: t("Change l'angle du mouvement, ou baisse de 10 % une semaine avant de relancer."),
       tone: 'warn',
     };
   }
@@ -338,16 +339,16 @@ export const getCoachBrief = (
   if (fit.tooHeavy > 0) {
     return {
       recap,
-      focus: `Sur ${fit.tooHeavy} exercice${fit.tooHeavy > 1 ? 's' : ''} tu finis sous la fourchette de reps : la charge est un cran trop lourde.`,
-      action: `Enlève environ 5 % sur ces exercices — la fourchette compte plus que le chiffre sur la barre.`,
+      focus: t(fit.tooHeavy > 1 ? 'Sur {n} exercices tu finis sous la fourchette de reps : la charge est un cran trop lourde.' : 'Sur {n} exercice tu finis sous la fourchette de reps : la charge est un cran trop lourde.', { n: fit.tooHeavy }),
+      action: t('Enlève environ 5 % sur ces exercices — la fourchette compte plus que le chiffre sur la barre.'),
       tone: 'down',
     };
   }
   if (fit.tooLight > 0) {
     return {
       recap,
-      focus: `Tu as passé toutes tes séries en haut de fourchette sur ${fit.tooLight} exercice${fit.tooLight > 1 ? 's' : ''}.`,
-      action: `Monte d'un cran dessus aujourd'hui et repars en bas de fourchette.`,
+      focus: t(fit.tooLight > 1 ? 'Tu as passé toutes tes séries en haut de fourchette sur {n} exercices.' : 'Tu as passé toutes tes séries en haut de fourchette sur {n} exercice.', { n: fit.tooLight }),
+      action: t("Monte d'un cran dessus aujourd'hui et repars en bas de fourchette."),
       tone: 'up',
     };
   }
@@ -357,8 +358,8 @@ export const getCoachBrief = (
   if (underworked) {
     return {
       recap,
-      focus: `${underworked.group.charAt(0) + underworked.group.slice(1).toLowerCase()} : ${fr(underworked.perWeek)} ${serieLabel(underworked.perWeek)} cette semaine, il en faut au moins ${COACH_LIMITS.volumeMin}.`,
-      action: `Ajoute 1 à 2 séries sur ce groupe dès que ta séance le permet.`,
+      focus: t('{g} : {n} {series} cette semaine, il en faut au moins {min}.', { g: t(underworked.group.charAt(0) + underworked.group.slice(1).toLowerCase()), n: fr(underworked.perWeek), series: serieLabel(underworked.perWeek), min: COACH_LIMITS.volumeMin }),
+      action: t('Ajoute 1 à 2 séries sur ce groupe dès que ta séance le permet.'),
       tone: 'hold',
     };
   }
@@ -366,8 +367,8 @@ export const getCoachBrief = (
   // Rien à corriger : on le dit, et on rappelle la règle qui fait progresser.
   return {
     recap,
-    focus: `Rien à corriger sur cette séance, tu es dans les clous.`,
-    action: `Vise le haut de la fourchette sur toutes tes séries : c'est ça qui déclenche la montée de charge.`,
+    focus: t('Rien à corriger sur cette séance, tu es dans les clous.'),
+    action: t("Vise le haut de la fourchette sur toutes tes séries : c'est ça qui déclenche la montée de charge."),
     tone: 'good',
   };
 };
@@ -401,12 +402,12 @@ export const getNutritionAdvice = (bodyWeightKg?: number): NutritionAdvice => {
     const daily = Math.round(bodyWeightKg * COACH_LIMITS.proteinPerKg);
     const perMeal = Math.round(daily / COACH_LIMITS.proteinMeals / 5) * 5;
     return {
-      main: `Un vrai repas dans les ${COACH_LIMITS.postWorkoutHours} h qui suivent, pas de course contre la montre. Sur la journée : ${daily} g de protéines, soit ~${perMeal} g par repas sur ${COACH_LIMITS.proteinMeals}.`,
-      secondary: `${COACH_LIMITS.sleepMinHours} h de sommeil minimum — en dessous, le risque de blessure est multiplié par 1,7.`,
+      main: t('Un vrai repas dans les {h} h qui suivent, pas de course contre la montre. Sur la journée : {d} g de protéines, soit ~{p} g par repas sur {m}.', { h: COACH_LIMITS.postWorkoutHours, d: daily, p: perMeal, m: COACH_LIMITS.proteinMeals }),
+      secondary: t('{h} h de sommeil minimum — en dessous, le risque de blessure est multiplié par 1,7.', { h: COACH_LIMITS.sleepMinHours }),
     };
   }
   return {
-    main: `Un vrai repas dans les ${COACH_LIMITS.postWorkoutHours} h qui suivent, pas de course contre la montre. Vise ${fr(COACH_LIMITS.proteinPerKg)} g de protéines par kg de poids de corps sur la journée, répartis sur ${COACH_LIMITS.proteinMeals} repas.`,
-    secondary: `${COACH_LIMITS.sleepMinHours} h de sommeil minimum — en dessous, le risque de blessure est multiplié par 1,7.`,
+    main: t('Un vrai repas dans les {h} h qui suivent, pas de course contre la montre. Vise {g} g de protéines par kg de poids de corps sur la journée, répartis sur {m} repas.', { h: COACH_LIMITS.postWorkoutHours, g: fr(COACH_LIMITS.proteinPerKg), m: COACH_LIMITS.proteinMeals }),
+    secondary: t('{h} h de sommeil minimum — en dessous, le risque de blessure est multiplié par 1,7.', { h: COACH_LIMITS.sleepMinHours }),
   };
 };

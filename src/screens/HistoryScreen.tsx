@@ -11,6 +11,7 @@ import { EmptyState } from '../components/EmptyState';
 import { IconArrowLeft, IconCalendar, IconClose, IconDumbbell, IconSearch, IconZap } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
 import { useScreenClass } from '../hooks/useScreenClass';
+import { dateLocale, t, weekdayLetters } from '../i18n';
 
 interface HistoryScreenProps { onBack: () => void; }
 
@@ -18,13 +19,13 @@ const startOfDay = (ts: number): number => { const d = new Date(ts); d.setHours(
 const formatDate = (ts: number): string => {
   // Jours calendaires (et non tranches de 24 h) : une séance d'hier 21 h n'est pas « aujourd'hui ».
   const diffDays = Math.round((startOfDay(Date.now()) - startOfDay(ts)) / 86400000);
-  if (diffDays <= 0) return "Aujourd'hui";
-  if (diffDays === 1) return 'Hier';
-  if (diffDays < 7) return `Il y a ${diffDays} j`;
-  return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  if (diffDays <= 0) return t("Aujourd'hui");
+  if (diffDays === 1) return t('Hier');
+  if (diffDays < 7) return t('Il y a {n} j', { n: diffDays });
+  return new Date(ts).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric' });
 };
 
-const WEEKDAY_LABELS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
 
 type DayTypeFilter = 'all' | 'pull' | 'push' | 'legs';
 const DAY_TYPE_FILTERS: { id: DayTypeFilter; label: string }[] = [
@@ -60,7 +61,7 @@ const MonthCalendar: React.FC<{ history: HistoryEntry[] }> = ({ history }) => {
     }
   }
 
-  const monthLabel = viewDate.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  const monthLabel = viewDate.toLocaleDateString(dateLocale(), { month: 'long', year: 'numeric' });
   const sessionsThisMonth = Object.values(sessionsByDay).reduce((n, list) => n + list.length, 0);
 
   return (
@@ -75,7 +76,7 @@ const MonthCalendar: React.FC<{ history: HistoryEntry[] }> = ({ history }) => {
         >›</button>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, marginBottom: 6 }}>
-        {WEEKDAY_LABELS.map((d, i) => (
+        {weekdayLetters().map((d, i) => (
           <span key={i} style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: 9, fontWeight: 700 }}>{d}</span>
         ))}
       </div>
@@ -105,7 +106,7 @@ const MonthCalendar: React.FC<{ history: HistoryEntry[] }> = ({ history }) => {
         })}
       </div>
       <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 10, textAlign: 'center' }}>
-        {sessionsThisMonth > 0 ? `${sessionsThisMonth} séance${sessionsThisMonth > 1 ? 's' : ''} ce mois-ci` : 'Aucune séance ce mois-ci'}
+        {sessionsThisMonth > 0 ? t(sessionsThisMonth > 1 ? '{n} séances ce mois-ci' : '{n} séance ce mois-ci', { n: sessionsThisMonth }) : t('Aucune séance ce mois-ci')}
       </p>
     </div>
   );
@@ -147,11 +148,11 @@ const screenClass = useScreenClass();
       <div style={scroll}>
 
         <div style={headerRow}>
-          <button onClick={onBack} className="glass-icon" style={backBtn} aria-label="Retour"><IconArrowLeft size={17} /></button>
+          <button onClick={onBack} className="glass-icon" style={backBtn} aria-label={t("Retour")}><IconArrowLeft size={17} /></button>
           <GlassIcon size={38} accent><IconCalendar size={19} /></GlassIcon>
           <div>
-            <h1 style={title}>Historique</h1>
-            <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>{history.length} séance{history.length > 1 ? 's' : ''} enregistrée{history.length > 1 ? 's' : ''}</p>
+            <h1 style={title}>{t('Historique')}</h1>
+            <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>{t(history.length > 1 ? '{n} séances enregistrées' : '{n} séance enregistrée', { n: history.length })}</p>
           </div>
         </div>
 
@@ -164,7 +165,7 @@ const screenClass = useScreenClass();
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Rechercher un exercice ou une séance..."
+                placeholder={t("Rechercher un exercice ou une séance...")}
                 style={searchInput}
               />
               {query !== '' && (
@@ -183,7 +184,7 @@ const screenClass = useScreenClass();
                     color: dayFilter === f.id ? '#fff' : 'var(--text-muted)',
                   }}
                 >
-                  {f.label}
+                  {t(f.label)}
                 </button>
               ))}
             </div>
@@ -194,21 +195,21 @@ const screenClass = useScreenClass();
           <div style={card}>
             <EmptyState
               icon={<IconCalendar size={22} />}
-              text="Pas encore de séance terminée. Ton journal d'entraînement apparaîtra ici au fil du temps."
+              text={t("Pas encore de séance terminée. Ton journal d'entraînement apparaîtra ici au fil du temps.")}
             />
           </div>
         ) : filteredHistory.length === 0 ? (
           <div style={card}>
             <EmptyState
               icon={<IconSearch size={22} />}
-              text="Aucune séance ne correspond à cette recherche."
+              text={t("Aucune séance ne correspond à cette recherche.")}
             />
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {isFiltering && (
               <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: -4 }}>
-                {filteredHistory.length} résultat{filteredHistory.length > 1 ? 's' : ''}
+                {t(filteredHistory.length > 1 ? '{n} résultats' : '{n} résultat', { n: filteredHistory.length })}
               </p>
             )}
             {filteredHistory.map((entry) => {
@@ -250,15 +251,15 @@ const screenClass = useScreenClass();
                           <div key={exId} style={{ marginBottom: 8 }}>
                             <p style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700 }}>{name}</p>
                             <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
-                              {done.map((s) => `${s.weight ? formatWeightForDisplay(s.weight, weightUnit).replace('.', ',') + ' ' + weightUnitLabel(weightUnit) : 'PDC'} × ${s.reps}`).join('  ·  ')}
+                              {done.map((s) => `${s.weight ? formatWeightForDisplay(s.weight, weightUnit).replace('.', ',') + ' ' + weightUnitLabel(weightUnit) : t('PDC')} × ${s.reps}`).join('  ·  ')}
                             </p>
                           </div>
                         );
                       })}
                       <button
-                        onClick={() => { if (window.confirm('Supprimer cette séance de l\'historique ? Cette action est définitive.')) { deleteHistoryEntry(entry.id); setOpenId(null); } }}
+                        onClick={() => { if (window.confirm(t("Supprimer cette séance de l'historique ? Cette action est définitive."))) { deleteHistoryEntry(entry.id); setOpenId(null); } }}
                         style={{ marginTop: 4, padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border-strong)', background: 'transparent', color: '#e03030', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
-                      >Supprimer cette séance</button>
+                      >{t('Supprimer cette séance')}</button>
                     </div>
                   )}
                 </div>

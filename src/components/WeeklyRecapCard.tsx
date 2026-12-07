@@ -1,6 +1,7 @@
 import React from 'react';
 import type { HistoryEntry } from '../data/types';
 import { bucketByWeek, getMostRecentPersonalRecord } from '../utils/training';
+import { dateLocale, t } from '../i18n';
 
 interface Props { history: HistoryEntry[]; weeklySessionGoal: number; }
 
@@ -25,20 +26,20 @@ export const WeeklyRecapCard: React.FC<Props> = ({ history, weeklySessionGoal })
   const weekPr = pr && Date.now() - pr.date < 7 * 86400000 ? pr : null;
 
   const streakLine = streak > 0
-    ? `🔥 ${streak} semaine${streak > 1 ? 's' : ''} d'affilée`
-    : "Atteins ton objectif cette semaine pour lancer ta série";
+    ? `🔥 ${t(streak > 1 ? "{n} semaines d'affilée" : "{n} semaine d'affilée", { n: streak })}`
+    : t('Atteins ton objectif cette semaine pour lancer ta série');
 
   return (
-    <div className="glass-card home-card" aria-label="Récap de la semaine">
-      <span className="home-eyebrow">Cette semaine</span>
+    <div className="glass-card home-card" aria-label={t('Récap de la semaine')}>
+      <span className="home-eyebrow">{t('Cette semaine')}</span>
       <p style={{ color: streak > 0 ? 'var(--h-text)' : 'var(--h-muted)', fontSize: 14, fontWeight: streak > 0 ? 700 : 500 }}>{streakLine}</p>
       <div className="home-big">
         <b>{current.sessionCount}</b>
-        <i>/ {weeklySessionGoal} séances · {Math.round(current.tonnage).toLocaleString('fr-FR')} kg</i>
+        <i>/ {t('{n} séances', { n: weeklySessionGoal })} · {Math.round(current.tonnage).toLocaleString(dateLocale())} kg</i>
       </div>
       {weekPr && (
         <p className="home-small">
-          Record : {weekPr.exerciseName} {weekPr.weight} kg (avant {weekPr.previousMax} kg)
+          {t('Record : {ex} {w} kg (avant {p} kg)', { ex: weekPr.exerciseName, w: weekPr.weight, p: weekPr.previousMax })}
         </p>
       )}
     </div>

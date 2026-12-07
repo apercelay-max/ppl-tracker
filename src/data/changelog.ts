@@ -14,6 +14,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-07-anglais',
+    title: 'PPL en anglais',
+    items: [
+      'Nouveau : choix de la langue dans Réglages → Apparence (Auto, Français, English).',
+      'Au tout premier lancement, le quiz commence par demander la langue. Les comptes existants restent en français.',
+      'Traduits : l’accueil, la séance, l’Historique, les Stats et les Réglages. Les autres écrans (Coach, Profil, Cardio…) et les noms d’exercices restent en français pour l’instant.',
+      'Les dates et les nombres suivent la langue choisie.',
+    ],
+  },
+  {
     id: '2026-12-07-animations-reduites',
     title: 'Photos de progression, et une appli plus rapide',
     items: [

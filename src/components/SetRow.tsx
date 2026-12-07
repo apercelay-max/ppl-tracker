@@ -9,6 +9,7 @@ import { solvePlates, nearestAchievable, describePlates, formatKg } from '../uti
 import type { PlatePair } from '../utils/plates';
 import { PlatesViz } from './PlatesViz';
 import type { CoachTip } from '../utils/coach';
+import { t } from '../i18n';
 
 interface SetRowProps {
   setNumber: number;
@@ -191,8 +192,8 @@ export const SetRow: React.FC<SetRowProps> = ({
         platePerSide = solved.perSide;
         plateHint = {
           text: solved.perSide.length === 0
-            ? `Barre à vide (${formatKg(barKg)} kg)`
-            : `Par côté : ${describePlates(solved)}`,
+            ? t('Barre à vide ({kg} kg)', { kg: formatKg(barKg) })
+            : t('Par côté : {p}', { p: describePlates(solved) }),
           warn: false,
         };
       } else {
@@ -200,8 +201,8 @@ export const SetRow: React.FC<SetRowProps> = ({
         const options = [below, above].filter((v): v is number => v !== null).map((v) => `${formatKg(v)} kg`);
         plateHint = {
           text: options.length > 0
-            ? `${formatKg(kg)} kg impossible ici → ${options.join(' ou ')}`
-            : `${formatKg(kg)} kg impossible avec tes disques`,
+            ? t('{kg} kg impossible ici → {o}', { kg: formatKg(kg), o: options.join(t(' ou ')) })
+            : t('{kg} kg impossible avec tes disques', { kg: formatKg(kg) }),
           warn: true,
         };
       }
@@ -220,7 +221,7 @@ export const SetRow: React.FC<SetRowProps> = ({
   // Petit rappel "Dernière fois" affiché sous chaque série, quand on a
   // une donnée exploitable de la séance précédente pour cet exercice.
   const lastTimeHint = lastTime && lastTime.completed && lastTime.reps !== '—'
-    ? `Dernière fois : ${lastTime.weight ? formatWeightForDisplay(lastTime.weight, weightUnit) : 'PDC'} ${weightUnitLabel(weightUnit)} × ${lastTime.reps}`
+    ? `${t('Dernière fois : ')}${lastTime.weight ? formatWeightForDisplay(lastTime.weight, weightUnit) : 'PDC'} ${weightUnitLabel(weightUnit)} × ${lastTime.reps}`
     : null;
 
   // Badge delta "en direct" vs la dernière fois (comparaison "ghost set") :
@@ -264,8 +265,8 @@ export const SetRow: React.FC<SetRowProps> = ({
       <div className="sv2-setwrap">
         <div className="sv2-set skipped">
           <span className="n">{setNumber}</span>
-          <span className="v" style={{ fontStyle: 'italic' }}>Passée</span>
-          {onEdit ? <button onClick={onEdit} className="sv2-edit" title="Modifier">Modifier</button> : <span />}
+          <span className="v" style={{ fontStyle: 'italic' }}>{t('Passée')}</span>
+          {onEdit ? <button onClick={onEdit} className="sv2-edit" title={t("Modifier")}>Modifier</button> : <span />}
         </div>
       </div>
     );
@@ -281,9 +282,9 @@ export const SetRow: React.FC<SetRowProps> = ({
           <span className={`n${justValidated ? ' check-pop' : ''}`}>{outOfRange ? '!' : <DrawnCheck draw={justValidated} />}</span>
           <span className="v">
             {w ? <><RollNumber value={w} animate={justValidated} /> {weightUnitLabel(weightUnit)}</> : 'PDC'} × <b className={outOfRange ? 'amber-pulse' : undefined}><RollNumber value={entry.reps} animate={justValidated} delay={140} /></b>
-            {outOfRange && <span style={{ color: 'var(--h-warn)', fontSize: 12, fontWeight: 500 }}> · hors fourchette</span>}
+            {outOfRange && <span style={{ color: 'var(--h-warn)', fontSize: 12, fontWeight: 500 }}> {t('· hors fourchette')}</span>}
           </span>
-          {onEdit ? <button onClick={onEdit} className="sv2-edit" title="Modifier cette série">Modifier</button> : <span />}
+          {onEdit ? <button onClick={onEdit} className="sv2-edit" title={t("Modifier cette série")}>Modifier</button> : <span />}
         </div>
         {lastTimeHint && <p className="sv2-hint">{lastTimeHint}</p>}
       </div>
@@ -296,7 +297,7 @@ export const SetRow: React.FC<SetRowProps> = ({
       <div className="sv2-setwrap">
         <div className="sv2-set">
           <span className="n">{setNumber}</span>
-          <span className="v">À faire</span>
+          <span className="v">{t('À faire')}</span>
           <span className="t">{targetReps} reps</span>
         </div>
         {/* Pendant le repos, la prochaine série n'est pas encore active : c'est
@@ -319,15 +320,15 @@ export const SetRow: React.FC<SetRowProps> = ({
     <div className="sv2-setwrap">
       <div className="sv2-set now">
         <span className="n">{setNumber}</span>
-        <span className="v">En cours</span>
+        <span className="v">{t('En cours')}</span>
         <span className="t">{targetReps} reps</span>
       </div>
       <div className="sv2-entry">
         <div className="sv2-steppers">
           <div className="sv2-stepper">
             <span className="sv2-stepper-label">
-              <label htmlFor={`sv2-weight-${setNumber}`}>Poids</label>
-              <button type="button" onClick={handleToggleWeightUnit} className="sv2-unit" title="Changer l'unité">{weightUnitLabel(weightUnit)}</button>
+              <label htmlFor={`sv2-weight-${setNumber}`}>{t('Poids')}</label>
+              <button type="button" onClick={handleToggleWeightUnit} className="sv2-unit" title={t("Changer l'unité")}>{weightUnitLabel(weightUnit)}</button>
             </span>
             <input id={`sv2-weight-${setNumber}`} type="text" inputMode="decimal" value={weight}
               onChange={(e) => handleWeightChange(e.target.value)} placeholder={textWeightHint || '0'} onFocus={(e) => e.target.select()} />
@@ -337,23 +338,23 @@ export const SetRow: React.FC<SetRowProps> = ({
             </div>
           </div>
           <div className="sv2-stepper">
-            <span className="sv2-stepper-label"><label htmlFor={`sv2-reps-${setNumber}`}>Reps</label></span>
+            <span className="sv2-stepper-label"><label htmlFor={`sv2-reps-${setNumber}`}>{t('Reps')}</label></span>
             <input id={`sv2-reps-${setNumber}`} type="text" inputMode="numeric" value={reps}
               onChange={(e) => setReps(cleanRepsInput(e.target.value))} placeholder="–" onFocus={(e) => e.target.select()}
               onKeyDown={(e) => e.key === 'Enter' && handleValidate()} />
             <div className="sv2-stepper-btns">
-              <button type="button" onClick={() => handleRepsStep(-1)} aria-label="Une rep de moins">−</button>
-              <button type="button" onClick={() => handleRepsStep(1)} aria-label="Une rep de plus">+</button>
+              <button type="button" onClick={() => handleRepsStep(-1)} aria-label={t("Une rep de moins")}>−</button>
+              <button type="button" onClick={() => handleRepsStep(1)} aria-label={t("Une rep de plus")}>+</button>
             </div>
           </div>
         </div>
         <button
           className={'sv2-validate' + (isLivePR ? ' validate-btn-pr' : '')}
           onClick={handleValidate} disabled={!setIsValid}
-          title={isLivePR ? 'Nouveau record en vue !' : undefined}
+          title={isLivePR ? t('Nouveau record en vue !') : undefined}
         >
           <IconCheck size={18} />
-          {isLivePR ? 'Valider · record en vue' : reps ? `Valider la série ${setNumber}` : 'Indique tes reps'}
+          {isLivePR ? t('Valider · record en vue') : reps ? t('Valider la série {n}', { n: setNumber }) : t('Indique tes reps')}
         </button>
         {coachHint && (
           <p style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.4, color: COACH_TONE_COLOR[coachHint.tone] }}>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { BodyRegionKey } from '../utils/training';
+import { t } from '../i18n';
 
 interface BodyDiagramProps {
   // Intensité 0..1 par région — 0/absent = pas travaillé, 1 = groupe le
@@ -45,7 +46,7 @@ export const BodyDiagram: React.FC<BodyDiagramProps> = ({ intensity, fillOverrid
     <svg viewBox="0 0 240 165" style={{ width: '100%', maxWidth: 320, display: 'block', margin: '0 auto' }}>
       {/* ─── Vue de face ─── */}
       <g>
-        <text x="55" y="10" textAnchor="middle" fontSize="7" fill="var(--text-dim)" fontWeight="700" letterSpacing="1">FACE</text>
+        <text x="55" y="10" textAnchor="middle" fontSize="7" fill="var(--text-dim)" fontWeight="700" letterSpacing="1">{t('FACE')}</text>
         <ellipse cx="55" cy="23" rx="10" ry="11" fill="var(--bg-elevated)" stroke={REGION_STROKE} strokeWidth="1" />
         <rect x="50" y="32" width="10" height="6" fill="var(--bg-elevated)" stroke={REGION_STROKE} strokeWidth="1" />
         {muscle('front-shoulder', 'ellipse', { cx: 32, cy: 44, rx: 9, ry: 8 })}
@@ -64,7 +65,7 @@ export const BodyDiagram: React.FC<BodyDiagramProps> = ({ intensity, fillOverrid
 
       {/* ─── Vue de dos ─── */}
       <g transform="translate(130,0)">
-        <text x="55" y="10" textAnchor="middle" fontSize="7" fill="var(--text-dim)" fontWeight="700" letterSpacing="1">DOS</text>
+        <text x="55" y="10" textAnchor="middle" fontSize="7" fill="var(--text-dim)" fontWeight="700" letterSpacing="1">{t('DOS')}</text>
         <ellipse cx="55" cy="23" rx="10" ry="11" fill="var(--bg-elevated)" stroke={REGION_STROKE} strokeWidth="1" />
         <rect x="50" y="32" width="10" height="6" fill="var(--bg-elevated)" stroke={REGION_STROKE} strokeWidth="1" />
         {muscle('back-shoulder', 'ellipse', { cx: 32, cy: 44, rx: 9, ry: 8 })}

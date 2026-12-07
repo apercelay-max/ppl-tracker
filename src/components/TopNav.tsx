@@ -2,6 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 're
 import { useWorkoutStore } from '../store/workoutStore';
 import { TABS, TAB_ICONS } from './NavBar';
 import type { NavView } from './NavBar';
+import { t } from '../i18n';
 
 // Barre d'onglets du haut : l'autre choix possible à la place de la capsule du bas
 // (Réglages → Barre de menus → Position). Deux présentations, même contenu :
@@ -112,11 +113,11 @@ export const TopNav: React.FC<TopNavProps> = ({ variant, active, onNavigate, onS
       type="button"
       className="topnav-lbl"
       aria-expanded={open}
-      aria-label={`Onglets, ${current.label}`}
+      aria-label={`${t("Onglets")}, ${t(current.label)}`}
       onClick={() => { window.clearTimeout(closeTimer.current); setOpen((v) => !v); }}
     >
-      <span className="topnav-lbl-t">Onglets :</span>
-      <span className="topnav-cur"><span>{current.label}</span></span>
+      <span className="topnav-lbl-t">{t("Onglets :")}</span>
+      <span className="topnav-cur"><span>{t(current.label)}</span></span>
       {variant === 'ruban'
         ? <span className="topnav-chev"><ChevronIcon /></span>
         : <span className="topnav-plus"><PlusThin /></span>}
@@ -161,7 +162,7 @@ export const TopNav: React.FC<TopNavProps> = ({ variant, active, onNavigate, onS
                   onClick={() => choose(tab.id)}
                 >
                   <Icon size={18} filled={on} />
-                  <span>{tab.label}</span>
+                  <span>{t(tab.label)}</span>
                 </button>
               );
             })}
@@ -192,7 +193,7 @@ export const TopNav: React.FC<TopNavProps> = ({ variant, active, onNavigate, onS
                         onClick={() => choose(tab.id)}
                       >
                         <Icon size={16} filled={on} />
-                        <span>{tab.label}</span>
+                        <span>{t(tab.label)}</span>
                       </button>
                     );
                   })}

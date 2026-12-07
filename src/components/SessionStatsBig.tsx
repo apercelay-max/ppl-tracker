@@ -10,6 +10,7 @@ import { WorkoutSession, WorkoutDay, HistoryEntry } from '../data/types';
 import { SessionTimingCard } from './SessionTimingCard';
 import { FlipClock } from './FlipClock';
 import { TonnageBar } from './TonnageBar';
+import { t } from '../i18n';
 
 interface SessionStatsBigProps {
   session: WorkoutSession;
@@ -57,17 +58,17 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
   return (
     <div style={scrollArea}>
       <div style={inner}>
-        <p style={screenTitle}>{workout.name} - Stats de la séance</p>
+        <p style={screenTitle}>{workout.name} - {t('Stats de la séance')}</p>
 
         <SessionTimingCard workout={workout} session={session} />
 
         <div style={card}>
-          <p style={label}>DURÉE</p>
+          <p style={label}>{t('DURÉE')}</p>
           <p style={{ ...bigNum, color: '#4CAF50' }}><FlipClock value={chrono} /></p>
         </div>
 
         <div style={card}>
-          <p style={label}>SÉRIES</p>
+          <p style={label}>{t('SÉRIES')}</p>
           <p style={bigNum}>{completedSets} <span style={unitSpan}>/ {totalSets}</span></p>
           <div style={progressTrack}>
             <div style={{ ...progressFill, width: progressPct + '%' }} />
@@ -75,7 +76,7 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
         </div>
 
         <div style={card}>
-          <p style={label}>TONNAGE SOULEVÉ</p>
+          <p style={label}>{t('TONNAGE SOULEVÉ')}</p>
           <p style={bigNum}>{tonnageDisplay} <span style={unitSpan}>{weightUnitLabel(weightUnit)}</span></p>
           <TonnageBar tonnageKg={tonnageKg} />
         </div>
@@ -84,18 +85,18 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
               <div style={card}>
                 <p style={label}>
                   <span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconTrendingUp size={12} /></span>
-                  VS SÉANCE PRÉCÉDENTE
+                  {t('VS SÉANCE PRÉCÉDENTE')}
                 </p>
                 {tonnageKg > 0 ? (
                   <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 10 }}>
-                    {workout.name} précédente ({previousTonnageDisplay} {weightUnitLabel(weightUnit)}) :{' '}
+                    {t('{name} précédente', { name: workout.name })} ({previousTonnageDisplay} {weightUnitLabel(weightUnit)}) :{' '}
                     <strong style={{ color: (tonnagePctVsPrevious ?? 0) >= 0 ? '#4CAF50' : '#f5a623' }}>
                       {(tonnagePctVsPrevious ?? 0) >= 0 ? '+' : ''}{tonnagePctVsPrevious}%
                     </strong>
                   </p>
                 ) : (
                   <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 10 }}>
-                    Objectif : dépasser {previousTonnageDisplay} {weightUnitLabel(weightUnit)}
+                    {t('Objectif : dépasser {n}', { n: previousTonnageDisplay + ' ' + weightUnitLabel(weightUnit) })}
                   </p>
                 )}
                 <div style={progressTrack}>
@@ -105,16 +106,16 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
             )}
             <div style={cardRow}>
           <div style={{ ...card, flex: 1 }}>
-            <p style={label}>FRÉQUENCE CARDIAQUE</p>
+            <p style={label}>{t('FRÉQUENCE CARDIAQUE')}</p>
             {connected ? (
               <>
                 <p style={{ ...bigNum, color: hrColor, fontSize: 26 }}>{hr ?? '-'} <span style={unitSpan}>bpm</span></p>
-                <button style={smallBtn} onClick={disconnect}>Déconnecter</button>
+                <button style={smallBtn} onClick={disconnect}>{t('Déconnecter')}</button>
               </>
             ) : (
               <>
                 <p style={{ fontSize: 18, color: 'var(--text-dim)', fontWeight: 200, marginBottom: 10 }}>
-                  {connecting ? 'Connexion…' : '-'}
+                  {connecting ? t('Connexion…') : '-'}
                 </p>
                 <button
                   style={{
@@ -126,28 +127,28 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
                   onClick={isSupported ? connect : undefined}
                   disabled={connecting || !isSupported}
                 >
-                  {!isSupported ? 'iOS non supporté' : connecting ? 'Connexion…' : 'Connecter'}
+                  {!isSupported ? t('iOS non supporté') : connecting ? t('Connexion…') : t('Connecter')}
                 </button>
                 {error && <p style={{ color: '#f66', fontSize: 11, marginTop: 6 }}>{error}</p>}
               </>
             )}
           </div>
           <div style={{ ...card, flex: 1 }}>
-            <p style={label}>CALORIES</p>
+            <p style={label}>{t('CALORIES')}</p>
             <p style={{ ...bigNum, fontSize: 26 }}>{cal} <span style={unitSpan}>kcal</span></p>
             <p style={{ color: 'var(--text-micro)', fontSize: 10, marginTop: 4 }}>
-              {hr ? 'base sur FC' : 'estimation ~' + caloriesPerHour + ' kcal/h'}
+              {hr ? t('base sur FC') : t('estimation ~{n} kcal/h', { n: caloriesPerHour })}
             </p>
           </div>
         </div>
 
         <div style={card}>
-          <p style={label}>MUSCLES SOLLICITÉS</p>
+          <p style={label}>{t('MUSCLES SOLLICITÉS')}</p>
           <BodyDiagram intensity={bodyIntensity} />
         </div>
 
         <div style={card}>
-          <p style={label}>RECORDS DE LA SÉANCE</p>
+          <p style={label}>{t('RECORDS DE LA SÉANCE')}</p>
           {prList.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {prList.map((name) => (
@@ -158,7 +159,7 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
               ))}
             </div>
           ) : (
-            <p style={{ color: 'var(--text-muted)', fontSize: 12 }}>Pas encore de record dans cette séance – à toi de jouer !</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t('Pas encore de record dans cette séance – à toi de jouer !')}</p>
           )}
         </div>
       </div>

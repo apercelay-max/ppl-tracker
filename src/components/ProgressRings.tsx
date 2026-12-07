@@ -5,6 +5,7 @@ import { getMuscleRecoverySummary } from '../utils/training';
 import { weeklyLoads } from '../utils/trainingStatus';
 import { loadRingFill } from '../utils/ringsLoad';
 import { prefersReducedMotion } from '../utils/motion';
+import { t } from '../i18n';
 
 interface ProgressRingsProps {
   history: HistoryEntry[];
@@ -75,8 +76,10 @@ export const ProgressRings: React.FC<ProgressRingsProps> = ({ history, cardioHis
   useEffect(() => play(), [play]);
   const replay = () => { setRun((r) => r + 1); play(); };
 
-  // Même fenêtre glissante de 7 jours que le compteur « Semaine » de l'accueil.
-  const sessions = history.filter((e) => Date.now() - e.date < 7 * 86400000).length;
+  // Même fenêtre que le compteur « Semaine » de l'accueil et ses pastilles :
+  // aujourd'hui et les 6 jours calendaires d'avant, depuis minuit.
+  const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - 6);
+  const sessions = history.filter((e) => e.date >= weekStart.getTime()).length;
   const { averagePct } = getMuscleRecoverySummary(history);
   const [thisWeekLoad, ...pastLoads] = weeklyLoads(history, cardioHistory, 5);
   const loadFill = loadRingFill(thisWeekLoad, pastLoads);
@@ -87,20 +90,20 @@ export const ProgressRings: React.FC<ProgressRingsProps> = ({ history, cardioHis
     charge: loadFill,
   };
   const summary = [
-    `Séances ${sessions} sur ${weeklySessionGoal}`,
-    `Repos ${Math.round(averagePct * 100)} %`,
-    `Charge ${loadFill === null ? 'inconnue' : `${Math.round(loadFill * 100)} %`}`,
+    t('Séances {a} sur {b}', { a: sessions, b: weeklySessionGoal }),
+    t('Repos {n} %', { n: Math.round(averagePct * 100) }),
+    loadFill === null ? t('Charge inconnue') : t('Charge {n} %', { n: Math.round(loadFill * 100) }),
   ].join(', ');
 
   const rootStyle = { '--pr-dur': `${timing.dur}ms`, '--pr-stagger': `${timing.stagger}ms` } as React.CSSProperties;
-  const labels: Record<RingKey, string> = { seances: 'Séances', repos: 'Repos', charge: 'Charge' };
+  const labels: Record<RingKey, string> = { seances: t('Séances'), repos: t('Repos'), charge: t('Charge') };
 
   return (
     <section
       className={`glass-card pr pr--${variant}`}
       style={rootStyle}
-      aria-label="Ta semaine en anneaux"
-      title="Toucher pour rejouer l'animation"
+      aria-label={t('Ta semaine en anneaux')}
+      title={t("Toucher pour rejouer l'animation")}
       tabIndex={0}
       onClick={replay}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); replay(); } }}
