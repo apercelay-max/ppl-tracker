@@ -628,8 +628,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   );
 
   const weeklyGoalSection = homeSections.weeklyGoal && (() => {
-    const now = Date.now();
-    const sessionsThisWeek = history.filter((e) => now - e.date < 7 * 86400000).length;
+    // Même fenêtre que les pastilles des 7 jours (aujourd'hui + les 6 jours
+    // calendaires d'avant, depuis minuit) : avec « 7 × 24 h avant maintenant »,
+    // une séance d'il y a 7 jours comptait sans avoir de pastille.
+    const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - 6);
+    const sessionsThisWeek = history.filter((e) => e.date >= weekStart.getTime()).length;
     const goalReached = sessionsThisWeek >= weeklySessionGoal;
     const goalColor = blockColor('weeklyGoal', 'var(--brand-1)');
     // Les 7 derniers jours, aujourd'hui en dernier : la même fenêtre glissante
@@ -1192,6 +1195,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
 
         {/* Dans le cockpit, anneaux et résumés vivent dans la colonne de droite (voir plus bas). */}
         {!homeEditMode && !cockpit && history.length > 0 && <ProgressRings history={history} cardioHistory={cardioHistory} weeklySessionGoal={weeklySessionGoal} variant={uiStyle} />}
+        {/* Binôme : d'habitude rangé sous la carte « Semaine ». Si l'utilisateur a
+            masqué cette carte, l'anneau du partenaire et ses relances doivent
+            rester visibles : il a rejoint un binôme, il veut le voir. */}
+        {!homeEditMode && !cockpit && !homeSections.weeklyGoal && binomeCard}
+        {!homeEditMode && !cockpit && !homeSections.weeklyGoal && binomeInviteCard}
         {isSport && !cockpit && sportSummary}
         {isEpure && !cockpit && epureSummary}
 
@@ -1367,6 +1375,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                 {hasSide && (
                   <div className="home-col">
                     {history.length > 0 && <ProgressRings history={history} cardioHistory={cardioHistory} weeklySessionGoal={weeklySessionGoal} variant={uiStyle} />}
+                    {!homeSections.weeklyGoal && binomeCard}
+                    {!homeSections.weeklyGoal && binomeInviteCard}
                     {isSport ? sportSummary : isEpure ? epureSummary : recoveryBlock}
                     {loadBlock}
                   </div>

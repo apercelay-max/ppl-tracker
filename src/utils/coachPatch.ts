@@ -176,6 +176,16 @@ const isCompound = (ex: Exercise): boolean => {
 };
 
 /**
+ * Un exercice du catalogue est-il déjà dans la séance ? Comparer les seuls
+ * identifiants `cat-<id>` ne suffit pas : les programmes intégrés ont leurs
+ * propres identifiants (`push-a-6`…). On résout donc chaque exercice présent
+ * vers le catalogue, comme isCompound, sinon le coach pouvait ajouter un
+ * mouvement déjà au programme.
+ */
+const alreadyInDay = (day: WorkoutDay, cat: CatalogExercise): boolean =>
+  day.exercises.some((e) => e.id === `cat-${cat.id}` || findCatalogExercise(e.id, e.name)?.id === cat.id);
+
+/**
  * Vérifie une proposition contre le programme réel. Ne modifie rien : renvoie
  * les opérations retenues, le « avant → après » à afficher, et les rejets.
  */
@@ -296,7 +306,7 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
         rejets.push(`Exercice de remplacement introuvable dans le catalogue (${op.catalogueId ?? op.parNom ?? '?'}) : ignoré.`);
         continue;
       }
-      if (day.exercises.some((e) => e.id === `cat-${cat.id}`) || alreadyAdded(day.id, cat.id)) {
+      if (alreadyInDay(day, cat) || alreadyAdded(day.id, cat.id)) {
         rejets.push(`${cat.name} est déjà dans ${day.name} : remplacement ignoré.`);
         continue;
       }
@@ -311,7 +321,7 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
         rejets.push(`Exercice introuvable dans le catalogue (${op.catalogueId ?? op.nom ?? '?'}) : ajout ignoré.`);
         continue;
       }
-      if (day.exercises.some((e) => e.id === `cat-${cat.id}`) || alreadyAdded(day.id, cat.id)) {
+      if (alreadyInDay(day, cat) || alreadyAdded(day.id, cat.id)) {
         rejets.push(`${cat.name} est déjà dans ${day.name} : ajout ignoré.`);
         continue;
       }

@@ -4,6 +4,7 @@ import { useSessionChrono } from '../hooks/useSessionChrono';
 import { useWorkoutStore } from '../store/workoutStore';
 import { computeTonnage } from '../utils/training';
 import { kgToLbs } from '../utils/weight';
+import { prefersReducedMotion } from '../utils/motion';
 
 // Séance sur grand écran (iPad en paysage) : l'exercice en cours au centre, le
 // précédent et le suivant en cartes inclinées derrière, et trois gestes.
@@ -59,7 +60,7 @@ const CORNER_H = 1 / 3;  // … et hauteur : le tiers supérieur de l'écran
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const reduceMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const reduceMotion = () => prefersReducedMotion();
 const tx = (axis: 'x' | 'y', v: number) => (axis === 'x' ? `translate3d(${v}px,0,0)` : `translate3d(0,${v}px,0)`);
 
 // Anime un élément d'une position à l'autre. Résout quand c'est fini (ou tout de

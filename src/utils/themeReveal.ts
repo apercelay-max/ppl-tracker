@@ -8,6 +8,7 @@
 
 interface ViewTransitionLike { ready: Promise<void> }
 type StartViewTransition = (update: () => void) => ViewTransitionLike;
+import { prefersReducedMotion } from './motion';
 
 // Dernier toucher : sert d'origine du cercle. Écouté dès l'import, en phase de
 // capture, pour être à jour même si le bouton arrête la propagation de l'événement.
@@ -18,7 +19,7 @@ if (typeof window !== 'undefined') {
 
 export function revealTheme(applyTheme: () => void): void {
   const start = (document as unknown as { startViewTransition?: StartViewTransition }).startViewTransition;
-  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = prefersReducedMotion();
   if (!start || reduced) { applyTheme(); return; }
   // Appliqué une seule fois, que ce soit par le navigateur ou par le filet de sécurité.
   let applied = false;

@@ -241,6 +241,8 @@ const hapticsEnabled = useWorkoutStore((s) => s.hapticsEnabled);
 const setHapticsEnabled = useWorkoutStore((s) => s.setHapticsEnabled);
 const ultraAnimationsEnabled = useWorkoutStore((s) => s.ultraAnimationsEnabled);
 const setUltraAnimationsEnabled = useWorkoutStore((s) => s.setUltraAnimationsEnabled);
+const reduceMotion = useWorkoutStore((s) => s.reduceMotion);
+const setReduceMotion = useWorkoutStore((s) => s.setReduceMotion);
 const uiStyle = useWorkoutStore((s) => s.uiStyle);
 const setUiStyle = useWorkoutStore((s) => s.setUiStyle);
 const scrollTilt = useWorkoutStore((s) => s.scrollTilt);
@@ -1435,6 +1437,28 @@ background: iconSize === sz ? '#fff' : 'var(--text-muted)',
 
 {/* Ultra animations */}
 <p style={{ ...subLabel, marginTop: 20 }}>EFFETS</p>
+{/* Animations réduites : pour ceux que le mouvement fatigue ou distrait. */}
+<div style={toggleRow}>
+<div style={{ flex: 1 }}>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Animations réduites</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
+Coupe les mouvements décoratifs (transitions, chiffres qui roulent, effets de défilement). L'appli reste identique, juste plus calme.
+</p>
+</div>
+<button
+onClick={() => setReduceMotion(!reduceMotion)}
+data-switch data-on={String(!!reduceMotion)}
+aria-label="Animations réduites"
+style={{
+...switchTrack,
+background: reduceMotion ? 'var(--brand-1)' : 'var(--bg-elevated)',
+justifyContent: reduceMotion ? 'flex-end' : 'flex-start',
+}}
+>
+<span style={switchThumb} />
+</button>
+</div>
+
 <div style={toggleRow}>
 <div style={{ flex: 1 }}>
 <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}><IconSparkles size={14} /> Ultra animations</p>

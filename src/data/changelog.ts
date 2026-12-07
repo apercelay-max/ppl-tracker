@@ -14,6 +14,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-07-animations-reduites',
+    title: 'Photos de progression, et une appli plus rapide',
+    items: [
+      'Nouveau dans l’écran Poids : tes photos de progression, avec une comparaison avant/après côte à côte. Elles restent sur ton téléphone, sans synchro ni envoi.',
+      'L’appli s’ouvre plus vite : les écrans secondaires ne se chargent que quand tu en as besoin (et restent disponibles sans réseau).',
+      'Nouveau réglage « Animations réduites » dans Réglages → Apparence → Effets, pour une appli plus calme.',
+      'Plusieurs corrections : la carte binôme ne disparaît plus avec la carte Semaine, le compteur de la semaine colle aux pastilles, et « Raccourcir la séance » ne coupe plus un superset en deux.',
+    ],
+  },
+  {
     id: '2026-11-20-barre-du-haut',
     title: 'Une barre d’onglets en haut',
     items: [

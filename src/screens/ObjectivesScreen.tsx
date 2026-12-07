@@ -26,7 +26,11 @@ const screenClass = useScreenClass();
   const [bodyWindowDays, setBodyWindowDays] = useState<number>(MUSCLE_ALERT_THRESHOLD_DAYS);
 
   const now = Date.now();
-  const sessionsThisWeek = history.filter((e) => now - e.date < 7 * 86400000).length;
+  // Même fenêtre que les pastilles des 7 jours (aujourd'hui + les 6 jours
+  // calendaires d'avant, depuis minuit) : avec « 7 × 24 h avant maintenant »,
+  // une séance d'il y a 7 jours comptait sans avoir de pastille.
+  const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - 6);
+  const sessionsThisWeek = history.filter((e) => e.date >= weekStart.getTime()).length;
   const pct = Math.min(1, sessionsThisWeek / weeklySessionGoal);
   const r = 30;
   const circumference = 2 * Math.PI * r;
@@ -116,9 +120,9 @@ const screenClass = useScreenClass();
                 const late = s.daysSince === null || s.daysSince > MUSCLE_ALERT_THRESHOLD_DAYS;
                 const color = s.daysSince === null ? '#f55555' : late ? '#f5a623' : '#4CAF50';
                 return (
-                  <div key={s.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{s.group}</span>
-                    <span style={{ color, fontSize: 12, fontWeight: 700 }}>
+                  <div key={s.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: 13, minWidth: 0 }}>{s.group}</span>
+                    <span style={{ color, fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
                       {s.daysSince === null ? 'jamais travaillé' : `${s.daysSince} j`}
                     </span>
                   </div>

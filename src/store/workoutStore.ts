@@ -7,7 +7,7 @@ import { getWorkout, getBaseWorkout, setCustomWorkouts, setSessionWorkoutOverrid
 import { applyAdaptation, passageAsGym, PASSAGE_GYM_ID, type Gym, type GymProfile, type SessionAdaptation } from '../utils/gymAdapt';
 import { Program } from '../data/programs';
 import { bucketByWeek, computeTonnage } from '../utils/training';
-import { getNextStep, setDoneIn } from '../utils/supersets';
+import { getNextStep, setDoneIn, protectedSupersetGroupIds, isCuttable } from '../utils/supersets';
 import type { TrainingProfile } from '../utils/onboardingQuiz';
 
 const notifSupported = typeof Notification !== 'undefined';
@@ -382,6 +382,9 @@ totalSessionsCompleted: number;
 totalCardioSessions: number;
 bestWeekStreak: number;
 hapticsEnabled: boolean;
+// « Animations réduites » (Réglages → Effets) : coupe les mouvements
+// décoratifs, comme le réglage Accessibilité du téléphone (voir utils/motion.ts).
+reduceMotion: boolean;
 ultraAnimationsEnabled: boolean;
 // Style visuel des effets "Ultra animations" (confettis par défaut, ou
 // feu d'artifice / étincelles — voir Réglages → Personnalisation).
@@ -506,6 +509,7 @@ setVoiceRate: (rate: number) => void;
 setVoiceVerbosity: (v: VoiceVerbosity) => void;
 setHapticsEnabled: (enabled: boolean) => void;
 setUltraAnimationsEnabled: (enabled: boolean) => void;
+setReduceMotion: (enabled: boolean) => void;
 setUltraAnimationStyle: (style: 'confetti' | 'fireworks' | 'sparkles') => void;
 setUltraTransitionStyle: (style: 'bounce' | 'slide' | 'zoom' | 'flip') => void;
 setSimplicityMode: (enabled: boolean) => void;
@@ -632,6 +636,7 @@ totalSessionsCompleted: 0,
 totalCardioSessions: 0,
 bestWeekStreak: 0,
 hapticsEnabled: true,
+reduceMotion: false,
 ultraAnimationsEnabled: false,
 ultraAnimationStyle: 'confetti',
 ultraTransitionStyle: 'bounce',
@@ -802,8 +807,10 @@ if (!session) return;
 const workout = getWorkout(session.dayId);
 if (!workout) return;
 const updated = { ...session.exerciseProgress };
+// Un superset/tri-set se coupe en entier ou pas du tout (voir isCuttable).
+const protectedGroupIds = protectedSupersetGroupIds(workout.exercises, (ex) => (updated[ex.id] ?? []).some((e) => e.completed));
 for (const ex of workout.exercises) {
-if (ex.essential === true) continue;
+if (!isCuttable(ex, protectedGroupIds)) continue;
 const entries = updated[ex.id] ?? [];
 const alreadyStarted = entries.some((e) => e.completed);
 if (alreadyStarted) continue;
@@ -981,11 +988,21 @@ if (timer.isPaused) get().resumeTimer();
 },
 
 deleteHistoryEntry: (id) => {
-  const { history, totalSessionsCompleted } = get();
-  if (!history.some((h) => h.id === id)) return;
+  const { history, totalSessionsCompleted, cycleDoneIds } = get();
+  const entry = history.find((h) => h.id === id);
+  if (!entry) return;
+  const remaining = history.filter((h) => h.id !== id);
+  // Sans ça, la séance supprimée restait cochée « faite » dans le cycle de
+  // l'accueil. Mais on ne la décoche que si plus aucune séance de ce jour ne
+  // reste dans le cycle en cours (qui commence à la dernière séance « jour 1 »,
+  // voir startSession) : supprimer un vieux doublon ne doit rien décocher.
+  const cycleStart = Math.max(...remaining.filter((h) => getWorkout(h.dayId)?.dayNumber === 1).map((h) => h.date));
+  const stillDone = entry.date < cycleStart
+    || remaining.some((h) => h.dayId === entry.dayId && h.date >= cycleStart);
   set({
-    history: history.filter((h) => h.id !== id),
+    history: remaining,
     totalSessionsCompleted: Math.max(0, totalSessionsCompleted - 1),
+    ...(stillDone ? {} : { cycleDoneIds: cycleDoneIds.filter((d) => d !== entry.dayId) }),
   });
 },
 
@@ -1371,6 +1388,7 @@ setVoiceRate: (rate) => set({ voiceRate: rate }),
 setVoiceVerbosity: (v) => set({ voiceVerbosity: v }),
 setHapticsEnabled: (enabled) => set({ hapticsEnabled: enabled }),
 setUltraAnimationsEnabled: (enabled) => set({ ultraAnimationsEnabled: enabled }),
+setReduceMotion: (enabled) => set({ reduceMotion: enabled }),
 setUltraAnimationStyle: (style) => set({ ultraAnimationStyle: style }),
 setUltraTransitionStyle: (style) => set({ ultraTransitionStyle: style }),
 setSimplicityMode: (enabled) => set({ simplicityMode: enabled }),
@@ -1461,6 +1479,7 @@ totalSessionsCompleted: state.totalSessionsCompleted,
 totalCardioSessions: state.totalCardioSessions,
 bestWeekStreak: state.bestWeekStreak,
 hapticsEnabled: state.hapticsEnabled,
+reduceMotion: state.reduceMotion,
 ultraAnimationsEnabled: state.ultraAnimationsEnabled,
 ultraAnimationStyle: state.ultraAnimationStyle,
 ultraTransitionStyle: state.ultraTransitionStyle,
@@ -1577,6 +1596,8 @@ merged.hapticsEnabled = p.hapticsEnabled ?? true;
 // aux autres retours sensoriels : c'est un effet plus voyant que
 // Léo doit choisir d'activer, pas quelque chose qu'on impose.
 merged.ultraAnimationsEnabled = p.ultraAnimationsEnabled ?? false;
+// Réglage ajouté en décembre 2026 : absent des données plus anciennes.
+merged.reduceMotion = p.reduceMotion ?? false;
 merged.ultraAnimationStyle = p.ultraAnimationStyle ?? 'confetti';
 merged.ultraTransitionStyle = p.ultraTransitionStyle ?? 'bounce';
 // 'dark' par défaut = comportement historique (avant l'ajout du

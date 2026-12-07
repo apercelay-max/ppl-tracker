@@ -7,6 +7,7 @@ import { MassUnit } from '../data/types';
 import { useScreenClass } from '../hooks/useScreenClass';
 import { removeRow } from '../utils/removeRow';
 import { WeightGauge } from '../components/WeightGauge';
+import { ProgressPhotos } from '../components/ProgressPhotos';
 
 interface PoidsScreenProps { onBack: () => void; }
 
@@ -93,7 +94,7 @@ const screenClass = useScreenClass();
           <GlassIcon size={38} accent><IconScale size={19} /></GlassIcon>
           <div>
             <h1 style={title}>Poids</h1>
-            <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>Suis l'évolution de ton poids de corps</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>Ton poids et ton physique, semaine après semaine</p>
           </div>
         </div>
 
@@ -162,6 +163,8 @@ const screenClass = useScreenClass();
         <div style={card}>
           <MiniLineChart points={chartPoints} unit="kg" emptyMessage="Ajoute au moins deux pesées pour voir ta courbe." />
         </div>
+
+        <ProgressPhotos />
 
         <p style={{ ...sectionLabel, marginTop: 16 }}>HISTORIQUE</p>
         {bodyWeightHistory.length === 0 ? (

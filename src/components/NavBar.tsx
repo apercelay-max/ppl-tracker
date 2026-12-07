@@ -5,6 +5,7 @@ import {
 HomeIcon, TargetIcon, CalendarIcon, HeartPulseIcon,
 DumbbellIcon, ScaleIcon, ChartIcon, UserIcon, SlidersIcon, PlusIcon,
 } from './NavIcons';
+import { prefersReducedMotion } from '../utils/motion';
 
 // Étincelles du Coach IA. Définie ici comme BookIcon plus bas : elle ne sert
 // qu'à la barre, et elle a besoin de la variante "filled" comme les autres.
@@ -315,7 +316,7 @@ useEffect(() => {
   prevSlot.current = activeSlot;
   const el = bubbleRef.current;
   if (!el || prev === null || prev < 0 || activeSlot < 0 || prev === activeSlot) return;
-  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (prefersReducedMotion()) return;
   const stretch = Math.min(0.5, 0.16 * Math.abs(activeSlot - prev));
   el.animate(
     [

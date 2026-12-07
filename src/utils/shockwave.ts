@@ -8,6 +8,8 @@
 // `transform` sans l'écraser) et on fait grandir un anneau par `transform` : ce sont des
 // mouvements que le processeur graphique sait faire seul.
 
+import { prefersReducedMotion } from './motion';
+
 // Blocs qui bougent au passage de l'onde (vue iPad de la séance).
 export const SHOCKWAVE_TARGETS = [
   '.sv2-header-row',
@@ -23,7 +25,7 @@ const SPEED = 1.1;        // vitesse de l'onde (px par milliseconde)
 const PUSH = 9;           // décalage maximal d'un bloc (px), près de l'origine
 const PUSH_DURATION = 520;
 
-const reduceMotion = (): boolean => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const reduceMotion = (): boolean => prefersReducedMotion();
 
 export const fireShockwave = (origin: HTMLElement | null, targetSelector: string = SHOCKWAVE_TARGETS): void => {
   if (!origin || typeof document === 'undefined' || typeof origin.animate !== 'function' || reduceMotion()) return;

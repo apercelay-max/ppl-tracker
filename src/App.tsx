@@ -1,23 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { HomeScreen } from './screens/HomeScreen';
 import { HomeScreenClassic } from './screens/HomeScreenClassic';
 import { SessionScreen } from './screens/SessionScreen';
-import { DashboardScreen } from './screens/DashboardScreen';
-import { SettingsScreen, type SettingsCategory } from './screens/SettingsScreen';
+import type { SettingsCategory } from './screens/SettingsScreen';
 import { WorkoutIntroScreen } from './screens/WorkoutIntroScreen';
 import type { SessionAdaptation } from './utils/gymAdapt';
 import type { CardioActivityType } from './data/types';
-import { ObjectivesScreen } from './screens/ObjectivesScreen';
-import { HistoryScreen } from './screens/HistoryScreen';
-import { CardioScreen } from './screens/CardioScreen';
-import { ActivityScreen } from './screens/ActivityScreen';
-import { ExercicesScreen } from './screens/ExercicesScreen';
-import { CatalogueScreen } from './screens/CatalogueScreen';
-import { PoidsScreen } from './screens/PoidsScreen';
-import { CoachScreen } from './screens/CoachScreen';
-import { ProfilScreen } from './screens/ProfilScreen';
-import { TableurScreen } from './screens/TableurScreen';
-import { AuthScreen } from './screens/AuthScreen';
 import { NavBar } from './components/NavBar';
 import { TopNav } from './components/TopNav';
 import type { NavView } from './components/NavBar';
@@ -42,6 +30,42 @@ import { ICON_SHAPE_RADIUS } from './data/iconPrefs';
 import { revealTheme } from './utils/themeReveal';
 import { transitionTo } from './utils/viewTransition';
 import { DotEngine } from './components/DotEngine';
+
+// Écrans chargés à la demande : l'accueil et la séance (ce qu'on ouvre à la
+// salle) restent dans le fichier principal, le reste n'est téléchargé et lu
+// qu'au premier besoin, pour que l'appli s'ouvre plus vite.
+// Le service worker ne met en cache que ce qui a déjà été demandé : on
+// précharge donc ces écrans en tâche de fond juste après l'ouverture (voir
+// l'effet plus bas), sinon un écran jamais ouvert depuis la dernière mise à
+// jour serait introuvable sans réseau.
+const SCREEN_LOADERS = {
+  DashboardScreen: () => import('./screens/DashboardScreen').then((m) => ({ default: m.DashboardScreen })),
+  ObjectivesScreen: () => import('./screens/ObjectivesScreen').then((m) => ({ default: m.ObjectivesScreen })),
+  HistoryScreen: () => import('./screens/HistoryScreen').then((m) => ({ default: m.HistoryScreen })),
+  CardioScreen: () => import('./screens/CardioScreen').then((m) => ({ default: m.CardioScreen })),
+  ActivityScreen: () => import('./screens/ActivityScreen').then((m) => ({ default: m.ActivityScreen })),
+  ExercicesScreen: () => import('./screens/ExercicesScreen').then((m) => ({ default: m.ExercicesScreen })),
+  CatalogueScreen: () => import('./screens/CatalogueScreen').then((m) => ({ default: m.CatalogueScreen })),
+  PoidsScreen: () => import('./screens/PoidsScreen').then((m) => ({ default: m.PoidsScreen })),
+  CoachScreen: () => import('./screens/CoachScreen').then((m) => ({ default: m.CoachScreen })),
+  ProfilScreen: () => import('./screens/ProfilScreen').then((m) => ({ default: m.ProfilScreen })),
+  TableurScreen: () => import('./screens/TableurScreen').then((m) => ({ default: m.TableurScreen })),
+  AuthScreen: () => import('./screens/AuthScreen').then((m) => ({ default: m.AuthScreen })),
+  SettingsScreen: () => import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen })),
+};
+const DashboardScreen = lazy(SCREEN_LOADERS.DashboardScreen);
+const ObjectivesScreen = lazy(SCREEN_LOADERS.ObjectivesScreen);
+const HistoryScreen = lazy(SCREEN_LOADERS.HistoryScreen);
+const CardioScreen = lazy(SCREEN_LOADERS.CardioScreen);
+const ActivityScreen = lazy(SCREEN_LOADERS.ActivityScreen);
+const ExercicesScreen = lazy(SCREEN_LOADERS.ExercicesScreen);
+const CatalogueScreen = lazy(SCREEN_LOADERS.CatalogueScreen);
+const PoidsScreen = lazy(SCREEN_LOADERS.PoidsScreen);
+const CoachScreen = lazy(SCREEN_LOADERS.CoachScreen);
+const ProfilScreen = lazy(SCREEN_LOADERS.ProfilScreen);
+const TableurScreen = lazy(SCREEN_LOADERS.TableurScreen);
+const AuthScreen = lazy(SCREEN_LOADERS.AuthScreen);
+const SettingsScreen = lazy(SCREEN_LOADERS.SettingsScreen);
 
 type View =
 | 'home' | 'intro' | 'session' | 'dashboard' | 'settings' | 'objectifs' | 'historique'
@@ -82,6 +106,7 @@ const session = useWorkoutStore((s) => s.session);
 const themeMode = useWorkoutStore((s) => s.themeMode);
 const setThemeMode = useWorkoutStore((s) => s.setThemeMode);
 const accentTheme = useWorkoutStore((s) => s.accentTheme);
+const reduceMotion = useWorkoutStore((s) => s.reduceMotion);
 const customAccentColor = useWorkoutStore((s) => s.customAccentColor);
 const amoledMode = useWorkoutStore((s) => s.amoledMode);
 const fontScale = useWorkoutStore((s) => s.fontScale);
@@ -133,6 +158,16 @@ useBinomeSync();
 // Copie de secours hebdomadaire, un peu après le démarrage pour ne rien ralentir.
 useEffect(() => {
 const t = setTimeout(() => { void maybeAutoBackup(); }, 8000);
+return () => clearTimeout(t);
+}, []);
+
+// Précharge les écrans chargés à la demande une fois le splash passé, pour
+// qu'ils soient en cache même hors ligne (voir SCREEN_LOADERS). Un échec
+// (pas de réseau) n'est pas grave : on réessaiera à la prochaine ouverture.
+useEffect(() => {
+const t = setTimeout(() => {
+Object.values(SCREEN_LOADERS).forEach((load) => { load().catch(() => {}); });
+}, SPLASH_VISIBLE_MS + 1500);
 return () => clearTimeout(t);
 }, []);
 
@@ -224,6 +259,12 @@ document.documentElement.setAttribute('data-amoled', amoledMode ? 'on' : 'off');
 useEffect(() => {
 document.documentElement.setAttribute('data-font-scale', fontScale);
 }, [fontScale]);
+
+// Animations réduites (Réglages → Apparence → Effets) : lu par la règle CSS
+// [data-motion="reduce"] et par utils/motion.ts.
+useEffect(() => {
+document.documentElement.setAttribute('data-motion', reduceMotion ? 'reduce' : 'full');
+}, [reduceMotion]);
 
 useEffect(() => {
 document.documentElement.style.setProperty('--icon-radius', ICON_SHAPE_RADIUS[iconShape]);
@@ -398,7 +439,7 @@ return (
 <>
 <DotEngine />
 <div key={view} className={transitionClass} style={{ height: '100%', paddingTop: topNavVariant ? 58 : undefined }}>
-{screen}
+<Suspense fallback={null}>{screen}</Suspense>
 </div>
 {topNavVariant && (
 <TopNav

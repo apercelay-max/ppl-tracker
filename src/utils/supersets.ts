@@ -20,6 +20,23 @@ export const supersetMemberIndexes = (exercises: Exercise[], groupId: string): n
 export const isChained = (ex: Exercise | undefined, disabledGroupIds: string[] = []): boolean =>
   !!ex && ex.restMode === 'superset' && !!ex.supersetGroupId && !disabledGroupIds.includes(ex.supersetGroupId);
 
+/**
+ * Groupes SS/TS qu'on ne doit jamais couper à moitié (voir isCuttable) : un
+ * membre essentiel, ou déjà entamé, protège tout le groupe. Les membres d'un
+ * groupe se font en tours : couper l'un d'eux en gardant l'autre casserait la
+ * rotation (on enchaînerait sans le partenaire prévu, ou on y reviendrait).
+ */
+export const protectedSupersetGroupIds = (exercises: Exercise[], isStarted: (ex: Exercise) => boolean = () => false): Set<string> =>
+  new Set(
+    exercises
+      .filter((e) => e.supersetGroupId && (e.essential === true || isStarted(e)))
+      .map((e) => e.supersetGroupId as string),
+  );
+
+/** Vrai si cet exercice peut être coupé (raccourcir la séance) sans casser un groupe SS/TS. */
+export const isCuttable = (ex: Exercise, protectedGroupIds: Set<string>): boolean =>
+  ex.essential !== true && !(ex.supersetGroupId && protectedGroupIds.has(ex.supersetGroupId));
+
 export interface NextStep {
   /** Index de l'exercice suivant, ou null si la séance est terminée. */
   exerciseIndex: number | null;
