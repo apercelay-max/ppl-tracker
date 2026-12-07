@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { WorkoutDay, WorkoutSession } from '../data/types';
 import { useWorkoutStore } from '../store/workoutStore';
+import { protectedSupersetGroupIds, isCuttable } from '../utils/supersets';
 
 // Mêmes constantes que utils/workoutGenerator.ts (estimation "≈ X min" des
 // séances) : le temps de travail réel par série n'est pas mesurable à
@@ -43,6 +44,12 @@ export const useSessionTiming = (
   let plannedUpToNowSeconds = WARMUP_SECONDS;
   let totalPlannedSeconds = WARMUP_SECONDS;
   let hasDroppableExercises = false;
+  // Même règle que shortenSession : on ne propose pas de raccourcir si la
+  // seule chose coupable est la moitié d'un superset.
+  const protectedGroupIds = protectedSupersetGroupIds(
+    workout.exercises,
+    (ex) => (session.exerciseProgress[ex.id] ?? []).some((e) => e.completed),
+  );
 
   for (const ex of workout.exercises) {
     const entries = session.exerciseProgress[ex.id] ?? [];
@@ -51,7 +58,7 @@ export const useSessionTiming = (
     const perSetSeconds = SECONDS_PER_SET + (customRestSeconds[ex.id] ?? ex.restSeconds);
     plannedUpToNowSeconds += doneCount * perSetSeconds;
     totalPlannedSeconds += totalSets * perSetSeconds;
-    if (ex.essential !== true && doneCount === 0) hasDroppableExercises = true;
+    if (isCuttable(ex, protectedGroupIds) && doneCount === 0) hasDroppableExercises = true;
   }
 
   const elapsedSeconds = ((pausedAt ?? now) - session.startTime) / 1000;

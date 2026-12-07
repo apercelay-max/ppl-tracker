@@ -7,7 +7,7 @@ import { getWorkout, getBaseWorkout, setCustomWorkouts, setSessionWorkoutOverrid
 import { applyAdaptation, passageAsGym, PASSAGE_GYM_ID, type Gym, type GymProfile, type SessionAdaptation } from '../utils/gymAdapt';
 import { Program } from '../data/programs';
 import { bucketByWeek, computeTonnage } from '../utils/training';
-import { getNextStep, setDoneIn } from '../utils/supersets';
+import { getNextStep, setDoneIn, protectedSupersetGroupIds, isCuttable } from '../utils/supersets';
 import type { TrainingProfile } from '../utils/onboardingQuiz';
 
 const notifSupported = typeof Notification !== 'undefined';
@@ -802,8 +802,10 @@ if (!session) return;
 const workout = getWorkout(session.dayId);
 if (!workout) return;
 const updated = { ...session.exerciseProgress };
+// Un superset/tri-set se coupe en entier ou pas du tout (voir isCuttable).
+const protectedGroupIds = protectedSupersetGroupIds(workout.exercises, (ex) => (updated[ex.id] ?? []).some((e) => e.completed));
 for (const ex of workout.exercises) {
-if (ex.essential === true) continue;
+if (!isCuttable(ex, protectedGroupIds)) continue;
 const entries = updated[ex.id] ?? [];
 const alreadyStarted = entries.some((e) => e.completed);
 if (alreadyStarted) continue;
