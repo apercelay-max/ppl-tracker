@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { prefersReducedMotion } from '../utils/motion';
 
 const EXIT_MS = 260;
 
@@ -15,7 +16,7 @@ export function useSheetExit(onClose: () => void): { closing: boolean; close: ()
 
   const close = useCallback(() => {
     if (timer.current !== null) return; // déjà en train de se fermer : un second toucher ne doit rien relancer
-    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = prefersReducedMotion();
     if (reduced) { onClose(); return; }
     setClosing(true);
     timer.current = window.setTimeout(onClose, EXIT_MS);

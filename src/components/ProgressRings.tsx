@@ -4,6 +4,7 @@ import type { UiStyle } from '../store/workoutStore';
 import { getMuscleRecoverySummary } from '../utils/training';
 import { weeklyLoads } from '../utils/trainingStatus';
 import { loadRingFill } from '../utils/ringsLoad';
+import { prefersReducedMotion } from '../utils/motion';
 
 interface ProgressRingsProps {
   history: HistoryEntry[];
@@ -34,9 +35,6 @@ const TIMING: Record<UiStyle, { dur: number; stagger: number }> = {
   epure: { dur: 1600, stagger: 220 },
   points: { dur: 1300, stagger: 160 },
 };
-
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Chiffre qui compte de 0 à `to` ; `run` le fait repartir de zéro. */
 const CountUp: React.FC<{ to: number; run: number; delay: number; dur: number }> = ({ to, run, delay, dur }) => {

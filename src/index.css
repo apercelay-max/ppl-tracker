@@ -2176,3 +2176,18 @@ html[data-points="on"] .pr-svg {
 @media (prefers-reduced-motion: reduce) {
   .topnav *, .topnav *::before, .topnav-sheet { transition-duration: 0.01ms !important; transition-delay: 0s !important; }
 }
+
+/* Animations réduites, choisies dans Réglages → Effets (voir App.tsx et
+   utils/motion.ts) : même résultat que le réglage Accessibilité du téléphone.
+   Durées quasi nulles plutôt que « none » : les animations qui déclenchent
+   une suite à leur fin (animationend, transitionend) se terminent quand même. */
+[data-motion="reduce"] *,
+[data-motion="reduce"] *::before,
+[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}

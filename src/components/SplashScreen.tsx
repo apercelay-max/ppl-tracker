@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { IconPMark } from './Icons';
+import { prefersReducedMotion } from '../utils/motion';
 
 interface SplashScreenProps {
   fadingOut: boolean;
@@ -61,7 +62,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ fadingOut, firstName
     const fly = flyRef.current;
     const dest = dotRef.current;
     if (!fly || !dest) return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { fly.style.display = 'none'; return; }
+    if (prefersReducedMotion()) { fly.style.display = 'none'; return; }
     const r = dest.getBoundingClientRect();
     const dx = r.left + r.width / 2 - window.innerWidth / 2;
     const dy = r.top + r.height / 2 - window.innerHeight / 2;

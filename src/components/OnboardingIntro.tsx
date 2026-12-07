@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { prefersReducedMotion } from '../utils/motion';
 
 /**
  * Intro du tout premier lancement : écran noir, un point lumineux file vers la
@@ -144,7 +145,7 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
     const ctx = canvas?.getContext('2d');
     if (!canvas || !stage || !chapterEl || !detailEl || !ctx) return;
 
-    const reduced = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const reduced = prefersReducedMotion();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = window.innerWidth;
     const H = window.innerHeight;

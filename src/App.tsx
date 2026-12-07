@@ -106,6 +106,7 @@ const session = useWorkoutStore((s) => s.session);
 const themeMode = useWorkoutStore((s) => s.themeMode);
 const setThemeMode = useWorkoutStore((s) => s.setThemeMode);
 const accentTheme = useWorkoutStore((s) => s.accentTheme);
+const reduceMotion = useWorkoutStore((s) => s.reduceMotion);
 const customAccentColor = useWorkoutStore((s) => s.customAccentColor);
 const amoledMode = useWorkoutStore((s) => s.amoledMode);
 const fontScale = useWorkoutStore((s) => s.fontScale);
@@ -258,6 +259,12 @@ document.documentElement.setAttribute('data-amoled', amoledMode ? 'on' : 'off');
 useEffect(() => {
 document.documentElement.setAttribute('data-font-scale', fontScale);
 }, [fontScale]);
+
+// Animations réduites (Réglages → Apparence → Effets) : lu par la règle CSS
+// [data-motion="reduce"] et par utils/motion.ts.
+useEffect(() => {
+document.documentElement.setAttribute('data-motion', reduceMotion ? 'reduce' : 'full');
+}, [reduceMotion]);
 
 useEffect(() => {
 document.documentElement.style.setProperty('--icon-radius', ICON_SHAPE_RADIUS[iconShape]);

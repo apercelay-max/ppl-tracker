@@ -382,6 +382,9 @@ totalSessionsCompleted: number;
 totalCardioSessions: number;
 bestWeekStreak: number;
 hapticsEnabled: boolean;
+// « Animations réduites » (Réglages → Effets) : coupe les mouvements
+// décoratifs, comme le réglage Accessibilité du téléphone (voir utils/motion.ts).
+reduceMotion: boolean;
 ultraAnimationsEnabled: boolean;
 // Style visuel des effets "Ultra animations" (confettis par défaut, ou
 // feu d'artifice / étincelles — voir Réglages → Personnalisation).
@@ -506,6 +509,7 @@ setVoiceRate: (rate: number) => void;
 setVoiceVerbosity: (v: VoiceVerbosity) => void;
 setHapticsEnabled: (enabled: boolean) => void;
 setUltraAnimationsEnabled: (enabled: boolean) => void;
+setReduceMotion: (enabled: boolean) => void;
 setUltraAnimationStyle: (style: 'confetti' | 'fireworks' | 'sparkles') => void;
 setUltraTransitionStyle: (style: 'bounce' | 'slide' | 'zoom' | 'flip') => void;
 setSimplicityMode: (enabled: boolean) => void;
@@ -632,6 +636,7 @@ totalSessionsCompleted: 0,
 totalCardioSessions: 0,
 bestWeekStreak: 0,
 hapticsEnabled: true,
+reduceMotion: false,
 ultraAnimationsEnabled: false,
 ultraAnimationStyle: 'confetti',
 ultraTransitionStyle: 'bounce',
@@ -1383,6 +1388,7 @@ setVoiceRate: (rate) => set({ voiceRate: rate }),
 setVoiceVerbosity: (v) => set({ voiceVerbosity: v }),
 setHapticsEnabled: (enabled) => set({ hapticsEnabled: enabled }),
 setUltraAnimationsEnabled: (enabled) => set({ ultraAnimationsEnabled: enabled }),
+setReduceMotion: (enabled) => set({ reduceMotion: enabled }),
 setUltraAnimationStyle: (style) => set({ ultraAnimationStyle: style }),
 setUltraTransitionStyle: (style) => set({ ultraTransitionStyle: style }),
 setSimplicityMode: (enabled) => set({ simplicityMode: enabled }),
@@ -1473,6 +1479,7 @@ totalSessionsCompleted: state.totalSessionsCompleted,
 totalCardioSessions: state.totalCardioSessions,
 bestWeekStreak: state.bestWeekStreak,
 hapticsEnabled: state.hapticsEnabled,
+reduceMotion: state.reduceMotion,
 ultraAnimationsEnabled: state.ultraAnimationsEnabled,
 ultraAnimationStyle: state.ultraAnimationStyle,
 ultraTransitionStyle: state.ultraTransitionStyle,
@@ -1589,6 +1596,8 @@ merged.hapticsEnabled = p.hapticsEnabled ?? true;
 // aux autres retours sensoriels : c'est un effet plus voyant que
 // Léo doit choisir d'activer, pas quelque chose qu'on impose.
 merged.ultraAnimationsEnabled = p.ultraAnimationsEnabled ?? false;
+// Réglage ajouté en décembre 2026 : absent des données plus anciennes.
+merged.reduceMotion = p.reduceMotion ?? false;
 merged.ultraAnimationStyle = p.ultraAnimationStyle ?? 'confetti';
 merged.ultraTransitionStyle = p.ultraTransitionStyle ?? 'bounce';
 // 'dark' par défaut = comportement historique (avant l'ajout du
