@@ -4,7 +4,7 @@ import {
   acceptInvite, createInvite, formatCode, inviteLink, leaveBinome, previewInvite,
 } from '../lib/binome';
 import { clearPendingInvite, getPendingInvite, refreshBinome, useBinome } from '../hooks/useBinome';
-import { dateLocale } from '../i18n';
+import { dateLocale, t } from '../i18n';
 
 // ─── Réglages → Données & compte → Binôme ──────────────────────────────────
 // Tout ce qui MODIFIE le binôme se passe ici : créer son lien, accepter une
@@ -76,10 +76,9 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
 
   const header = (
     <>
-      <p style={subLabel}>BINÔME</p>
+      <p style={subLabel}>{t('BINÔME')}</p>
       <p style={help}>
-        Associe-toi à une personne : vous voyez la régularité l'un de l'autre et vous pouvez vous
-        relancer. Jamais le détail de vos séances — juste le nombre, et la date de la dernière.
+        {t("Associe-toi à une personne : vous voyez la régularité l'un de l'autre et vous pouvez vous relancer. Jamais le détail de vos séances — juste le nombre, et la date de la dernière.")}
       </p>
     </>
   );
@@ -89,9 +88,9 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
       <div style={wrap}>
         {header}
         {pendingCode && (
-          <p style={highlight}>Tu as reçu une invitation. Connecte-toi pour l'accepter — elle t'attend.</p>
+          <p style={highlight}>{t("Tu as reçu une invitation. Connecte-toi pour l'accepter — elle t'attend.")}</p>
         )}
-        <button onClick={onOpenAccount} style={secondaryBtn}>Se connecter pour utiliser le binôme</button>
+        <button onClick={onOpenAccount} style={secondaryBtn}>{t('Se connecter pour utiliser le binôme')}</button>
       </div>
     );
   }
@@ -101,32 +100,32 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
       <div style={wrap}>
         {header}
         <p style={errorText}>{error}</p>
-        <button onClick={() => void refreshBinome()} style={secondaryBtn}>Réessayer</button>
+        <button onClick={() => void refreshBinome()} style={secondaryBtn}>{t('Réessayer')}</button>
       </div>
     );
   }
 
   if (!state || !state.connecte) {
-    return <div style={wrap}>{header}<p style={help}>{loading ? 'Chargement…' : ''}</p></div>;
+    return <div style={wrap}>{header}<p style={help}>{loading ? t('Chargement…') : ''}</p></div>;
   }
 
   const nameAndGoal = (
     <>
-      <label style={fieldLabel} htmlFor="binome-name">TON PRÉNOM, TEL QUE TON BINÔME LE VERRA</label>
+      <label style={fieldLabel} htmlFor="binome-name">{t('TON PRÉNOM, TEL QUE TON BINÔME LE VERRA')}</label>
       <input
         id="binome-name"
         value={name}
         maxLength={40}
         onChange={(e) => setName(e.target.value)}
-        placeholder="Ton prénom"
+        placeholder={t('Ton prénom')}
         style={input}
         autoComplete="given-name"
       />
-      <p style={fieldLabel}>TON OBJECTIF PAR SEMAINE</p>
+      <p style={fieldLabel}>{t('TON OBJECTIF PAR SEMAINE')}</p>
       <div style={stepper}>
-        <button onClick={() => setGoal((g) => Math.max(1, g - 1))} style={stepBtn} aria-label="Une séance de moins">−</button>
+        <button onClick={() => setGoal((g) => Math.max(1, g - 1))} style={stepBtn} aria-label={t('Une séance de moins')}>−</button>
         <span style={stepValue}>{goal} séance{goal > 1 ? 's' : ''}</span>
-        <button onClick={() => setGoal((g) => Math.min(14, g + 1))} style={stepBtn} aria-label="Une séance de plus">+</button>
+        <button onClick={() => setGoal((g) => Math.min(14, g + 1))} style={stepBtn} aria-label={t('Une séance de plus')}>+</button>
       </div>
     </>
   );
@@ -141,31 +140,29 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
         <div style={card}>
           {p ? (
             <>
-              <p style={cardTitle}>En binôme avec {p.nom}</p>
-              <p style={cardSub}>Depuis le {depuis}</p>
-              <p style={line}>Toi · {state.moi.semaine} / {state.moi.objectif} cette semaine</p>
+              <p style={cardTitle}>{t('En binôme avec')}{' '}{p.nom}</p>
+              <p style={cardSub}>{t('Depuis le')}{' '}{depuis}</p>
+              <p style={line}>{t('Toi ·')}{' '}{state.moi.semaine} / {state.moi.objectif} cette semaine</p>
               <p style={line}>{p.nom} · {p.semaine} / {p.objectif} cette semaine</p>
             </>
           ) : (
-            <p style={cardTitle}>Ton binôme a supprimé son compte.</p>
+            <p style={cardTitle}>{t('Ton binôme a supprimé son compte.')}</p>
           )}
         </div>
 
         <p style={help}>
-          Pour recevoir les relances même app fermée, active les notifications dans
-          Réglages → Séance → Notifications.
+          {t('Pour recevoir les relances même app fermée, active les notifications dans Réglages → Séance → Notifications.')}
         </p>
 
         {!confirmLeave ? (
-          <button onClick={() => setConfirmLeave(true)} style={dangerGhostBtn}>Quitter le binôme</button>
+          <button onClick={() => setConfirmLeave(true)} style={dangerGhostBtn}>{t('Quitter le binôme')}</button>
         ) : (
           <div style={confirmBox}>
             <p style={{ ...help, marginBottom: 10, color: 'var(--text-secondary)' }}>
-              Le binôme sera dissous pour vous deux, et l'activité partagée effacée. Ton historique
-              personnel n'est pas touché.
+              {t("Le binôme sera dissous pour vous deux, et l'activité partagée effacée. Ton historique personnel n'est pas touché.")}
             </p>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button onClick={() => setConfirmLeave(false)} style={{ ...secondaryBtn, flex: 1, marginBottom: 0 }}>Annuler</button>
+              <button onClick={() => setConfirmLeave(false)} style={{ ...secondaryBtn, flex: 1, marginBottom: 0 }}>{t('Annuler')}</button>
               <button
                 disabled={busy}
                 onClick={() => run(async () => {
@@ -173,11 +170,11 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
                   setConfirmLeave(false);
                   if (!r.ok) return { text: r.message, tone: 'error' };
                   await refreshBinome();
-                  return { text: 'Binôme dissous.', tone: 'ok' };
+                  return { text: t('Binôme dissous.'), tone: 'ok' };
                 })}
                 style={{ ...dangerBtn, flex: 1 }}
               >
-                {busy ? 'Un instant…' : 'Quitter'}
+                {busy ? t('Un instant…') : t('Quitter')}
               </button>
             </div>
           </div>
@@ -193,13 +190,13 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
       <div style={wrap}>
         {header}
         {!inviteChecked ? (
-          <p style={help}>Vérification de l'invitation…</p>
+          <p style={help}>{t("Vérification de l'invitation…")}</p>
         ) : inviter ? (
           <>
             <p style={highlight}>{inviter} t'invite à être son binôme.</p>
             {nameAndGoal}
             <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-              <button onClick={ignoreInvite} style={{ ...secondaryBtn, flex: 1, marginBottom: 0 }}>Ignorer</button>
+              <button onClick={ignoreInvite} style={{ ...secondaryBtn, flex: 1, marginBottom: 0 }}>{t('Ignorer')}</button>
               <button
                 disabled={busy || !nameOk}
                 onClick={() => run(async () => {
@@ -213,17 +210,16 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
                 })}
                 style={{ ...primaryBtn, flex: 1, opacity: busy || !nameOk ? 0.5 : 1 }}
               >
-                {busy ? 'Un instant…' : 'Accepter'}
+                {busy ? t('Un instant…') : t('Accepter')}
               </button>
             </div>
           </>
         ) : (
           <>
             <p style={errorText}>
-              Cette invitation n'est plus valable : déjà utilisée, expirée, ou c'est la tienne.
-              Demande un nouveau lien.
+              {t("Cette invitation n'est plus valable : déjà utilisée, expirée, ou c'est la tienne. Demande un nouveau lien.")}
             </p>
-            <button onClick={ignoreInvite} style={secondaryBtn}>D'accord</button>
+            <button onClick={ignoreInvite} style={secondaryBtn}>{t("D'accord")}</button>
           </>
         )}
         {status && <p style={status.tone === 'error' ? errorText : okText}>{status.text}</p>}
@@ -238,18 +234,18 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
 
   const share = async () => {
     if (!link) return;
-    const text = `On s'entraîne en binôme sur PPL Tracker ? ${link}`;
+    const text = t("On s'entraîne en binôme sur PPL Tracker ? {link}", { link });
     // Partage natif d'abord (feuille iOS/Android : Messages, WhatsApp…), puis
     // presse-papiers, puis rien : le lien reste affiché et sélectionnable.
     if (navigator.share) {
-      try { await navigator.share({ title: 'PPL Tracker — binôme', text, url: link }); return; }
+      try { await navigator.share({ title: t('PPL Tracker — binôme'), text, url: link }); return; }
       catch { /* partage annulé : on ne dit rien */ return; }
     }
     try {
       await navigator.clipboard.writeText(link);
-      setStatus({ text: 'Lien copié.', tone: 'ok' });
+      setStatus({ text: t('Lien copié.'), tone: 'ok' });
     } catch {
-      setStatus({ text: 'Copie impossible ici — sélectionne le lien ci-dessus.', tone: 'error' });
+      setStatus({ text: t('Copie impossible ici — sélectionne le lien ci-dessus.'), tone: 'error' });
     }
   };
 
@@ -270,16 +266,16 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
             })}
             style={{ ...primaryBtn, opacity: busy || !nameOk ? 0.5 : 1 }}
           >
-            {busy ? 'Un instant…' : 'Créer mon lien d’invitation'}
+            {busy ? t('Un instant…') : t('Créer mon lien d’invitation')}
           </button>
         </>
       ) : (
         <div style={card}>
-          <p style={cardTitle}>Ton lien d'invitation</p>
-          <p style={cardSub}>Valable jusqu'au {expires} · une seule personne peut l'utiliser</p>
+          <p style={cardTitle}>{t("Ton lien d'invitation")}</p>
+          <p style={cardSub}>{t("Valable jusqu'au")}{' '}{expires} · une seule personne peut l'utiliser</p>
           <p style={codeText}>{formatCode(inv.code)}</p>
           <p style={linkText}>{link}</p>
-          <button onClick={share} style={{ ...primaryBtn, marginTop: 10, marginBottom: 0 }}>Envoyer le lien</button>
+          <button onClick={share} style={{ ...primaryBtn, marginTop: 10, marginBottom: 0 }}>{t('Envoyer le lien')}</button>
         </div>
       )}
       {status && <p style={status.tone === 'error' ? errorText : okText}>{status.text}</p>}

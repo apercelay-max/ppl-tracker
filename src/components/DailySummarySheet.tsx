@@ -4,7 +4,7 @@ import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
 import { formatWeightForDisplay, weightUnitLabel } from '../utils/weight';
 import { getMuscleRecoverySummary } from '../utils/training';
-import { dateLocale } from '../i18n';
+import { dateLocale, weekdayLetters } from '../i18n';
 
 interface DailySummarySheetProps {
   firstName?: string;
@@ -12,7 +12,7 @@ interface DailySummarySheetProps {
   onClose: () => void;
 }
 
-const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
 
 const agoLabel = (ts: number): string => {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86_400_000);
@@ -83,7 +83,7 @@ export const DailySummarySheet: React.FC<DailySummarySheetProps> = ({ firstName,
               <Stat value={weightDelta === null ? '—' : `${weightDelta > 0 ? '+' : ''}${weightDelta} %`} label="vs sem. dernière" />
             </div>
             <div style={dayRow}>
-              {DAY_LETTERS.map((l, i) => (
+              {weekdayLetters().map((l, i) => (
                 <div key={i} style={dayCol}>
                   <span style={{ ...dayDot, background: perDay[i] > 0 ? 'var(--brand-1)' : 'rgba(255,255,255,0.1)', outline: i === todayIdx ? '2px solid rgba(255,255,255,0.5)' : 'none' }} />
                   <span style={{ ...dim, color: i === todayIdx ? '#fff' : undefined }}>{l}</span>

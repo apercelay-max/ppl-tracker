@@ -189,10 +189,10 @@ error: { label: 'Erreur de synchro — nouvelle tentative au prochain changement
 const formatSyncTime = (ts: number | null | undefined): string | null => {
 if (!ts) return null;
 const diffSec = Math.round((Date.now() - ts) / 1000);
-if (diffSec < 10) return "à l'instant";
-if (diffSec < 60) return `il y a ${diffSec}s`;
+if (diffSec < 10) return t("à l'instant");
+if (diffSec < 60) return t('il y a {n}s', { n: diffSec });
 const diffMin = Math.round(diffSec / 60);
-if (diffMin < 60) return `il y a ${diffMin} min`;
+if (diffMin < 60) return t('il y a {n} min', { n: diffMin });
 return new Date(ts).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
 };
 
@@ -450,7 +450,7 @@ setLastExportAt(Date.now());
 // Historique en CSV (colonnes de Strong) : lisible par un tableur et par les
 // autres apps de musculation, et réimportable tel quel ici.
 const handleExportCsv = () => {
-if (history.length === 0) { setImportMsg('Rien à exporter : aucune séance dans ton historique.'); return; }
+if (history.length === 0) { setImportMsg(t('Rien à exporter : aucune séance dans ton historique.')); return; }
 const blob = new Blob(['\uFEFF' + historyToCsv(history)], { type: 'text/csv;charset=utf-8' });
 const url = URL.createObjectURL(blob);
 const a = document.createElement('a');
@@ -469,21 +469,21 @@ setLastExportAt(Date.now());
 // n'ajoute pas de doublons.
 const finishHistoryImport = (text: string, filename: string) => {
 const result = buildHistoryImport(text, { assumedUnit: weightUnit });
-if ('error' in result) { setImportMsg(`Import impossible — ${result.error}`); return; }
-const fmt = (t: number) => new Date(t).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
+if ('error' in result) { setImportMsg(t('Import impossible — {e}', { e: result.error })); return; }
+const fmt = (ts: number) => new Date(ts).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
 const unitLine = result.unitKnown
 ? ''
-: `\n\n${SOURCE_LABEL[result.source]} n'indique pas l'unité dans son export : les poids sont lus en ${weightUnit === 'kg' ? 'kilos' : 'livres'} (ton réglage actuel). Si ce n'est pas le bon, annule et change l'unité dans Réglages → Séance.`;
-const warmupLine = result.warmupsSkipped ? `\n${result.warmupsSkipped} série(s) d'échauffement ignorée(s).` : '';
+: '\n\n' + t("{src} n'indique pas l'unité dans son export : les poids sont lus en {u} (ton réglage actuel). Si ce n'est pas le bon, annule et change l'unité dans Réglages → Séance.", { src: SOURCE_LABEL[result.source], u: t(weightUnit === 'kg' ? 'kilos' : 'livres') });
+const warmupLine = result.warmupsSkipped ? '\n' + t("{n} série(s) d'échauffement ignorée(s).", { n: result.warmupsSkipped }) : '';
 const ok = window.confirm(
-`${SOURCE_LABEL[result.source]} — ${result.entries.length} séance(s), ${result.setsImported} série(s), du ${fmt(result.firstDate)} au ${fmt(result.lastDate)} (fichier "${filename}").${warmupLine}${unitLine}\n\nAjouter ces séances à ton historique ? Tes données actuelles ne sont pas touchées.`
+t('{src} — {n} séance(s), {sets} série(s), du {a} au {b} (fichier "{f}").', { src: SOURCE_LABEL[result.source], n: result.entries.length, sets: result.setsImported, a: fmt(result.firstDate), b: fmt(result.lastDate), f: filename }) + warmupLine + unitLine + '\n\n' + t('Ajouter ces séances à ton historique ? Tes données actuelles ne sont pas touchées.')
 );
 if (!ok) return;
 const r = importHistory(result.program, result.entries);
 setTimeout(() => { void listBackups().then(setBackups); }, 800);
-const parts = [`${r.added} séance(s) ajoutée(s) depuis ${SOURCE_LABEL[result.source]}`];
-if (r.duplicates) parts.push(`${r.duplicates} déjà présente(s)`);
-if (r.dropped) parts.push(`${r.dropped} plus ancienne(s) non gardée(s) (l'historique est limité aux 1 500 dernières séances)`);
+const parts = [t('{n} séance(s) ajoutée(s) depuis {src}', { n: r.added, src: SOURCE_LABEL[result.source] })];
+if (r.duplicates) parts.push(t('{n} déjà présente(s)', { n: r.duplicates }));
+if (r.dropped) parts.push(t("{n} plus ancienne(s) non gardée(s) (l'historique est limité aux 1 500 dernières séances)", { n: r.dropped }));
 setImportMsg(parts.join(' · ') + '.');
 };
 
@@ -493,9 +493,9 @@ const exportStale = history.length > 0 && (lastExportAt === null || daysAgo(last
 
 const handleRestoreBackup = async (b: BackupMeta) => {
 const when = new Date(b.savedAt).toLocaleString(dateLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-if (!window.confirm(`Revenir à la copie du ${when} (${b.sessions} séance(s)) ? Ce qui est enregistré maintenant sera lui aussi gardé en copie, tu pourras y revenir.`)) return;
+if (!window.confirm(t('Revenir à la copie du {w} ({n} séance(s)) ? Ce qui est enregistré maintenant sera lui aussi gardé en copie, tu pourras y revenir.', { w: when, n: b.sessions }))) return;
 const ok = await restoreBackup(b.id);
-if (!ok) setImportMsg("Impossible de restaurer cette copie de secours.");
+if (!ok) setImportMsg(t("Impossible de restaurer cette copie de secours."));
 };
 
 // Traite le résultat du parseur (texte, CSV, JSON ou Excel) une fois
@@ -505,11 +505,11 @@ if (!ok) setImportMsg("Impossible de restaurer cette copie de secours.");
 const finishImport = (result: ImportResult, rawText: string | null, filename: string) => {
 if (result.isBackupFile) {
 if (!rawText) {
-setImportMsg('Sauvegarde détectée mais illisible — réessaie.');
+setImportMsg(t('Sauvegarde détectée mais illisible — réessaie.'));
 return;
 }
 const ok = window.confirm(
-'Ce fichier est une sauvegarde PPL Tracker. L\'importer va remplacer toutes tes données actuelles (séances, historique, réglages...) par celles du fichier. Continuer ?'
+t("Ce fichier est une sauvegarde PPL Tracker. L'importer va remplacer toutes tes données actuelles (séances, historique, réglages...) par celles du fichier. Continuer ?")
 );
 if (!ok) return;
 // Copie de l'état actuel avant de l'écraser : la restauration reste réversible.
@@ -521,19 +521,19 @@ return;
 }
 
 if (!result.program) {
-setImportMsg(`Import impossible — ${result.warnings[0] ?? 'aucune séance reconnue dans ce fichier.'}`);
+setImportMsg(t('Import impossible — {e}', { e: result.warnings[0] ?? t('aucune séance reconnue dans ce fichier.') }));
 return;
 }
 
 const warningLine = result.warnings.length ? ` (${result.warnings.join(' ')})` : '';
 const ok = window.confirm(
-`${result.daysDetected} jour(s) et ${result.exercisesDetected} exercice(s) détectés dans "${filename}".\n` +
-`Ça va créer le programme "${result.program.name}", sélectionnable dans Programme d'entraînement — sans toucher aux programmes existants.${warningLine}\n\n` +
-`Ajouter ce programme ?`
+t('{d} jour(s) et {e} exercice(s) détectés dans "{f}".', { d: result.daysDetected, e: result.exercisesDetected, f: filename }) + '\n' +
+t("Ça va créer le programme \"{p}\", sélectionnable dans Programme d'entraînement — sans toucher aux programmes existants.", { p: result.program.name }) + warningLine + '\n\n' +
+t('Ajouter ce programme ?')
 );
 if (!ok) return;
 addCustomProgram(result.program);
-setImportMsg(`"${result.program.name}" ajouté (${result.daysDetected} jour(s), ${result.exercisesDetected} exercice(s)). Choisis-le dans "Programme d'entraînement" ci-dessus.`);
+setImportMsg(t('"{p}" ajouté ({d} jour(s), {e} exercice(s)). Choisis-le dans "Programme d\'entraînement" ci-dessus.', { p: result.program.name, d: result.daysDetected, e: result.exercisesDetected }));
 };
 
 // Import "intelligent" : accepte n'importe quel format (Excel, CSV, JSON,
@@ -545,14 +545,14 @@ setImportMsg(`"${result.program.name}" ajouté (${result.daysDetected} jour(s), 
 const handleImportFile = (file: File) => {
 const lower = file.name.toLowerCase();
 if (lower.endsWith('.pdf') || file.type === 'application/pdf') {
-setImportMsg('Les fichiers PDF ne sont pas pris en charge — exporte ton programme en CSV, Excel ou JSON puis réessaie.');
+setImportMsg(t('Les fichiers PDF ne sont pas pris en charge — exporte ton programme en CSV, Excel ou JSON puis réessaie.'));
 return;
 }
 if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
-setImportMsg('Lecture du fichier Excel...');
+setImportMsg(t('Lecture du fichier Excel...'));
 parseExcelWorkbook(file)
 .then((result) => finishImport(result, null, file.name))
-.catch(() => setImportMsg("Import impossible — le fichier Excel n'a pas pu être lu."));
+.catch(() => setImportMsg(t("Import impossible — le fichier Excel n'a pas pu être lu.")));
 return;
 }
 const reader = new FileReader();
@@ -563,10 +563,10 @@ if (detectHistorySource(text)) { finishHistoryImport(text, file.name); return; }
 const result = parseImportedFile(file.name, text);
 finishImport(result, text, file.name);
 } catch {
-setImportMsg("Import impossible — ce fichier n'a pas pu être analysé.");
+setImportMsg(t("Import impossible — ce fichier n'a pas pu être analysé."));
 }
 };
-reader.onerror = () => setImportMsg("Import impossible — le fichier n'a pas pu être lu.");
+reader.onerror = () => setImportMsg(t("Import impossible — le fichier n'a pas pu être lu."));
 reader.readAsText(file);
 };
 
@@ -591,7 +591,7 @@ objectifs: t('{n} séances par semaine · {kcal} kcal/h', { n: weeklySessionGoal
 donnees: exportStale
 ? (lastExportAt === null ? t('Jamais exporté : pense à faire une sauvegarde.') : t('Dernier export {ago} : pense à sauvegarder.', { ago: agoLabel(lastExportAt) }))
 : syncStatus && syncStatus !== 'idle'
-? SYNC_STATUS_META[syncStatus].label
+? t(SYNC_STATUS_META[syncStatus].label)
 : t('Export, import, sauvegarde, quiz de démarrage.'),
 };
 
@@ -696,9 +696,9 @@ boxShadow: activeTab === id ? '0 1px 3px rgba(0,0,0,0.25)' : 'none',
 {isBodyVisible('seance') && (
 <div style={categoryBody}>
 {/* Unité de poids */}
-<p style={subLabel}>UNITÉ DE POIDS</p>
+<p style={subLabel}>{t('UNITÉ DE POIDS')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Les poids déjà enregistrés sont convertis automatiquement à l'affichage.
+{t("Les poids déjà enregistrés sont convertis automatiquement à l'affichage.")}
 </p>
 <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
 {WEIGHT_UNIT_OPTIONS.map((opt) => (
@@ -711,15 +711,15 @@ background: weightUnit === opt.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
 color: weightUnit === opt.id ? '#fff' : 'var(--text-muted)',
 }}
 >
-{opt.label}
+{t(opt.label)}
 </button>
 ))}
 </div>
 
 {/* Type de sélecteur pour le bouton balance en haut de l'écran de séance */}
-<p style={subLabel}>MENU DE CHANGEMENT D'UNITÉ</p>
+<p style={subLabel}>{t("MENU DE CHANGEMENT D'UNITÉ")}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Comportement du bouton balance en haut de l'écran de séance.
+{t("Comportement du bouton balance en haut de l'écran de séance.")}
 </p>
 <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
 {WEIGHT_TOGGLE_STYLE_OPTIONS.map((opt) => (
@@ -732,15 +732,15 @@ background: weightUnitToggleStyle === opt.id ? 'var(--brand-1)' : 'var(--bg-elev
 color: weightUnitToggleStyle === opt.id ? '#fff' : 'var(--text-muted)',
 }}
 >
-{opt.label}
+{t(opt.label)}
 </button>
 ))}
 </div>
 
 {/* Programme actif */}
-<p style={subLabel}>PROGRAMME D'ENTRAÎNEMENT</p>
+<p style={subLabel}>{t("PROGRAMME D'ENTRAÎNEMENT")}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 12, lineHeight: '15px' }}>
-Choisis le programme actif — les autres restent disponibles, rien n'est supprimé en changeant.
+{t("Choisis le programme actif — les autres restent disponibles, rien n'est supprimé en changeant.")}
 </p>
 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
 {allPrograms.map((program) => {
@@ -757,7 +757,7 @@ background: isActive ? 'var(--bg-elevated)' : 'var(--bg-surface)',
 >
 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
 <p style={{ color: 'var(--text-primary)', fontSize: 14, fontWeight: 800 }}>{program.name}</p>
-{isActive && <span style={{ color: 'var(--brand-1)', fontSize: 10, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconCheck size={11} />ACTIF</span>}
+{isActive && <span style={{ color: 'var(--brand-1)', fontSize: 10, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}><IconCheck size={11} />{t('ACTIF')}</span>}
 </div>
 <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 3, lineHeight: '15px' }}>{program.shortDescription}</p>
 <p style={{ color: 'var(--text-micro)', fontSize: 10, marginTop: 4, fontStyle: 'italic' }}>{program.source}</p>
@@ -765,11 +765,11 @@ background: isActive ? 'var(--bg-elevated)' : 'var(--bg-surface)',
 {program.isCustom && (
 <button
 onClick={() => {
-const ok = window.confirm(`Supprimer le programme importé "${program.name}" ? L'historique déjà enregistré n'est pas touché.`);
+const ok = window.confirm(t("Supprimer le programme importé \"{p}\" ? L'historique déjà enregistré n'est pas touché.", { p: program.name }));
 if (ok) removeCustomProgram(program.id);
 }}
 style={programDeleteBtn}
-title="Supprimer ce programme importé"
+title={t('Supprimer ce programme importé')}
 ><IconClose size={14} /></button>
 )}
 </div>
@@ -778,9 +778,9 @@ title="Supprimer ce programme importé"
 </div>
 
 {/* Temps de repos par défaut */}
-<p style={subLabel}>TEMPS DE REPOS PAR DÉFAUT</p>
+<p style={subLabel}>{t('TEMPS DE REPOS PAR DÉFAUT')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Utilisé quand tu commences une série sans temps personnalisé. Tu peux toujours ajuster +30s/-30s pendant le repos.
+{t('Utilisé quand tu commences une série sans temps personnalisé. Tu peux toujours ajuster +30s/-30s pendant le repos.')}
 </p>
 <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
 {REST_OPTIONS.map((opt) => (
@@ -793,18 +793,18 @@ background: defaultRestSeconds === opt.seconds ? 'var(--brand-1)' : 'var(--bg-el
 color: defaultRestSeconds === opt.seconds ? '#fff' : 'var(--text-muted)',
 }}
 >
-{opt.label}
+{t(opt.label)}
 </button>
 ))}
 </div>
 
 {/* Son du minuteur */}
-<p style={subLabel}>SON DU MINUTEUR</p>
+<p style={subLabel}>{t('SON DU MINUTEUR')}</p>
 <div style={toggleRow}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Bip de fin de repos</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Bip de fin de repos')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Joue un bip quand le repos se termine, en plus de la vibration/notification.
+{t('Joue un bip quand le repos se termine, en plus de la vibration/notification.')}
 </p>
 </div>
 <button
@@ -822,25 +822,25 @@ justifyContent: beepEnabled ? 'flex-end' : 'flex-start',
 {beepEnabled && (
 <>
 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8, marginBottom: 12 }}>
-{BEEP_TONES.map((t) => (
+{BEEP_TONES.map((bt) => (
 <button
-key={t.id}
-onClick={() => setBeepTone(t.id)}
+key={bt.id}
+onClick={() => setBeepTone(bt.id)}
 style={{
 ...restBtn,
 flex: '1 1 30%',
-background: beepTone === t.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
-color: beepTone === t.id ? '#fff' : 'var(--text-muted)',
+background: beepTone === bt.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
+color: beepTone === bt.id ? '#fff' : 'var(--text-muted)',
 }}
 >
-{t.label}
+{t(bt.label)}
 </button>
 ))}
-<button onClick={testBeep} style={{ ...restBtn, flex: '1 1 30%', color: 'var(--brand-1)' }}>▶ Tester</button>
+<button onClick={testBeep} style={{ ...restBtn, flex: '1 1 30%', color: 'var(--brand-1)' }}>{t('▶ Tester')}</button>
 </div>
 <div style={{ ...toggleRow, marginBottom: 20, flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700 }}>Volume du bip</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700 }}>{t('Volume du bip')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 12, fontWeight: 700 }}>{beepVolume}%</p>
 </div>
 <input
@@ -862,9 +862,9 @@ style={{ width: '100%', accentColor: 'var(--brand-1)' }}
 {/* Vibrations */}
 <div style={{ ...toggleRow, marginBottom: 20 }}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Vibrations (haptique)</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Vibrations (haptique)')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Petite vibration à chaque série validée, fin de repos et fin de séance.
+{t('Petite vibration à chaque série validée, fin de repos et fin de séance.')}
 </p>
 </div>
 <button
@@ -881,12 +881,12 @@ justifyContent: hapticsEnabled ? 'flex-end' : 'flex-start',
 </div>
 
 {/* Notifications de récupération */}
-<p style={subLabel}>NOTIFICATIONS</p>
+<p style={subLabel}>{t('NOTIFICATIONS')}</p>
 <div style={{ ...toggleRow, marginBottom: 20, flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
   <div style={{ flex: 1 }}>
-    <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Notifications de récupération</p>
+    <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Notifications de récupération')}</p>
     <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-      Reçois une notification (même appli fermée) quand un groupe musculaire est prêt à être retravaillé.
+      {t('Reçois une notification (même appli fermée) quand un groupe musculaire est prêt à être retravaillé.')}
     </p>
   </div>
   <button
@@ -899,32 +899,32 @@ justifyContent: hapticsEnabled ? 'flex-end' : 'flex-start',
       color: pushStatus === 'enabled' ? '#fff' : 'var(--text-muted)',
     }}
   >
-    {pushStatus === 'enabled' ? '✓ Activées' : pushStatus === 'requesting' ? 'Activation...' : 'Activer les notifications'}
+    {pushStatus === 'enabled' ? t('✓ Activées') : pushStatus === 'requesting' ? t('Activation...') : t('Activer les notifications')}
   </button>
   {pushStatus === 'denied' && (
     <p style={{ color: 'var(--text-dim)', fontSize: 11, lineHeight: '15px' }}>
-      Permission refusée. Active les notifications pour ce site dans les réglages de ton navigateur.
+      {t('Permission refusée. Active les notifications pour ce site dans les réglages de ton navigateur.')}
     </p>
   )}
   {pushStatus === 'unsupported' && (
     <p style={{ color: 'var(--text-dim)', fontSize: 11, lineHeight: '15px' }}>
-      Les notifications push ne sont pas supportées sur cet appareil/navigateur.
+      {t('Les notifications push ne sont pas supportées sur cet appareil/navigateur.')}
     </p>
   )}
   {pushStatus === 'error' && (
     <p style={{ color: 'var(--text-dim)', fontSize: 11, lineHeight: '15px' }}>
-      Une erreur est survenue. Réessaie, ou vérifie ta connexion.
+      {t('Une erreur est survenue. Réessaie, ou vérifie ta connexion.')}
     </p>
   )}
 </div>
 
 {/* Schéma des muscles sollicités */}
-<p style={subLabel}>SÉANCE</p>
+<p style={subLabel}>{t('SÉANCE')}</p>
 <div style={{ ...toggleRow, marginBottom: 20 }}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Schéma muscles sollicités</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Schéma muscles sollicités')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Le corps face/dos affiché en début de séance avec les muscles travaillés.
+{t('Le corps face/dos affiché en début de séance avec les muscles travaillés.')}
 </p>
 </div>
 <button
@@ -942,25 +942,25 @@ justifyContent: bodyDiagramEnabled ? 'flex-end' : 'flex-start',
 
 {/* Mes salles : matériel par salle, sert au calcul des disques pendant la
 séance et aux remplacements quand un exercice n'est pas faisable ici. */}
-<p style={subLabel}>MES SALLES</p>
+<p style={subLabel}>{t('MES SALLES')}</p>
 <GymsSettings />
 <div style={{ marginBottom: 20 }} />
 
 {/* Validation sans les mains */}
-<p style={subLabel}>VALIDER EN SECOUANT</p>
+<p style={subLabel}>{t('VALIDER EN SECOUANT')}</p>
 <div style={{ ...toggleRow, marginBottom: 8 }}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Secousse = série validée</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Secousse = série validée')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Deux secousses franches du téléphone valident la série en cours, sans toucher l'écran. Coupé pendant le repos. Si les reps ne sont pas saisies, le bas de la fourchette cible est enregistré.
+{t("Deux secousses franches du téléphone valident la série en cours, sans toucher l'écran. Coupé pendant le repos. Si les reps ne sont pas saisies, le bas de la fourchette cible est enregistré.")}
 </p>
 </div>
 <button
 onClick={async () => {
 if (shakeToValidateEnabled) { setShakeToValidateEnabled(false); setShakeError(null); return; }
-if (!motionSensorSupported()) { setShakeError("Cet appareil n'a pas de capteur de mouvement accessible au navigateur."); return; }
+if (!motionSensorSupported()) { setShakeError(t("Cet appareil n'a pas de capteur de mouvement accessible au navigateur.")); return; }
 const ok = await requestMotionPermission();
-if (!ok) { setShakeError("Autorisation refusée. Sur iPhone : Réglages → Safari → Mouvement et orientation, puis réessaie."); return; }
+if (!ok) { setShakeError(t("Autorisation refusée. Sur iPhone : Réglages → Safari → Mouvement et orientation, puis réessaie.")); return; }
 setShakeError(null);
 setShakeToValidateEnabled(true);
 }}
@@ -983,18 +983,18 @@ justifyContent: shakeToValidateEnabled ? 'flex-end' : 'flex-start',
     L'autre moitié de « Valider en secouant » : la secousse permet de
     répondre sans regarder, la voix permet de savoir quoi faire sans
     regarder. Les deux ensemble = une séance sans sortir le téléphone. */}
-<p style={subLabel}>COACH VOCAL</p>
+<p style={subLabel}>{t('COACH VOCAL')}</p>
 {!isVoiceSupported() ? (
 <p style={{ color: '#f5a623', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>
-Ce navigateur n'a pas de synthèse vocale. Le coach vocal n'est pas disponible ici.
+{t("Ce navigateur n'a pas de synthèse vocale. Le coach vocal n'est pas disponible ici.")}
 </p>
 ) : (
 <>
 <div style={{ ...toggleRow, marginBottom: 8 }}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Annoncer la séance à voix haute</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Annoncer la séance à voix haute')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Exercice, numéro de série, charge de la série précédente, durée du repos et décompte. Avec des écouteurs et la validation par secousse, tu n'as plus à sortir le téléphone.
+{t("Exercice, numéro de série, charge de la série précédente, durée du repos et décompte. Avec des écouteurs et la validation par secousse, tu n'as plus à sortir le téléphone.")}
 </p>
 </div>
 <button
@@ -1021,7 +1021,7 @@ justifyContent: voiceCoachEnabled ? 'flex-end' : 'flex-start',
 {voiceCoachEnabled && (
 <>
 <p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.2, margin: '14px 0 8px' }}>
-CE QU'IL DIT
+{t("CE QU'IL DIT")}
 </p>
 <div style={{ ...segmentRow, marginBottom: 14 }}>
 {(['court', 'complet'] as VoiceVerbosity[]).map((v) => (
@@ -1034,16 +1034,16 @@ background: voiceVerbosity === v ? 'var(--brand-1)' : 'var(--bg-elevated)',
 color: voiceVerbosity === v ? '#fff' : 'var(--text-muted)',
 }}
 >
-<span style={{ fontSize: 13, fontWeight: 800 }}>{v === 'court' ? 'Court' : 'Complet'}</span>
+<span style={{ fontSize: 13, fontWeight: 800 }}>{v === 'court' ? t('Court') : t('Complet')}</span>
 <span style={{ fontSize: 10, opacity: 0.8 }}>
-{v === 'court' ? "L'essentiel" : '+ contexte'}
+{v === 'court' ? t("L'essentiel") : t('+ contexte')}
 </span>
 </button>
 ))}
 </div>
 
 <p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.2, margin: '0 0 8px' }}>
-VITESSE
+{t('VITESSE')}
 </p>
 <div style={{ ...toggleRow, marginBottom: 8, gap: 14 }}>
 <input
@@ -1066,10 +1066,10 @@ speak('Développé couché. Série 2 sur 4. 80 kilos.', { rate: voiceRate, urgen
 }}
 style={{ ...restBtn, padding: '12px 8px', marginBottom: 10 }}
 >
-Écouter un exemple
+{t('Écouter un exemple')}
 </button>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>
-La voix est celle de ton appareil : elle ne consomme aucune donnée et fonctionne hors ligne. Sur iPhone, garde l'écran allumé pendant la séance (Réglages → Séance → l'écran reste allumé) — Safari coupe la voix quand le téléphone est verrouillé.
+{t("La voix est celle de ton appareil : elle ne consomme aucune donnée et fonctionne hors ligne. Sur iPhone, garde l'écran allumé pendant la séance (Réglages → Séance → l'écran reste allumé) — Safari coupe la voix quand le téléphone est verrouillé.")}
 </p>
 </>
 )}
@@ -1077,9 +1077,9 @@ La voix est celle de ton appareil : elle ne consomme aucune donnée et fonctionn
 )}
 
 {/* Temps de repos par exercice */}
-<p style={subLabel}>TEMPS DE REPOS PAR EXERCICE</p>
+<p style={subLabel}>{t('TEMPS DE REPOS PAR EXERCICE')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Remplace le temps par défaut pour un exercice précis (séances Strict V10). Déplie une séance pour voir ses exercices.
+{t('Remplace le temps par défaut pour un exercice précis (séances Strict V10). Déplie une séance pour voir ses exercices.')}
 </p>
 <div>
 {WORKOUTS.map((workout) => {
@@ -1090,7 +1090,7 @@ return (
 <span style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, flex: 1, textAlign: 'left' }}>
 {workout.name}
 </span>
-<span style={{ color: 'var(--text-dim)', fontSize: 10 }}>{workout.exercises.length} exercices</span>
+<span style={{ color: 'var(--text-dim)', fontSize: 10 }}>{t('{n} exercices', { n: workout.exercises.length })}</span>
 <span style={{ color: 'var(--text-dim)', fontSize: 10, marginLeft: 8 }}>{isOpen ? '▴' : '▾'}</span>
 </button>
 {isOpen && (
@@ -1104,7 +1104,7 @@ return (
 <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
 {ex.name}
 </p>
-{isCustom && <p style={{ color: 'var(--text-micro)', fontSize: 9, marginTop: 1 }}>Personnalisé</p>}
+{isCustom && <p style={{ color: 'var(--text-micro)', fontSize: 9, marginTop: 1 }}>{t('Personnalisé')}</p>}
 </div>
 <button
 onClick={() => saveCustomRest(ex.id, Math.max(30, current - 15))}
@@ -1118,7 +1118,7 @@ onClick={() => saveCustomRest(ex.id, Math.min(300, current + 15))}
 style={stepperBtn}
 >+</button>
 {isCustom && (
-<button onClick={() => clearCustomRest(ex.id)} style={resetBtn} title="Revenir au temps d'origine"><IconRotateCcw size={13} /></button>
+<button onClick={() => clearCustomRest(ex.id)} style={resetBtn} title={t("Revenir au temps d'origine")}><IconRotateCcw size={13} /></button>
 )}
 </div>
 );
@@ -1144,7 +1144,7 @@ style={stepperBtn}
     retrouve tout de suite si l'appli s'affiche dans une langue qu'on ne lit pas.
     Chaque langue s'écrit dans sa propre langue, jamais traduite. */}
 <p style={subLabel}>{t('LANGUE · LANGUAGE')}</p>
-<div style={{ ...themeModePill, marginBottom: 6 }} role="group" aria-label="Language">
+<div style={{ ...themeModePill, marginBottom: 6 }} role="group" aria-label={t('Language')}>
 {([{ id: 'auto', label: t('Auto') }, ...LANGUAGES] as { id: LangPref; label: string }[]).map((opt) => (
 <button
 key={opt.id}
@@ -1157,7 +1157,7 @@ color: langPref === opt.id ? 'var(--text-primary)' : 'var(--text-dim)',
 boxShadow: langPref === opt.id ? '0 1px 3px rgba(0,0,0,0.25)' : 'none',
 }}
 >
-<span style={{ fontSize: 12, fontWeight: 700 }}>{opt.label}</span>
+<span style={{ fontSize: 12, fontWeight: 700 }}>{t(opt.label)}</span>
 </button>
 ))}
 </div>
@@ -1266,14 +1266,14 @@ style={{
 ...swatchBtn,
 border: accentTheme === g.id ? `2px solid ${g.c1}` : '2px solid transparent',
 }}
-title={g.label}
+title={t(g.label)}
 >
 <span style={{
 display: 'block', width: 40, height: 40, borderRadius: '50%',
 background: `linear-gradient(135deg, ${g.c1}, ${g.c2})`,
 boxShadow: accentTheme === g.id ? `0 0 0 3px var(--bg-card), 0 0 0 5px ${g.c1}` : 'none',
 }} />
-<span style={{ color: 'var(--text-muted)', fontSize: 10, fontWeight: 700, textAlign: 'center' }}>{g.label}</span>
+<span style={{ color: 'var(--text-muted)', fontSize: 10, fontWeight: 700, textAlign: 'center' }}>{t(g.label)}</span>
 </button>
 ))}
 </div>
@@ -1342,8 +1342,8 @@ boxShadow: uiStyle === opt.id ? '0 1px 3px rgba(0,0,0,0.25)' : 'none',
     personnalisation ; le style « Recul » reste actif par défaut. */}
 {!simplicityMode && (
 <>
-<p style={{ ...subLabel, marginTop: 20 }}>EFFET AU DÉFILEMENT</p>
-<LiquidPill style={themeModePill} role="group" aria-label="Effet au défilement">
+<p style={{ ...subLabel, marginTop: 20 }}>{t('EFFET AU DÉFILEMENT')}</p>
+<LiquidPill style={themeModePill} role="group" aria-label={t('Effet au défilement')}>
 {([
 { id: 'off', label: 'Aucun', hint: 'Cartes à plat' },
 { id: 'recul', label: 'Recul', hint: 'La carte du bas s’éloigne' },
@@ -1353,7 +1353,7 @@ boxShadow: uiStyle === opt.id ? '0 1px 3px rgba(0,0,0,0.25)' : 'none',
 key={opt.id}
 onClick={() => setScrollTilt(opt.id)}
 aria-pressed={scrollTilt === opt.id}
-title={opt.hint}
+title={t(opt.hint)}
 style={{
 ...themeModeBtn,
 background: scrollTilt === opt.id ? 'var(--bg-base)' : 'transparent',
@@ -1361,13 +1361,13 @@ color: scrollTilt === opt.id ? 'var(--text-primary)' : 'var(--text-dim)',
 boxShadow: scrollTilt === opt.id ? '0 1px 3px rgba(0,0,0,0.25)' : 'none',
 }}
 >
-<span style={{ fontSize: 12, fontWeight: 700 }}>{opt.label}</span>
-<span style={{ fontSize: 10, fontWeight: 500, opacity: 0.8 }}>{opt.hint}</span>
+<span style={{ fontSize: 12, fontWeight: 700 }}>{t(opt.label)}</span>
+<span style={{ fontSize: 10, fontWeight: 500, opacity: 0.8 }}>{t(opt.hint)}</span>
 </button>
 ))}
 </LiquidPill>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 6, lineHeight: '15px' }}>
-Sur l’accueil, la carte qui arrive tout en bas de l’écran s’éloigne vers le fond. Désactivé si ton appareil réduit les animations.
+{t('Sur l’accueil, la carte qui arrive tout en bas de l’écran s’éloigne vers le fond. Désactivé si ton appareil réduit les animations.')}
 </p>
 </>
 )}
@@ -1375,14 +1375,14 @@ Sur l’accueil, la carte qui arrive tout en bas de l’écran s’éloigne vers
 {!simplicityMode && (
 <>
 {/* Thème (AMOLED) */}
-<p style={{ ...subLabel, marginTop: 20 }}>THÈME</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t('THÈME')}</p>
 <div style={toggleRow}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Noir pur (AMOLED)</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Noir pur (AMOLED)')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
 {theme === 'dark'
-? "Fond quasi noir, économise la batterie sur écran OLED."
-: 'Actif uniquement en thème sombre (☀️/🌙 sur l\'accueil).'}
+? t("Fond quasi noir, économise la batterie sur écran OLED.")
+: t('Actif uniquement en thème sombre (☀️/🌙 sur l\'accueil).')}
 </p>
 </div>
 <button
@@ -1400,7 +1400,7 @@ opacity: theme === 'dark' ? 1 : 0.5,
 </div>
 
 {/* Taille du texte */}
-<p style={{ ...subLabel, marginTop: 20 }}>TAILLE DU TEXTE</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t('TAILLE DU TEXTE')}</p>
 <div style={segmentRow}>
 {FONT_SCALES.map((f) => (
 <button
@@ -1412,14 +1412,14 @@ background: fontScale === f.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
 color: fontScale === f.id ? '#fff' : 'var(--text-muted)',
 }}
 >
-<span style={{ fontSize: f.preview, fontWeight: 800 }}>Aa</span>
-<span style={{ fontSize: 10, fontWeight: 700 }}>{f.label}</span>
+<span style={{ fontSize: f.preview, fontWeight: 800 }}>{t('Aa')}</span>
+<span style={{ fontSize: 10, fontWeight: 700 }}>{t(f.label)}</span>
 </button>
 ))}
 </div>
 
 {/* Forme des icônes */}
-<p style={{ ...subLabel, marginTop: 20 }}>FORME DES ICÔNES</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t('FORME DES ICÔNES')}</p>
 <div style={segmentRow}>
 {ICON_SHAPES.map((shape) => (
 <button
@@ -1436,13 +1436,13 @@ display: 'block', width: 24, height: 24,
 borderRadius: ICON_SHAPE_RADIUS[shape],
 background: iconShape === shape ? '#fff' : 'var(--text-muted)',
 }} />
-<span style={{ fontSize: 10, fontWeight: 700 }}>{ICON_SHAPE_LABEL[shape]}</span>
+<span style={{ fontSize: 10, fontWeight: 700 }}>{t(ICON_SHAPE_LABEL[shape])}</span>
 </button>
 ))}
 </div>
 
 {/* Taille des icônes */}
-<p style={{ ...subLabel, marginTop: 20 }}>TAILLE DES ICÔNES</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t('TAILLE DES ICÔNES')}</p>
 <div style={segmentRow}>
 {ICON_SIZES.map((sz) => (
 <button
@@ -1461,25 +1461,25 @@ height: sz === 'sm' ? 18 : sz === 'md' ? 24 : 30,
 borderRadius: ICON_SHAPE_RADIUS[iconShape],
 background: iconSize === sz ? '#fff' : 'var(--text-muted)',
 }} />
-<span style={{ fontSize: 10, fontWeight: 700 }}>{ICON_SIZE_LABEL[sz]}</span>
+<span style={{ fontSize: 10, fontWeight: 700 }}>{t(ICON_SIZE_LABEL[sz])}</span>
 </button>
 ))}
 </div>
 
 {/* Ultra animations */}
-<p style={{ ...subLabel, marginTop: 20 }}>EFFETS</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t('EFFETS')}</p>
 {/* Animations réduites : pour ceux que le mouvement fatigue ou distrait. */}
 <div style={toggleRow}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Animations réduites</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Animations réduites')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Coupe les mouvements décoratifs (transitions, chiffres qui roulent, effets de défilement). L'appli reste identique, juste plus calme.
+{t("Coupe les mouvements décoratifs (transitions, chiffres qui roulent, effets de défilement). L'appli reste identique, juste plus calme.")}
 </p>
 </div>
 <button
 onClick={() => setReduceMotion(!reduceMotion)}
 data-switch data-on={String(!!reduceMotion)}
-aria-label="Animations réduites"
+aria-label={t('Animations réduites')}
 style={{
 ...switchTrack,
 background: reduceMotion ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -1492,9 +1492,9 @@ justifyContent: reduceMotion ? 'flex-end' : 'flex-start',
 
 <div style={toggleRow}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}><IconSparkles size={14} /> Ultra animations</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}><IconSparkles size={14} />{' '}{t('Ultra animations')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Transitions rebondissantes entre les écrans, confettis sur les records et à la fin de séance, halo lumineux. Purement visuel, à activer si tu aimes le fun.
+{t('Transitions rebondissantes entre les écrans, confettis sur les records et à la fin de séance, halo lumineux. Purement visuel, à activer si tu aimes le fun.')}
 </p>
 </div>
 <button
@@ -1512,7 +1512,7 @@ justifyContent: ultraAnimationsEnabled ? 'flex-end' : 'flex-start',
 
 {ultraAnimationsEnabled && (
 <>
-<p style={{ ...subLabel, marginTop: 16 }}>STYLE DE L'EFFET</p>
+<p style={{ ...subLabel, marginTop: 16 }}>{t("STYLE DE L'EFFET")}</p>
 <div style={segmentRow}>
 {(
 [
@@ -1531,12 +1531,12 @@ color: ultraAnimationStyle === opt.id ? '#fff' : 'var(--text-muted)',
 }}
 >
 <opt.Icon size={20} />
-<span style={{ fontSize: 10, fontWeight: 700 }}>{opt.label}</span>
+<span style={{ fontSize: 10, fontWeight: 700 }}>{t(opt.label)}</span>
 </button>
 ))}
 </div>
 
-<p style={{ ...subLabel, marginTop: 16 }}>STYLE DE TRANSITION</p>
+<p style={{ ...subLabel, marginTop: 16 }}>{t('STYLE DE TRANSITION')}</p>
 <div style={segmentRow}>
 {(
 [
@@ -1555,7 +1555,7 @@ color: ultraTransitionStyle === opt.id ? '#fff' : 'var(--text-muted)',
 }}
 >
 <opt.Icon size={20} />
-<span style={{ fontSize: 10, fontWeight: 700 }}>{opt.label}</span>
+<span style={{ fontSize: 10, fontWeight: 700 }}>{t(opt.label)}</span>
 </button>
 ))}
 </div>
@@ -1566,12 +1566,12 @@ color: ultraTransitionStyle === opt.id ? '#fff' : 'var(--text-muted)',
 
 {/* Accessibilité (ex-catégorie séparée) — reste visible même en mode
 simplifié : c'est de l'accessibilité, pas un gadget de personnalisation. */}
-<p style={{ ...subLabel, marginTop: 20 }}>ACCESSIBILITÉ</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t('ACCESSIBILITÉ')}</p>
 <div style={toggleRow}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Contraste élevé</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Contraste élevé')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Textes et bordures plus marqués, pour mieux distinguer les éléments.
+{t('Textes et bordures plus marqués, pour mieux distinguer les éléments.')}
 </p>
 </div>
 <button
@@ -1590,12 +1590,12 @@ justifyContent: highContrast ? 'flex-end' : 'flex-start',
 {!simplicityMode && (
 <>
 {/* Navigation (ex-catégorie séparée) */}
-<p style={{ ...subLabel, marginTop: 20 }}>BARRE DE MENUS</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t('BARRE DE MENUS')}</p>
 <div style={toggleRow}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Barre de navigation (Liquid Glass)</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Barre de navigation (Liquid Glass)')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Barre flottante et translucide en bas de l'écran, pour naviguer entre l'accueil, les objectifs, le dashboard et les réglages sans revenir en arrière à chaque fois. Masquée pendant une séance.
+{t("Barre flottante et translucide en bas de l'écran, pour naviguer entre l'accueil, les objectifs, le dashboard et les réglages sans revenir en arrière à chaque fois. Masquée pendant une séance.")}
 </p>
 </div>
 <button
@@ -1614,7 +1614,7 @@ justifyContent: navBarEnabled ? 'flex-end' : 'flex-start',
 {navBarEnabled && (
 <div style={{ marginTop: 8 }}>
 {/* Où se range la barre : capsule en bas, ou onglets en haut (deux présentations). */}
-<p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Position</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>{t('Position')}</p>
 <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
 {([
 { id: 'bottom', label: 'En bas' },
@@ -1634,20 +1634,20 @@ color: on ? 'var(--brand-1)' : 'var(--text-muted)',
 borderColor: on ? 'var(--brand-1)' : undefined,
 }}
 >
-{opt.label}
+{t(opt.label)}
 </button>
 );
 })}
 </div>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 14, lineHeight: '15px' }}>
 {navBarPosition === 'bottom'
-? 'La capsule flottante en bas de l’écran.'
-: 'Une barre fine en haut de l’écran : touche « Onglets : » pour la déplier, avec une icône par onglet.'}
+? t('La capsule flottante en bas de l’écran.')
+: t('Une barre fine en haut de l’écran : touche « Onglets : » pour la déplier, avec une icône par onglet.')}
 </p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
 {navBarPosition === 'bottom'
-? 'Choisis les onglets affichés dans la barre. Pour chaque onglet actif, choisis s’il reste épinglé directement dans la barre ou s’il passe dans le bouton + (pratique quand la barre est trop chargée). Réglages reste toujours accessible, quoi qu’il arrive.'
-: 'Choisis les onglets affichés dans la liste. Réglages reste toujours accessible, quoi qu’il arrive.'}
+? t('Choisis les onglets affichés dans la barre. Pour chaque onglet actif, choisis s’il reste épinglé directement dans la barre ou s’il passe dans le bouton + (pratique quand la barre est trop chargée). Réglages reste toujours accessible, quoi qu’il arrive.')
+: t('Choisis les onglets affichés dans la liste. Réglages reste toujours accessible, quoi qu’il arrive.')}
 </p>
 {NAV_TAB_META.map((tab) => {
 const enabled = navBarTabsEnabled[tab.id];
@@ -1655,7 +1655,7 @@ const pinned = navBarPinned[tab.id];
 return (
 <div key={tab.id} style={toggleRow}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}><tab.Icon size={13} /> {tab.label}</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}><tab.Icon size={13} /> {t(tab.label)}</p>
 </div>
 {enabled && navBarPosition === 'bottom' && (
 <button
@@ -1668,9 +1668,9 @@ padding: '6px 10px',
 fontSize: 11,
 color: pinned ? 'var(--text-muted)' : 'var(--brand-1)',
 }}
-title={pinned ? "Dans la barre — appuie pour mettre dans le +" : "Dans le + — appuie pour épingler dans la barre"}
+title={pinned ? t("Dans la barre — appuie pour mettre dans le +") : t("Dans le + — appuie pour épingler dans la barre")}
 >
-{pinned ? 'Barre' : 'Dans le +'}
+{pinned ? t('Barre') : t('Dans le +')}
 </button>
 )}
 <button
@@ -1691,9 +1691,9 @@ justifyContent: enabled ? 'flex-end' : 'flex-start',
 )}
 
 {/* Écran d'accueil (ex-catégorie séparée) */}
-<p style={{ ...subLabel, marginTop: 20 }}>ÉCRAN D'ACCUEIL</p>
+<p style={{ ...subLabel, marginTop: 20 }}>{t("ÉCRAN D'ACCUEIL")}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 12, lineHeight: '15px' }}>
-Utilise les flèches pour réordonner les blocs, et l'interrupteur pour masquer ceux que tu ne veux pas voir.
+{t("Utilise les flèches pour réordonner les blocs, et l'interrupteur pour masquer ceux que tu ne veux pas voir.")}
 </p>
 <div>
 {homeSectionOrder.map((key, idx) => {
@@ -1716,8 +1716,8 @@ style={{ ...reorderBtn, opacity: idx === homeSectionOrder.length - 1 ? 0.25 : 1 
 >▼</button>
 </div>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{meta.label}</p>
-<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>{meta.desc}</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t(meta.label)}</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>{t(meta.desc)}</p>
 </div>
 {key !== 'seances' && (
 <div style={{ position: 'relative', flexShrink: 0 }}>
@@ -1726,7 +1726,7 @@ style={{
 ...colorSwatchBtn,
 background: homeSectionColors[key] ?? 'var(--brand-1)',
 }}
-title="Couleur de ce bloc"
+title={t('Couleur de ce bloc')}
 >
 <input
 type="color"
@@ -1739,7 +1739,7 @@ style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: '
 <button
 onClick={() => setHomeSectionColor(key, null)}
 style={colorResetBtn}
-title="Revenir à la couleur par défaut"
+title={t('Revenir à la couleur par défaut')}
 ><IconClose size={14} /></button>
 )}
 </div>
@@ -1757,7 +1757,7 @@ justifyContent: visible ? 'flex-end' : 'flex-start',
 <span style={switchThumb} />
 </button>
 ) : (
-<span style={{ color: 'var(--text-micro)', fontSize: 10, fontWeight: 700, flexShrink: 0, width: 44, textAlign: 'center' }}>FIXE</span>
+<span style={{ color: 'var(--text-micro)', fontSize: 10, fontWeight: 700, flexShrink: 0, width: 44, textAlign: 'center' }}>{t('FIXE')}</span>
 )}
 </div>
 );
@@ -1777,12 +1777,12 @@ justifyContent: visible ? 'flex-end' : 'flex-start',
 {isBodyVisible('objectifs') && (
 <div style={categoryBody}>
 {/* Badges de progression */}
-<p style={subLabel}>BADGES & RÉCOMPENSES</p>
+<p style={subLabel}>{t('BADGES & RÉCOMPENSES')}</p>
 <div style={{ ...toggleRow, marginBottom: 20 }}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Afficher les badges</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t('Afficher les badges')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Paliers de progression (séances, régularité, cardio, poids, records) sur l'écran Profil.
+{t("Paliers de progression (séances, régularité, cardio, poids, records) sur l'écran Profil.")}
 </p>
 </div>
 <button
@@ -1801,7 +1801,7 @@ justifyContent: badgesEnabled ? 'flex-end' : 'flex-start',
 {/* Calories (estimation) */}
 <p style={subLabel}>CALORIES (ESTIMATION)</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Utilisé pour estimer les calories brûlées quand aucun capteur de fréquence cardiaque n'est connecté.
+{t("Utilisé pour estimer les calories brûlées quand aucun capteur de fréquence cardiaque n'est connecté.")}
 </p>
 <div style={{ ...toggleRow, marginBottom: 20 }}>
 <div style={{ flex: 1 }}>
@@ -1812,36 +1812,36 @@ Utilisé pour estimer les calories brûlées quand aucun capteur de fréquence c
 </div>
 
 {/* Objectif hebdo */}
-<p style={subLabel}>OBJECTIF HEBDO</p>
+<p style={subLabel}>{t('OBJECTIF HEBDO')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Nombre de séances (muscu) visées par semaine, affiché avec l'anneau de progression sur l'accueil.
+{t("Nombre de séances (muscu) visées par semaine, affiché avec l'anneau de progression sur l'accueil.")}
 </p>
 <div style={{ ...toggleRow, marginBottom: 20 }}>
 <div style={{ flex: 1 }}>
-<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{weeklySessionGoal} séance{weeklySessionGoal > 1 ? 's' : ''} / semaine</p>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{t(weeklySessionGoal > 1 ? '{n} séances / semaine' : '{n} séance / semaine', { n: weeklySessionGoal })}</p>
 </div>
 <button onClick={() => setWeeklySessionGoal(weeklySessionGoal - 1)} style={stepperBtn}>−</button>
 <button onClick={() => setWeeklySessionGoal(weeklySessionGoal + 1)} style={stepperBtn}>+</button>
 </div>
 
 {/* Cardio (vélo, marche, course...) */}
-<p style={subLabel}>CARDIO — CALORIES PAR ACTIVITÉ</p>
+<p style={subLabel}>{t('CARDIO — CALORIES PAR ACTIVITÉ')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Réglage des kcal/h utilisées pour estimer les calories brûlées lors d'une activité cardio.
+{t("Réglage des kcal/h utilisées pour estimer les calories brûlées lors d'une activité cardio.")}
 </p>
 <div>
-{CARDIO_TYPES.map((t) => (
-<div key={t} style={{ ...toggleRow, marginBottom: 6 }}>
+{CARDIO_TYPES.map((ct) => (
+<div key={ct} style={{ ...toggleRow, marginBottom: 6 }}>
 <div style={{ flex: 1 }}>
 <p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700 }}>
-<span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><DataIcon name={CARDIO_TYPE_LABELS[t].icon} size={13} /></span>{CARDIO_TYPE_LABELS[t].label}
+<span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><DataIcon name={CARDIO_TYPE_LABELS[ct].icon} size={13} /></span>{t(CARDIO_TYPE_LABELS[ct].label)}
 </p>
 </div>
 <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, width: 66, textAlign: 'center' }}>
-{cardioKcalPerHour[t]} kcal/h
+{cardioKcalPerHour[ct]} kcal/h
 </span>
-<button onClick={() => setCardioKcalPerHour(t, cardioKcalPerHour[t] - 25)} style={stepperBtn}>−</button>
-<button onClick={() => setCardioKcalPerHour(t, cardioKcalPerHour[t] + 25)} style={stepperBtn}>+</button>
+<button onClick={() => setCardioKcalPerHour(ct, cardioKcalPerHour[ct] - 25)} style={stepperBtn}>−</button>
+<button onClick={() => setCardioKcalPerHour(ct, cardioKcalPerHour[ct] + 25)} style={stepperBtn}>+</button>
 </div>
 ))}
 </div>
@@ -1856,16 +1856,14 @@ Réglage des kcal/h utilisées pour estimer les calories brûlées lors d'une ac
 <CategoryHeader id="donnees" />
 {isBodyVisible('donnees') && (
 <div style={categoryBody}>
-<p style={subLabel}>SAUVEGARDE</p>
+<p style={subLabel}>{t('SAUVEGARDE')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Exporter : télécharge tout ton historique et tes réglages (JSON), ou tes séances seules en CSV. Importer : reprend l'historique
-d'un export Strong, Hevy ou Fitbod (CSV), restaure une sauvegarde PPL Tracker, ou analyse un autre fichier (Excel, CSV, JSON, texte)
-pour en faire un nouveau programme.
+{t("Exporter : télécharge tout ton historique et tes réglages (JSON), ou tes séances seules en CSV. Importer : reprend l'historique d'un export Strong, Hevy ou Fitbod (CSV), restaure une sauvegarde PPL Tracker, ou analyse un autre fichier (Excel, CSV, JSON, texte) pour en faire un nouveau programme.")}
 </p>
 <div style={{ display: 'flex', gap: 8, marginBottom: importMsg ? 8 : 20 }}>
-<button onClick={handleExport} style={{ ...restBtn, flex: 1, padding: '12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><IconDownload size={14} /> Exporter</button>
+<button onClick={handleExport} style={{ ...restBtn, flex: 1, padding: '12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><IconDownload size={14} />{' '}{t('Exporter')}</button>
 <button onClick={handleExportCsv} style={{ ...restBtn, flex: 1, padding: '12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><IconDownload size={14} /> CSV</button>
-<button onClick={() => importInputRef.current?.click()} style={{ ...restBtn, flex: 1, padding: '12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><IconUpload size={14} /> Importer</button>
+<button onClick={() => importInputRef.current?.click()} style={{ ...restBtn, flex: 1, padding: '12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><IconUpload size={14} />{' '}{t('Importer')}</button>
 <input
 ref={importInputRef}
 type="file"
@@ -1883,26 +1881,25 @@ e.target.value = '';
 )}
 
 <p style={{ color: exportStale ? '#f5a623' : 'var(--text-dim)', fontSize: 11, marginBottom: 16, lineHeight: '15px' }}>
-{lastExportAt === null ? 'Dernier export : jamais.' : `Dernier export : ${agoLabel(lastExportAt)}.`}
-{exportStale ? ' Un export de temps en temps met tes séances à l\'abri si tu perds ton téléphone.' : ''}
+{lastExportAt === null ? t('Dernier export : jamais.') : t('Dernier export : {x}.', { x: agoLabel(lastExportAt) })}
+{exportStale ? t(' Un export de temps en temps met tes séances à l\'abri si tu perds ton téléphone.') : ''}
 </p>
 
-<p style={subLabel}>COPIES DE SECOURS</p>
+<p style={subLabel}>{t('COPIES DE SECOURS')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Une copie est prise automatiquement chaque semaine, et juste avant toute action qui remplace tes données (restauration, cloud, import).
-Elles restent sur cet appareil : elles corrigent une fausse manœuvre, pas la perte du téléphone.
+{t('Une copie est prise automatiquement chaque semaine, et juste avant toute action qui remplace tes données (restauration, cloud, import). Elles restent sur cet appareil : elles corrigent une fausse manœuvre, pas la perte du téléphone.')}
 </p>
 {backups.length === 0 ? (
-<p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 20 }}>Aucune copie pour l'instant.</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 20 }}>{t("Aucune copie pour l'instant.")}</p>
 ) : (
 <div style={{ marginBottom: 20 }}>
 {backups.slice(0, 6).map((b) => (
 <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0', borderTop: '1px solid var(--border-subtle)' }}>
 <div style={{ flex: 1, minWidth: 0 }}>
-<p style={{ color: 'var(--text-primary)', fontSize: 12, fontWeight: 700 }}>{b.reason}</p>
-<p style={{ color: 'var(--text-dim)', fontSize: 11 }}>{new Date(b.savedAt).toLocaleString(dateLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {b.sessions} séance(s)</p>
+<p style={{ color: 'var(--text-primary)', fontSize: 12, fontWeight: 700 }}>{t(b.reason)}</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11 }}>{new Date(b.savedAt).toLocaleString(dateLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {t('{n} séance(s)', { n: b.sessions })}</p>
 </div>
-<button onClick={() => handleRestoreBackup(b)} style={{ ...restBtn, padding: '8px 12px' }}>Restaurer</button>
+<button onClick={() => handleRestoreBackup(b)} style={{ ...restBtn, padding: '8px 12px' }}>{t('Restaurer')}</button>
 </div>
 ))}
 </div>
@@ -1911,34 +1908,33 @@ Elles restent sur cet appareil : elles corrigent une fausse manœuvre, pas la pe
 {/* Quiz de démarrage — rejouable à tout moment. Rangé ici, à côté du
 compte : c'est ce qui décrit l'utilisateur (objectif, niveau, matériel,
 blessures), au même titre que ses données, pas un réglage de séance. */}
-<p style={{ ...subLabel, marginTop: 4 }}>QUIZ DE DÉMARRAGE</p>
+<p style={{ ...subLabel, marginTop: 4 }}>{t('QUIZ DE DÉMARRAGE')}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Tes réponses sont enregistrées avec le reste de tes réglages, donc elles suivent ton compte d'un appareil à l'autre.
+{t("Tes réponses sont enregistrées avec le reste de tes réglages, donc elles suivent ton compte d'un appareil à l'autre.")}
 </p>
 <button onClick={onRestartQuiz} style={quizBtn}>
 <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
 <span style={quizIcon}><IconSparkles size={16} /></span>
 <span style={{ textAlign: 'left' }}>
 <span style={{ display: 'block', color: 'var(--text-primary)', fontSize: 13.5, fontWeight: 700 }}>
-Refaire le quiz de démarrage
+{t('Refaire le quiz de démarrage')}
 </span>
 <span style={{ display: 'block', color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
-Objectif, niveau, matériel, blessures — et un nouveau programme construit pour toi. Rien n'est supprimé.
+{t("Objectif, niveau, matériel, blessures — et un nouveau programme construit pour toi. Rien n'est supprimé.")}
 </span>
 </span>
 </span>
 <IconArrowRight size={15} />
 </button>
 
-<p style={{ ...subLabel, marginTop: 4 }}>COMPTE</p>
+<p style={{ ...subLabel, marginTop: 4 }}>{t('COMPTE')}</p>
 {!isSupabaseConfigured ? (
 <p style={{ color: 'var(--text-dim)', fontSize: 11, lineHeight: '16px' }}>
-La synchronisation entre appareils n'est pas disponible pour le moment. Tes données restent
-enregistrées sur cet appareil : pense à faire une sauvegarde depuis « Données ».
+{t("La synchronisation entre appareils n'est pas disponible pour le moment. Tes données restent enregistrées sur cet appareil : pense à faire une sauvegarde depuis « Données ».")}
 </p>
 ) : authLoading ? (
-<div role="status" aria-label="Vérification de la session">
-<p style={{ color: 'var(--text-dim)', fontSize: 12, marginBottom: 8 }}>Vérification de la session...</p>
+<div role="status" aria-label={t('Vérification de la session')}>
+<p style={{ color: 'var(--text-dim)', fontSize: 12, marginBottom: 8 }}>{t('Vérification de la session...')}</p>
 <div className="skeleton" style={{ width: '70%', height: 12 }} />
 <div className="skeleton" style={{ width: '45%', height: 12, marginTop: 8 }} />
 </div>
@@ -1951,22 +1947,22 @@ enregistrées sur cet appareil : pense à faire une sauvegarde depuis « Donnée
 <p style={{ color: SYNC_STATUS_META[syncStatus ?? 'idle'].color, fontSize: 11, marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 }}>
 <SyncStatusIcon status={syncStatus ?? 'idle'} />
 {syncStatus && syncStatus !== 'idle'
-? SYNC_STATUS_META[syncStatus].label
-: 'Connecté.'}
+? t(SYNC_STATUS_META[syncStatus].label)
+: t('Connecté.')}
 {syncStatus === 'synced' && formatSyncTime(lastSyncedAt) ? ` — ${formatSyncTime(lastSyncedAt)}` : ''}
 </p>
 </div>
 <button onClick={handleSignOut} style={{ ...restBtn, flexShrink: 0, width: 'auto', padding: '10px 14px' }}>
-Se déconnecter
+{t('Se déconnecter')}
 </button>
 </div>
 ) : (
 <>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 12, lineHeight: '16px' }}>
-Crée un compte ou connecte-toi pour synchroniser tes séances et réglages entre plusieurs appareils.
+{t('Crée un compte ou connecte-toi pour synchroniser tes séances et réglages entre plusieurs appareils.')}
 </p>
 <button onClick={onOpenAccount} style={{ ...restBtn, padding: '12px 8px' }}>
-Se connecter / créer un compte
+{t('Se connecter / créer un compte')}
 </button>
 </>
 )}

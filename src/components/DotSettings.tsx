@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../i18n';
 import { useWorkoutStore } from '../store/workoutStore';
 import type { DotAnimation, DotDensity, DotSize } from '../store/workoutStore';
 import { LiquidPill } from './LiquidPill';
@@ -34,34 +35,34 @@ export const DotSettings: React.FC = () => {
 
   return (
     <div style={{ marginTop: 4 }}>
-      <p style={label}>DENSITÉ DES POINTS</p>
-      <LiquidPill style={pill} role="group" aria-label="Densité des points">
+      <p style={label}>{t('DENSITÉ DES POINTS')}</p>
+      <LiquidPill style={pill} role="group" aria-label={t('Densité des points')}>
         {DENSITIES.map((o) => (
-          <button key={o.id} onClick={() => setDensity(o.id)} aria-pressed={density === o.id} title={o.hint} style={{ ...btn, ...(density === o.id ? btnOn : {}) }}>
-            <span style={{ fontSize: 12, fontWeight: 700 }}>{o.label}</span>
-            <span style={{ fontSize: 10, fontWeight: 500, opacity: 0.8 }}>{o.hint}</span>
+          <button key={o.id} onClick={() => setDensity(o.id)} aria-pressed={density === o.id} title={t(o.hint)} style={{ ...btn, ...(density === o.id ? btnOn : {}) }}>
+            <span style={{ fontSize: 12, fontWeight: 700 }}>{t(o.label)}</span>
+            <span style={{ fontSize: 10, fontWeight: 500, opacity: 0.8 }}>{t(o.hint)}</span>
           </button>
         ))}
       </LiquidPill>
 
-      <p style={label}>TAILLE DES POINTS</p>
-      <LiquidPill style={pill} role="group" aria-label="Taille des points">
+      <p style={label}>{t('TAILLE DES POINTS')}</p>
+      <LiquidPill style={pill} role="group" aria-label={t('Taille des points')}>
         {SIZES.map((o) => (
           <button key={o.id} onClick={() => setSize(o.id)} aria-pressed={size === o.id} style={{ ...btn, ...(size === o.id ? btnOn : {}) }}>
-            <span style={{ fontSize: 12, fontWeight: 700 }}>{o.label}</span>
+            <span style={{ fontSize: 12, fontWeight: 700 }}>{t(o.label)}</span>
           </button>
         ))}
       </LiquidPill>
 
-      <p style={label}>ANIMATION DES POINTS</p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Animation des points">
+      <p style={label}>{t('ANIMATION DES POINTS')}</p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label={t('Animation des points')}>
         {ANIMS.map((o) => (
           <button key={o.id} onClick={() => setAnim(o.id)} aria-pressed={anim === o.id} style={{ ...chip, ...(anim === o.id ? chipOn : {}) }}>
-            {o.label}
+            {t(o.label)}
           </button>
         ))}
       </div>
-      <p style={note}>Pendant la séance, les points du texte restent posés pour ne jamais gêner la lecture.</p>
+      <p style={note}>{t('Pendant la séance, les points du texte restent posés pour ne jamais gêner la lecture.')}</p>
     </div>
   );
 };

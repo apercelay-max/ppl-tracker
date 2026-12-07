@@ -95,3 +95,10 @@ export function dateLocale(): string {
   const l = typeof navigator !== 'undefined' ? navigator.language : '';
   return /^en(-|$)/i.test(l) ? l : 'en-GB';
 }
+
+/** Initiales des jours, du lundi au dimanche, dans la langue de l'appli (L M M J… / M T W T…). */
+export function weekdayLetters(): string[] {
+  // 1er janvier 2024 = un lundi : on avance d'un jour à la fois.
+  return Array.from({ length: 7 }, (_, i) =>
+    new Date(2024, 0, 1 + i).toLocaleDateString(dateLocale(), { weekday: 'narrow' }).toUpperCase());
+}

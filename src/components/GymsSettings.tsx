@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { t } from '../i18n';
 import { useWorkoutStore } from '../store/workoutStore';
 import { CATALOG_EQUIPMENT, type Equipment } from '../data/exercisesCatalog';
 import type { Gym } from '../utils/gymAdapt';
@@ -54,7 +55,7 @@ export const GymsSettings: React.FC = () => {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const ajouterSalle = () => {
-    const id = addGym('Nouvelle salle');
+    const id = addGym(t('Nouvelle salle'));
     setOpenId(id);
   };
 
@@ -71,9 +72,7 @@ export const GymsSettings: React.FC = () => {
   return (
     <div>
       <p style={intro}>
-        Chaque salle a son matériel. Quand tu démarres une séance, l'appli te demande où tu es
-        (seulement à partir de deux salles) et te prévient si un exercice n'y est pas faisable.
-        Tout est facultatif : une salle sans rien de renseigné ne change rien.
+        {t("Chaque salle a son matériel. Quand tu démarres une séance, l'appli te demande où tu es (seulement à partir de deux salles) et te prévient si un exercice n'y est pas faisable. Tout est facultatif : une salle sans rien de renseigné ne change rien.")}
       </p>
 
       {gyms.map((gym) => {
@@ -86,30 +85,30 @@ export const GymsSettings: React.FC = () => {
               <span style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
                 <span style={nomSalle}>{gym.name}</span>
                 <span style={resume}>
-                  {gym.plates.length > 0 ? `${gym.plates.length} tailles de disques` : 'disques non renseignés'}
-                  {' · '}{gym.availableEquipment.length} types de matériel
-                  {machines.length > 0 ? ` · ${machines.length} machines` : ''}
+                  {gym.plates.length > 0 ? t('{n} tailles de disques', { n: gym.plates.length }) : t('disques non renseignés')}
+                  {' · '}{t('{n} types de matériel', { n: gym.availableEquipment.length })}
+                  {machines.length > 0 ? ` · ${t('{n} machines', { n: machines.length })}` : ''}
                 </span>
               </span>
-              {active && <span style={badgeActive}>habituelle</span>}
+              {active && <span style={badgeActive}>{t('habituelle')}</span>}
               <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{ouverte ? '▾' : '▸'}</span>
             </button>
 
             {ouverte && (
               <div style={{ padding: '4px 2px 2px' }}>
-                <p style={label}>NOM</p>
+                <p style={label}>{t('NOM')}</p>
                 <input
                   value={gym.name}
                   onChange={(e) => updateGym(gym.id, { name: e.target.value })}
-                  placeholder="Basic-Fit République, salle de l'hôtel…"
+                  placeholder={t("Basic-Fit République, salle de l'hôtel…")}
                   style={champ}
                 />
 
-                <p style={label}>BARRES</p>
+                <p style={label}>{t('BARRES')}</p>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
                   {([['barKg', 'Olympique'], ['ezBarKg', 'Barre EZ']] as const).map(([cle, titre]) => (
                     <div key={cle} style={champBloc}>
-                      <p style={champLabel}>{titre}</p>
+                      <p style={champLabel}>{t(titre)}</p>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <BarWeightField
                           value={gym[cle]}
@@ -139,7 +138,7 @@ export const GymsSettings: React.FC = () => {
                   })}
                 </div>
 
-                <p style={label}>PLUS PETIT ÉCART AILLEURS (HALTÈRES, MACHINES)</p>
+                <p style={label}>{t('PLUS PETIT ÉCART AILLEURS (HALTÈRES, MACHINES)')}</p>
                 <div style={puces}>
                   {INCREMENTS.map((inc) => (
                     <button
@@ -152,9 +151,9 @@ export const GymsSettings: React.FC = () => {
                   ))}
                 </div>
 
-                <p style={label}>MATÉRIEL PRÉSENT</p>
+                <p style={label}>{t('MATÉRIEL PRÉSENT')}</p>
                 <p style={aide}>
-                  Ce qui n'est pas coché fera proposer un remplacement au démarrage d'une séance.
+                  {t("Ce qui n'est pas coché fera proposer un remplacement au démarrage d'une séance.")}
                 </p>
                 <div style={puces}>
                   {CATALOG_EQUIPMENT.filter((eq) => eq !== 'Autre').map((eq: Equipment) => {
@@ -169,26 +168,25 @@ export const GymsSettings: React.FC = () => {
                         })}
                         style={puce(on)}
                       >
-                        {eq}
+                        {t(eq)}
                       </button>
                     );
                   })}
                 </div>
 
-                <p style={label}>MACHINES DE CETTE SALLE</p>
+                <p style={label}>{t('MACHINES DE CETTE SALLE')}</p>
                 <p style={aide}>
-                  Presse à cuisses, pec-deck, tirage vertical… Tant que tu n'as pas coché « ma liste
-                  est complète », ça reste une simple note et l'appli ne remplace rien à cause de ça.
+                  {t("Presse à cuisses, pec-deck, tirage vertical… Tant que tu n'as pas coché « ma liste est complète », ça reste une simple note et l'appli ne remplace rien à cause de ça.")}
                 </p>
                 <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
                   <input
                     value={machineDrafts[gym.id] ?? ''}
                     onChange={(e) => setMachineDrafts((d) => ({ ...d, [gym.id]: e.target.value }))}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); ajouterMachine(gym); } }}
-                    placeholder="Ajouter une machine"
+                    placeholder={t('Ajouter une machine')}
                     style={{ ...champ, marginBottom: 0, flex: 1 }}
                   />
-                  <button onClick={() => ajouterMachine(gym)} style={boutonAjout}>Ajouter</button>
+                  <button onClick={() => ajouterMachine(gym)} style={boutonAjout}>{t('Ajouter')}</button>
                 </div>
                 {machines.length > 0 && (
                   <div style={puces}>
@@ -211,9 +209,9 @@ export const GymsSettings: React.FC = () => {
                   style={ligneToggle(!!gym.machinesListComplete)}
                 >
                   <span style={{ flex: 1, textAlign: 'left' }}>
-                    <span style={toggleTitre}>Ma liste de machines est complète</span>
+                    <span style={toggleTitre}>{t('Ma liste de machines est complète')}</span>
                     <span style={toggleAide}>
-                      Si c'est coché, un exercice qui demande une machine absente de la liste sera remplacé.
+                      {t("Si c'est coché, un exercice qui demande une machine absente de la liste sera remplacé.")}
                     </span>
                   </span>
                   <span style={interrupteur(!!gym.machinesListComplete)}>
@@ -224,11 +222,11 @@ export const GymsSettings: React.FC = () => {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>
                   {!active && (
                     <button onClick={() => setActiveGym(gym.id)} style={actionBtn}>
-                      Définir comme salle habituelle
+                      {t('Définir comme salle habituelle')}
                     </button>
                   )}
                   <button onClick={() => { const id = duplicateGym(gym.id); if (id) setOpenId(id); }} style={actionBtn}>
-                    Dupliquer
+                    {t('Dupliquer')}
                   </button>
                   {gyms.length > 1 && (
                     confirmDelete === gym.id ? (
@@ -237,13 +235,13 @@ export const GymsSettings: React.FC = () => {
                           onClick={() => { removeGym(gym.id); setConfirmDelete(null); setOpenId(null); }}
                           style={{ ...actionBtn, color: '#fff', background: '#b83030', borderColor: '#b83030' }}
                         >
-                          Confirmer la suppression
+                          {t('Confirmer la suppression')}
                         </button>
-                        <button onClick={() => setConfirmDelete(null)} style={actionBtn}>Annuler</button>
+                        <button onClick={() => setConfirmDelete(null)} style={actionBtn}>{t('Annuler')}</button>
                       </>
                     ) : (
                       <button onClick={() => setConfirmDelete(gym.id)} style={{ ...actionBtn, color: '#c04a4a' }}>
-                        Supprimer
+                        {t('Supprimer')}
                       </button>
                     )
                   )}
@@ -254,13 +252,13 @@ export const GymsSettings: React.FC = () => {
         );
       })}
 
-      <button onClick={ajouterSalle} style={boutonAjouterSalle}>＋ Ajouter une salle</button>
+      <button onClick={ajouterSalle} style={boutonAjouterSalle}>{t('＋ Ajouter une salle')}</button>
 
       <button onClick={() => setPlateHelperEnabled(!plateHelperEnabled)} style={ligneToggle(plateHelperEnabled)}>
         <span style={{ flex: 1, textAlign: 'left' }}>
-          <span style={toggleTitre}>Aide au chargement</span>
+          <span style={toggleTitre}>{t('Aide au chargement')}</span>
           <span style={toggleAide}>
-            Affiche « par côté : 20 + 10 » sous la série en cours, sur les exercices à la barre.
+            {t('Affiche « par côté : 20 + 10 » sous la série en cours, sur les exercices à la barre.')}
           </span>
         </span>
         <span style={interrupteur(plateHelperEnabled)}>
