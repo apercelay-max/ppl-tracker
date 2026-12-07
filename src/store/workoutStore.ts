@@ -981,11 +981,21 @@ if (timer.isPaused) get().resumeTimer();
 },
 
 deleteHistoryEntry: (id) => {
-  const { history, totalSessionsCompleted } = get();
-  if (!history.some((h) => h.id === id)) return;
+  const { history, totalSessionsCompleted, cycleDoneIds } = get();
+  const entry = history.find((h) => h.id === id);
+  if (!entry) return;
+  const remaining = history.filter((h) => h.id !== id);
+  // Sans ça, la séance supprimée restait cochée « faite » dans le cycle de
+  // l'accueil. Mais on ne la décoche que si plus aucune séance de ce jour ne
+  // reste dans le cycle en cours (qui commence à la dernière séance « jour 1 »,
+  // voir startSession) : supprimer un vieux doublon ne doit rien décocher.
+  const cycleStart = Math.max(...remaining.filter((h) => getWorkout(h.dayId)?.dayNumber === 1).map((h) => h.date));
+  const stillDone = entry.date < cycleStart
+    || remaining.some((h) => h.dayId === entry.dayId && h.date >= cycleStart);
   set({
-    history: history.filter((h) => h.id !== id),
+    history: remaining,
     totalSessionsCompleted: Math.max(0, totalSessionsCompleted - 1),
+    ...(stillDone ? {} : { cycleDoneIds: cycleDoneIds.filter((d) => d !== entry.dayId) }),
   });
 },
 

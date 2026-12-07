@@ -628,8 +628,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   );
 
   const weeklyGoalSection = homeSections.weeklyGoal && (() => {
-    const now = Date.now();
-    const sessionsThisWeek = history.filter((e) => now - e.date < 7 * 86400000).length;
+    // Même fenêtre que les pastilles des 7 jours (aujourd'hui + les 6 jours
+    // calendaires d'avant, depuis minuit) : avec « 7 × 24 h avant maintenant »,
+    // une séance d'il y a 7 jours comptait sans avoir de pastille.
+    const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - 6);
+    const sessionsThisWeek = history.filter((e) => e.date >= weekStart.getTime()).length;
     const goalReached = sessionsThisWeek >= weeklySessionGoal;
     const goalColor = blockColor('weeklyGoal', 'var(--brand-1)');
     // Les 7 derniers jours, aujourd'hui en dernier : la même fenêtre glissante
