@@ -1192,6 +1192,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
 
         {/* Dans le cockpit, anneaux et résumés vivent dans la colonne de droite (voir plus bas). */}
         {!homeEditMode && !cockpit && history.length > 0 && <ProgressRings history={history} cardioHistory={cardioHistory} weeklySessionGoal={weeklySessionGoal} variant={uiStyle} />}
+        {/* Binôme : d'habitude rangé sous la carte « Semaine ». Si l'utilisateur a
+            masqué cette carte, l'anneau du partenaire et ses relances doivent
+            rester visibles : il a rejoint un binôme, il veut le voir. */}
+        {!homeEditMode && !cockpit && !homeSections.weeklyGoal && binomeCard}
+        {!homeEditMode && !cockpit && !homeSections.weeklyGoal && binomeInviteCard}
         {isSport && !cockpit && sportSummary}
         {isEpure && !cockpit && epureSummary}
 
@@ -1367,6 +1372,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                 {hasSide && (
                   <div className="home-col">
                     {history.length > 0 && <ProgressRings history={history} cardioHistory={cardioHistory} weeklySessionGoal={weeklySessionGoal} variant={uiStyle} />}
+                    {!homeSections.weeklyGoal && binomeCard}
+                    {!homeSections.weeklyGoal && binomeInviteCard}
                     {isSport ? sportSummary : isEpure ? epureSummary : recoveryBlock}
                     {loadBlock}
                   </div>

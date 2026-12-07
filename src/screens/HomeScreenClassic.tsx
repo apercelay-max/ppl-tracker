@@ -1030,13 +1030,20 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
 
         {/* Grand écran : toutes les autres cartes en colonnes (voir .home-masonry). */}
         <div className={wideLayout ? 'home-masonry' : undefined}>
-        {history.length > 0 && <ProgressRings history={history} cardioHistory={cardioHistory} weeklySessionGoal={weeklySessionGoal} variant="classique" />}
+        {!homeEditMode && history.length > 0 && <ProgressRings history={history} cardioHistory={cardioHistory} weeklySessionGoal={weeklySessionGoal} variant="classique" />}
+        {/* Binôme : d'habitude rangé sous la carte « Semaine ». Si l'utilisateur a
+            masqué cette carte, l'anneau du partenaire et ses relances doivent
+            rester visibles : il a rejoint un binôme, il veut le voir. */}
+        {!homeEditMode && !homeSections.weeklyGoal && binomeCard}
 
         {/* Récupération musculaire — même règle que les blocs promus : elle
             reste consultable sous « Tout voir », et ne s'invite dans la partie
             simple que quand un groupe est vraiment à la traîne. Sans séance
-            dans l'historique elle n'a rien à calculer, donc rien à afficher. */}
-        {history.length > 0 && (sectionsExpanded || !!leastRecovered) && (
+            dans l'historique elle n'a rien à calculer, donc rien à afficher.
+            `leastRecovered` existe dès la première séance, même si le muscle est
+            déjà reposé à 100 % : on teste donc son pourcentage, comme l'accueil
+            principal (needsRecovery). */}
+        {history.length > 0 && (sectionsExpanded || (!!leastRecovered && leastRecovered.pct < 1)) && (
         <div className="glass-card" style={recoveryCard}>
           <p style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 700, marginBottom: 10 }}><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconBattery size={13} /></span>Récupération musculaire</p>
           {history.length === 0 ? (
