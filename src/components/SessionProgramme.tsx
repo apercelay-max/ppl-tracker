@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { WorkoutDay, WorkoutSession } from '../data/types';
 import { EXERCISE_CATALOG, EXERCISE_IMG_BASE, type CatalogExercise } from '../data/exercisesCatalog';
 import { SessionTimingCard } from './SessionTimingCard';
+import { t } from '../i18n';
 
 interface SessionProgrammeProps {
 workout: WorkoutDay;
@@ -82,7 +83,7 @@ const doneCount = entries.filter((e) => e.completed).length;
 const totalCount = Math.max(ex.sets, entries.length);
 const isDone = totalCount > 0 && doneCount >= totalCount;
 const isCurrent = idx === session.currentExerciseIndex && !isDone;
-const statusLabel = isDone ? 'Terminé' : isCurrent ? 'En cours' : doneCount > 0 ? 'En cours' : 'À venir';
+const statusLabel = isDone ? t('Terminé') : isCurrent ? t('En cours') : doneCount > 0 ? t('En cours') : t('À venir');
 const statusColor = isDone ? '#4CAF50' : isCurrent ? 'var(--brand-1)' : doneCount > 0 ? '#FF9800' : 'var(--text-dim)';
 const overrideName = overrides[ex.id];
 const displayName = overrideName ?? ex.name;
@@ -104,11 +105,11 @@ background: isCurrent ? 'var(--bg-elevated)' : 'var(--bg-card)',
 <div style={rowInfo}>
 <p style={rowName}>
 {displayName}
-{overrideName && overrideName !== ex.name && <span style={substTag}> (remplace {ex.name})</span>}
+{overrideName && overrideName !== ex.name && <span style={substTag}> ({t('remplace {name}', { name: ex.name })})</span>}
 </p>
 <p style={rowMeta}>
-{ex.muscleGroup} - {doneCount}/{totalCount} {totalCount > 1 ? 'séries' : 'série'}
-{groupDisabled && ' – Repos ajouté'}
+{t(ex.muscleGroup)} - {doneCount}/{totalCount} {totalCount > 1 ? t('séries') : t('série')}
+{groupDisabled && t(' – Repos ajouté')}
 </p>
 </div>
 </div>
@@ -134,13 +135,13 @@ onCancel={() => setPicking(false)}
 ) : (
 <>
 <p style={modalTitle}>{modalExercise.name}</p>
-<p style={modalMeta}>{modalExercise.muscleGroup}</p>
+<p style={modalMeta}>{t(modalExercise.muscleGroup)}</p>
 
 <button onClick={() => setPicking(true)} style={modalCatalogBtn}>
-Remplacer par un exercice du catalogue
+{t('Remplacer par un exercice du catalogue')}
 </button>
 
-<label style={modalLabel}>Nom pour cette séance</label>
+<label style={modalLabel}>{t('Nom pour cette séance')}</label>
 <input
 value={draft}
 onChange={(e) => setDraft(e.target.value)}
@@ -150,9 +151,9 @@ style={modalInput}
 
 <div style={modalBtnRow}>
 {overrides[modalExercise.id] && (
-<button onClick={resetOverride} style={modalSecondaryBtn}>Réinitialiser</button>
+<button onClick={resetOverride} style={modalSecondaryBtn}>{t('Réinitialiser')}</button>
 )}
-<button onClick={saveDraft} style={modalPrimaryBtn}>Enregistrer</button>
+<button onClick={saveDraft} style={modalPrimaryBtn}>{t('Enregistrer')}</button>
 </div>
 
 {modalExercise.isSuperset && modalExercise.supersetGroupId && (
@@ -161,13 +162,13 @@ onClick={() => onToggleSupersetRest(modalExercise.supersetGroupId as string, !mo
 style={{ ...modalToggleBtn, color: modalGroupDisabled ? '#FF9800' : 'var(--text-muted)' }}
 >
 {modalGroupDisabled
-? 'Repos ajouté – remettre l\'enchaînement'
-: 'Machine occupée – ajouter du repos'}
+? t('Repos ajouté – remettre l\'enchaînement')
+: t('Machine occupée – ajouter du repos')}
 </button>
 )}
 
-<button onClick={goToExercise} style={modalGoBtn}>Aller à cet exercice</button>
-<button onClick={closeModal} style={modalCloseBtn}>Fermer</button>
+<button onClick={goToExercise} style={modalGoBtn}>{t('Aller à cet exercice')}</button>
+<button onClick={closeModal} style={modalCloseBtn}>{t('Fermer')}</button>
 </>
 )}
 </div>
@@ -209,15 +210,15 @@ return EXERCISE_CATALOG
 
 return (
 <>
-<p style={modalTitle}>Remplacer l'exercice</p>
+<p style={modalTitle}>{t("Remplacer l'exercice")}</p>
 <p style={modalMeta}>
-{q === '' ? `Exercices de ${muscleGroup}` : `${results.length} résultat${results.length > 1 ? 's' : ''}`}
+{q === '' ? t('Exercices de {group}', { group: t(muscleGroup) }) : t(results.length > 1 ? '{n} résultats' : '{n} résultat', { n: results.length })}
 </p>
 
 <input
 value={query}
 onChange={(e) => setQuery(e.target.value)}
-placeholder="Chercher dans tout le catalogue..."
+placeholder={t("Chercher dans tout le catalogue...")}
 style={modalInput}
 />
 
@@ -237,18 +238,18 @@ style={pickThumb}
 {ex.essential && <span style={{ color: 'var(--brand-1)' }}>★ </span>}
 {ex.name}
 </p>
-<p style={pickMeta}>{ex.equipment} · {ex.type === 'Polyarticulaire' ? 'Poly.' : 'Isolation'}</p>
+<p style={pickMeta}>{ex.equipment} · {ex.type === 'Polyarticulaire' ? t('Poly.') : 'Isolation'}</p>
 </div>
 </button>
 ))}
 {results.length === 0 && (
 <p style={{ ...modalMeta, textAlign: 'center', padding: '14px 0' }}>
-Aucun exercice ne correspond.
+{t('Aucun exercice ne correspond.')}
 </p>
 )}
 </div>
 
-<button onClick={onCancel} style={modalCloseBtn}>Retour</button>
+<button onClick={onCancel} style={modalCloseBtn}>{t('Retour')}</button>
 </>
 );
 };

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { fireShockwave } from '../utils/shockwave';
+import { t } from '../i18n';
 
 interface DeckRestBarProps {
   formattedTime: string;
@@ -24,7 +25,7 @@ export const DeckRestBar: React.FC<DeckRestBarProps> = ({ formattedTime, progres
 
   return (
     <div ref={ref} className={`deck-restbar${finished ? ' is-over' : ''}`} role="timer" aria-live="off">
-      <span className="deck-restbar-lbl">{isPaused ? 'Repos en pause' : finished ? 'Repos terminé' : 'Repos'}</span>
+      <span className="deck-restbar-lbl">{isPaused ? t('Repos en pause') : finished ? t('Repos terminé') : t('Repos')}</span>
       <div className="deck-restbar-track"><i style={{ width: `${finished ? 100 : elapsedPct}%` }} /></div>
       <b className="deck-restbar-time">{finished ? 'Go' : formattedTime}</b>
     </div>

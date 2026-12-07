@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { DumbbellIcon, ChartIcon, ListIcon, TimerIcon } from './NavIcons';
+import { t } from '../i18n';
 
 // Barre du bas pendant une seance : meme traitement "verre liquide" que la
 // NavBar principale (voir NavBar.tsx), reduite a 2 onglets fixes (pas de
@@ -38,7 +39,7 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({ active, onChange, 
   useEffect(() => { setRefraction(supportsLiquidRefraction()); }, []);
   const glassRef = useRef<HTMLDivElement>(null);
   const [pressed, setPressed] = useState(false);
-  const tabs = restActive ? [...BASE_TABS, { id: 'repos' as SessionTabId, label: 'Repos', Icon: TimerIcon }] : BASE_TABS;
+  const tabs = restActive ? [...BASE_TABS, { id: 'repos' as SessionTabId, label: t('Repos'), Icon: TimerIcon }] : BASE_TABS;
 
   const handlePointerMove = useCallback((e: React.PointerEvent) => {
     const el = glassRef.current;
@@ -78,14 +79,14 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({ active, onChange, 
               onClick={() => onChange(tab.id)}
               className={isActive ? 'nav-tab-active' : undefined}
               style={tabBtn}
-              aria-label={tab.label}
+              aria-label={t(tab.label)}
               aria-current={isActive ? 'page' : undefined}
             >
               <span style={{ ...iconWrap, color: isActive ? 'var(--brand-1)' : 'var(--text-muted)' }}>
                 <Icon size={22} filled={isActive} />
               </span>
               <span style={{ ...tabLabel, fontWeight: isActive ? 700 : 500, color: isActive ? 'var(--brand-1)' : 'var(--text-muted)' }}>
-                {tab.label}
+                {t(tab.label)}
               </span>
               <span style={{ ...tabDot, background: isActive ? 'var(--brand-1)' : 'transparent' }} aria-hidden="true" />
             </button>
@@ -96,8 +97,8 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({ active, onChange, 
       <button
         onClick={onTogglePause}
         style={pauseBtn}
-        aria-label={isPaused ? 'Reprendre la séance' : 'Mettre la séance en pause'}
-        title={isPaused ? 'Reprendre la séance' : 'Mettre la séance en pause'}
+        aria-label={isPaused ? t('Reprendre la séance') : t('Mettre la séance en pause')}
+        title={isPaused ? t('Reprendre la séance') : t('Mettre la séance en pause')}
       >
         {isPaused ? (
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -111,7 +112,7 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({ active, onChange, 
         )}
       </button>
 
-      <button onClick={onStop} style={stopBtn} aria-label="Arrêter la séance" title="Arrêter la séance">
+      <button onClick={onStop} style={stopBtn} aria-label={t("Arrêter la séance")} title={t("Arrêter la séance")}>
         <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <rect x="5" y="5" width="14" height="14" rx="2.4" />
         </svg>

@@ -474,7 +474,7 @@ return (
 {overflowTabs.length > 0 && (
 <span style={lensTab}>
 <span style={{ ...iconWrap, color: 'var(--brand-1)' }}><PlusIcon size={22} /></span>
-<span style={{ ...tabLabel, color: 'var(--brand-1)', fontWeight: 700 }}>Plus</span>
+<span style={{ ...tabLabel, color: 'var(--brand-1)', fontWeight: 700 }}>{t('Plus')}</span>
 <span style={{ ...tabDot, background: 'transparent' }} />
 </span>
 )}

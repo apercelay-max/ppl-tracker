@@ -10,6 +10,7 @@ import { getLastExerciseSets, getMaxWeightEver, suggestNextLoad } from '../utils
 import { getSetCoaching, getStarterCoaching } from '../utils/coach';
 import { formatWeightForDisplay, weightUnitLabel } from '../utils/weight';
 import { usesBarbell } from '../utils/gymAdapt';
+import { t } from '../i18n';
 
 interface ExerciseCardProps {
   exercise: Exercise;
@@ -80,15 +81,15 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   if (lastBestSet && currentBestSet) {
     const diffKg = currentBestSet.weight - lastBestSet.weight;
     if (Math.abs(diffKg) < 0.01) {
-      exerciseDeltaLabel = 'Même charge que la dernière fois (' + lastBestSet.reps + ' reps)';
+      exerciseDeltaLabel = t('Même charge que la dernière fois ({n} reps)', { n: lastBestSet.reps });
     } else {
       const sign = diffKg > 0 ? '+' : '-';
       const diffDisplay = formatWeightForDisplay(String(Math.round(Math.abs(diffKg) * 100) / 100), weightUnit).replace('.', ',');
-      exerciseDeltaLabel = sign + diffDisplay + ' ' + weightUnitLabel(weightUnit) + ' vs dernière fois';
+      exerciseDeltaLabel = sign + diffDisplay + ' ' + weightUnitLabel(weightUnit) + t(' vs dernière fois');
     }
   } else if (lastBestSet) {
     const lastDisplay = formatWeightForDisplay(String(lastBestSet.weight), weightUnit);
-    exerciseDeltaLabel = 'Dernière fois : ' + lastDisplay + ' ' + weightUnitLabel(weightUnit) + ' × ' + lastBestSet.reps;
+    exerciseDeltaLabel = t('Dernière fois : ') + lastDisplay + ' ' + weightUnitLabel(weightUnit) + ' × ' + lastBestSet.reps;
   }
 
   const weekData = getProgressionWeek(currentWeek);
@@ -148,7 +149,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   const effectiveRest = customRestSeconds[exercise.id] ?? exercise.restSeconds;
   const restLabel =
     exercise.restMode === 'superset' && exercise.supersetOrder === 1
-      ? '↪ enchaîné'
+      ? t('↪ enchaîné')
       : exercise.restMode === 'bilateral'
       ? `${exercise.bilateralRestSeconds}s / ${exercise.restSeconds}s`
       : formatRest(effectiveRest);
@@ -166,12 +167,12 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           <div style={{ flex: 1, minWidth: 0 }}>
             <p className="sv2-card-name">{exercise.name}</p>
             <p style={{ fontSize: 12, color: 'var(--h-muted)', marginTop: 2 }}>
-              {exercise.muscleGroup.toLowerCase()} · {totalSets} × {exercise.targetReps}
-              {completedCount > 0 ? ` · ${completedCount}/${totalSets} faites` : ''}
+              {t(exercise.muscleGroup).toLowerCase()} · {totalSets} × {exercise.targetReps}
+              {completedCount > 0 ? ` · ${t('{a}/{b} faites', { a: completedCount, b: totalSets })}` : ''}
             </p>
           </div>
           {onSwitchTo && (
-            <button onClick={onSwitchTo} className="sv2-switch" title="Faire cet exercice maintenant" aria-label="Faire cet exercice maintenant">Faire</button>
+            <button onClick={onSwitchTo} className="sv2-switch" title={t("Faire cet exercice maintenant")} aria-label={t("Faire cet exercice maintenant")}>{t('Faire')}</button>
           )}
         </div>
       </div>
@@ -186,7 +187,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       {/* En-tête */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span className="sv2-eyebrow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{exercise.muscleGroup}</span>
+          <span className="sv2-eyebrow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t(exercise.muscleGroup)}</span>
           {exercise.isSuperset && (
             <span style={{ borderRadius: 999, padding: '2px 8px', border: '1px solid rgba(var(--brand-1-rgb),0.4)', color: 'var(--brand-1)', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>⟳ {exercise.supersetGroupId?.startsWith('ts-') ? 'TS' : 'SS'}</span>
           )}
@@ -215,10 +216,10 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
 
       {/* Objectif, lisible d'un coup d'œil */}
       <div className="sv2-pills">
-        {isActive && !allDone && <span className="key">Série {coachHintSetIdx === -1 ? totalSets : coachHintSetIdx + 1} sur {totalSets}</span>}
+        {isActive && !allDone && <span className="key">{t('Série {a} sur {b}', { a: coachHintSetIdx === -1 ? totalSets : coachHintSetIdx + 1, b: totalSets })}</span>}
         <span className={isActive && !allDone ? 'key' : undefined}>{exercise.targetReps} reps</span>
         <span>{weekData.rir}</span>
-        <span>Repos {restLabel}</span>
+        <span>{t('Repos {d}', { d: restLabel })}</span>
         {completedCount > 0 && <span className={allDone ? 'good' : undefined}>Fait {completedCount}/{totalSets}</span>}
       </div>
 
@@ -250,9 +251,9 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       {/* Actions secondaires — seulement si exercice actif */}
       {isActive && !allDone && (onSkipSet || onSkipExercise || onAddSet) && (
         <div className="sv2-secondary">
-          {onSkipSet && <button onClick={onSkipSet}>Passer la série</button>}
-          {onAddSet && <button onClick={onAddSet} className="plus">+ Série</button>}
-          {onSkipExercise && <button onClick={onSkipExercise}>Passer l'exercice</button>}
+          {onSkipSet && <button onClick={onSkipSet}>{t('Passer la série')}</button>}
+          {onAddSet && <button onClick={onAddSet} className="plus">{t('+ Série')}</button>}
+          {onSkipExercise && <button onClick={onSkipExercise}>{t("Passer l'exercice")}</button>}
         </div>
       )}
 
@@ -260,7 +261,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       {exercise.notes && (
         <>
           <button onClick={() => setNotesOpen(!notesOpen)} className="sv2-note-btn" aria-expanded={notesOpen}>
-            {notesOpen ? 'Masquer la note' : 'Note du coach'}
+            {notesOpen ? t('Masquer la note') : t('Note du coach')}
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ transform: notesOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}><polyline points="6 9 12 15 18 9" /></svg>
           </button>
           {notesOpen && <p className="sv2-note">{exercise.notes}</p>}

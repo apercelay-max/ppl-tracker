@@ -31,7 +31,7 @@ import { SetEntry, Exercise, ExerciseProgress, HistoryEntry } from '../data/type
 import { InfoTip } from '../components/InfoTip';
 import { RecordMedal } from '../components/RecordMedal';
 import { RollNumber } from '../components/RollNumber';
-import { dateLocale } from '../i18n';
+import { dateLocale, t } from '../i18n';
 
 interface SessionScreenProps { dayId: string; onBack: () => void; onOpenSettings: () => void; }
 
@@ -295,7 +295,7 @@ if (!session || session.dayId !== dayId || session.isComplete) {
 startSession(dayId);
 } else if (Date.now() - session.startTime > STALE_SESSION_MS) {
 const restart = window.confirm(
-'Cette séance a été démarrée il y a plus de 3h (durée/calories faussées). La recommencer à zéro ?'
+t('Cette séance a été démarrée il y a plus de 3h (durée/calories faussées). La recommencer à zéro ?')
 );
 if (restart) startSession(dayId);
 }
@@ -754,7 +754,7 @@ const restBarTargetIndex = restRefEx
 : (session.exerciseProgress[restRefEx.id]?.length ?? 0))
 : undefined;
 const restBarLabel = nextInfo.exercise
-? (stayingSameExercise ? `Série ${nextInfo.setNumber}` : `Ensuite : ${nextInfo.exercise.name}`)
+? (stayingSameExercise ? t('Série {n}', { n: nextInfo.setNumber ?? '' }) : t('Ensuite : {ex}', { ex: nextInfo.exercise.name }))
 : undefined;
 // Quand on change d'exercice, on affiche la note technique du prochain
 // exercice pendant le repos, pour que Léo la lise avant d'attaquer.
@@ -789,9 +789,9 @@ devient incompréhensible. */}
 <div style={adaptBanner}>
 <button onClick={() => setAdaptBannerOpen((v) => !v)} style={adaptBannerHead}>
 <span style={{ flex: 1, textAlign: 'left' }}>
-<span style={adaptBannerTitle}>Séance adaptée</span>
+<span style={adaptBannerTitle}>{t('Séance adaptée')}</span>
 <span style={adaptBannerSub}>
-{sessionAdaptation.baseMin} min → {sessionAdaptation.estimatedMin} min · {sessionAdaptation.summary.length} modification{sessionAdaptation.summary.length > 1 ? 's' : ''}
+{sessionAdaptation.baseMin} min → {sessionAdaptation.estimatedMin} min · {t(sessionAdaptation.summary.length > 1 ? '{n} modifications' : '{n} modification', { n: sessionAdaptation.summary.length })}
 </span>
 </span>
 <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{adaptBannerOpen ? '▾' : '▸'}</span>
@@ -811,14 +811,14 @@ const preSessionNode = (
 <>
 {lastSessionNote && (isDeck || (completedSets === 0 && currentExIdx === 0 && currentSetIdx === 0)) && (
 <div className="glass-card" style={lastNoteBanner}>
-<p style={lastNoteLabel}>Note de la dernière fois</p>
+<p style={lastNoteLabel}>{t('Note de la dernière fois')}</p>
 <p style={lastNoteText}>{lastSessionNote}</p>
 </div>
 )}
 {bodyDiagramEnabled && bodyDiagramVisible && (isDeck || (completedSets === 0 && currentExIdx === 0 && currentSetIdx === 0)) && (
 <div className="glass-card" style={bodyDiagramCard}>
 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-<p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5 }}>MUSCLES SOLLICITÉS</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5 }}>{t('MUSCLES SOLLICITÉS')}</p>
 <button onClick={() => setBodyDiagramVisible(false)} style={bodyDiagramCloseBtn}><IconClose size={14} /></button>
 </div>
 <BodyDiagram intensity={bodyIntensity} />
@@ -829,23 +829,23 @@ const preSessionNode = (
 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: cardioRunning ? 10 : 6 }}>
 <span style={{ display: 'inline-flex' }}><IconActivity size={20} color="#5560cc" /></span>
 <div style={{ flex: 1 }}>
-<p style={{ color: '#5560cc', fontSize: 12, fontWeight: 800, letterSpacing: 0.5 }}>ÉCHAUFFEMENT CARDIO</p>
-<p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>3 minutes avant d'attaquer, pour monter en température.</p>
+<p style={{ color: '#5560cc', fontSize: 12, fontWeight: 800, letterSpacing: 0.5 }}>{t('ÉCHAUFFEMENT CARDIO')}</p>
+<p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>{t("3 minutes avant d'attaquer, pour monter en température.")}</p>
 </div>
 </div>
 {cardioRunning ? (
 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
 <span style={{ fontSize: 26, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: cardioSeconds === 0 ? '#4CAF50' : '#5560cc', flex: 1, textAlign: 'center' }}>
-{cardioSeconds === 0 ? "C'est bon 💪" : `${Math.floor(cardioSeconds / 60)}:${(cardioSeconds % 60).toString().padStart(2, '0')}`}
+{cardioSeconds === 0 ? t("C'est bon 💪") : `${Math.floor(cardioSeconds / 60)}:${(cardioSeconds % 60).toString().padStart(2, '0')}`}
 </span>
 <button onClick={() => setCardioVisible(false)} style={cardioBtnPrimary}>
-{cardioSeconds === 0 ? 'Commencer la séance' : 'Passer'}
+{cardioSeconds === 0 ? t('Commencer la séance') : t('Passer')}
 </button>
 </div>
 ) : (
 <div style={{ display: 'flex', gap: 8 }}>
-<button onClick={() => setCardioRunning(true)} style={cardioBtnPrimary}>▶ Démarrer</button>
-<button onClick={() => setCardioVisible(false)} style={cardioBtnGhost}>Passer</button>
+<button onClick={() => setCardioRunning(true)} style={cardioBtnPrimary}>{t('▶ Démarrer')}</button>
+<button onClick={() => setCardioVisible(false)} style={cardioBtnGhost}>{t('Passer')}</button>
 </div>
 )}
 </div>
@@ -863,14 +863,14 @@ const nothingToPrepare = !lastSessionNote && !(bodyDiagramEnabled && bodyDiagram
 const introCard = (
 <div className="glass-card sv2-card" style={{ marginBottom: 12 }}>
 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-<span className="sv2-eyebrow">Avant la séance</span>
-<p className="sv2-card-name">Échauffement et muscles</p>
+<span className="sv2-eyebrow">{t('Avant la séance')}</span>
+<p className="sv2-card-name">{t('Échauffement et muscles')}</p>
 </div>
 {preSessionNode}
 {nothingToPrepare && (
-<p style={{ margin: 0, color: 'var(--h-muted, var(--text-muted))', fontSize: 14, lineHeight: '20px' }}>Tout est prêt : glisse vers la gauche pour commencer le premier exercice.</p>
+<p style={{ margin: 0, color: 'var(--h-muted, var(--text-muted))', fontSize: 14, lineHeight: '20px' }}>{t('Tout est prêt : glisse vers la gauche pour commencer le premier exercice.')}</p>
 )}
-<button onClick={() => setOnIntro(false)} className="sv2-validate" style={{ background: 'var(--grad, linear-gradient(135deg, var(--brand-1), var(--brand-2)))' }}>Commencer le premier exercice</button>
+<button onClick={() => setOnIntro(false)} className="sv2-validate" style={{ background: 'var(--grad, linear-gradient(135deg, var(--brand-1), var(--brand-2)))' }}>{t('Commencer le premier exercice')}</button>
 </div>
 );
 
@@ -944,7 +944,7 @@ const deckRestBar = isDeck && timerIsRunning ? (
 ) : null;
 
 const deckCards: DeckCard[] = [
-{ key: 'intro', title: 'Échauffement et muscles', chip: cardioVisible ? 'À faire' : 'Fait', chipOk: !cardioVisible },
+{ key: 'intro', title: t('Échauffement et muscles'), chip: cardioVisible ? t('À faire') : t('Fait'), chipOk: !cardioVisible },
 ...exercises.map((ex) => {
 const entries = session.exerciseProgress[ex.id] ?? [];
 const doneN = entries.filter((e) => e.completed).length;
@@ -952,7 +952,7 @@ const n = entries.length || ex.sets;
 return {
 key: ex.id,
 title: session.exerciseNameOverrides?.[ex.id] ?? ex.name,
-chip: `${doneN}/${n} séries`,
+chip: t('{a}/{b} séries', { a: doneN, b: n }),
 chipOk: n > 0 && doneN === n,
 meta: `${ex.sets} × ${ex.targetReps}`,
 };
@@ -1009,7 +1009,7 @@ return (
 <div style={prBannerStyle} className={ultraAnimationsEnabled ? 'ultra-pop-glow' : 'fade-in'}>
 <RecordMedal size={36} />
 <div>
-<p style={{ color: '#fff', fontSize: 13, fontWeight: 800 }}>Nouveau record !</p>
+<p style={{ color: '#fff', fontSize: 13, fontWeight: 800 }}>{t('Nouveau record !')}</p>
 <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11 }}>{prBanner}</p>
 </div>
 </div>
@@ -1024,17 +1024,17 @@ return (
 <p style={{ color: 'var(--h-muted)', fontSize: 12, marginTop: 3 }}>Sem. {currentWeek} · RIR {weekData.rir.replace('RIR ', '')}</p>
 </div>
 {/* Réglages rapides : les mêmes qu'avant, regroupés dans une pilule. */}
-<div className="sv2-quick" role="group" aria-label="Réglages rapides">
-<button onClick={() => setThemeMode(theme === 'dark' ? 'light' : 'dark')} title="Mode clair / sombre" aria-label="Mode clair / sombre">
+<div className="sv2-quick" role="group" aria-label={t("Réglages rapides")}>
+<button onClick={() => setThemeMode(theme === 'dark' ? 'light' : 'dark')} title={t("Mode clair / sombre")} aria-label={t("Mode clair / sombre")}>
 {theme === 'dark' ? <IconMoon size={16} /> : <IconSun size={16} />}
 </button>
-<button onClick={() => setBeepEnabled(!beepEnabled)} className={beepEnabled ? undefined : 'off'} aria-pressed={beepEnabled} title={beepEnabled ? 'Bip de fin de repos activé' : 'Bip de fin de repos coupé'}>
+<button onClick={() => setBeepEnabled(!beepEnabled)} className={beepEnabled ? undefined : 'off'} aria-pressed={beepEnabled} title={beepEnabled ? t('Bip de fin de repos activé') : t('Bip de fin de repos coupé')}>
 <IconBell size={16} />
 </button>
-<button onClick={() => setHapticsEnabled(!hapticsEnabled)} className={hapticsEnabled ? undefined : 'off'} aria-pressed={hapticsEnabled} title={hapticsEnabled ? 'Vibrations activées' : 'Vibrations coupées'}>
+<button onClick={() => setHapticsEnabled(!hapticsEnabled)} className={hapticsEnabled ? undefined : 'off'} aria-pressed={hapticsEnabled} title={hapticsEnabled ? t('Vibrations activées') : t('Vibrations coupées')}>
 <IconVibrate size={16} />
 </button>
-<button onClick={() => setWakeLockEnabled(!wakeLockEnabled)} className={wakeLockEnabled ? undefined : 'off'} aria-pressed={wakeLockEnabled} title={wakeLockEnabled ? 'Écran maintenu allumé' : "Écran peut s'éteindre"}>
+<button onClick={() => setWakeLockEnabled(!wakeLockEnabled)} className={wakeLockEnabled ? undefined : 'off'} aria-pressed={wakeLockEnabled} title={wakeLockEnabled ? t('Écran maintenu allumé') : t("Écran peut s'éteindre")}>
 <IconLightbulb size={16} />
 </button>
 <div style={{ position: 'relative' }}>
@@ -1046,12 +1046,12 @@ setShowUnitMenu((v) => !v);
 const next = weightUnit === 'kg' ? 'lbs' : 'kg';
 setWeightUnit(next);
 if (unitToastTimeoutRef.current) clearTimeout(unitToastTimeoutRef.current);
-setUnitToast(next === 'kg' ? 'Unité : Kilogrammes sélectionné' : 'Unité : Livres sélectionné');
+setUnitToast(next === 'kg' ? t('Unité : Kilogrammes sélectionné') : t('Unité : Livres sélectionné'));
 unitToastTimeoutRef.current = setTimeout(() => setUnitToast(null), 1400);
 }
 }}
 style={{ fontSize: 10, fontWeight: 800, width: 36 }}
-title={weightUnit === 'kg' ? "Unité : kilogrammes — toucher pour passer en livres" : "Unité : livres — toucher pour passer en kilogrammes"}
+title={weightUnit === 'kg' ? t("Unité : kilogrammes — toucher pour passer en livres") : t("Unité : livres — toucher pour passer en kilogrammes")}
 >
 {weightUnitLabel(weightUnit).toUpperCase()}
 </button>
@@ -1083,12 +1083,12 @@ style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
 )}
 </div>
 </div>
-<button onClick={onOpenSettings} className="sv2-round" title="Réglages (sans quitter la séance)" aria-label="Réglages"><IconSettings size={17} /></button>
+<button onClick={onOpenSettings} className="sv2-round" title={t("Réglages (sans quitter la séance)")} aria-label={t("Réglages")}><IconSettings size={17} /></button>
 </div>
 {deckRestBar}
 {/* Progression : un segment par exercice, à la largeur de son nombre de séries. */}
 <div className="sv2-prog">
-<strong>{completedSets}<i> / {totalSets} séries</i></strong>
+<strong>{completedSets}<i> / {totalSets} {t('séries')}</i></strong>
 <div className="sv2-segs">
 {exercises.map((ex) => {
 const entries = session.exerciseProgress[ex.id] ?? [];
@@ -1112,7 +1112,7 @@ return <div key={ex.id} style={{ flex: n }}><i style={{ width: `${Math.min(100, 
 {completedSets}/{totalSets} séries · SEM. {currentWeek} · RIR {weekData.rir.replace('RIR ', '')}<InfoTip term="RIR" size={14} />
 </p>
 </div>
-<button onClick={onOpenSettings} className="glass-icon" style={settingsBtn} title="Réglages (sans quitter la séance)"><span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span></button>
+<button onClick={onOpenSettings} className="glass-icon" style={settingsBtn} title={t("Réglages (sans quitter la séance)")}><span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span></button>
 <div style={{ width: 52, height: 5, background: 'var(--bg-elevated)', borderRadius: 3, overflow: 'hidden', flexShrink: 0 }}>
 <div style={{ height: '100%', width: `${progressPct}%`, background: 'linear-gradient(90deg, var(--brand-1), var(--brand-2))', borderRadius: 3, transition: 'width 0.3s', boxShadow: '0 0 8px rgba(var(--brand-1-rgb),0.4)' }} />
 </div>
@@ -1127,28 +1127,28 @@ ci-dessus reste disponible pour tout le reste des Réglages. */}
 <button
 onClick={() => setThemeMode(theme === 'dark' ? 'light' : 'dark')}
 className="glass-icon" style={quickActionBtn}
-title="Mode clair / sombre"
+title={t("Mode clair / sombre")}
 >
 {theme === 'dark' ? <IconMoon size={18} /> : <IconSun size={18} />}
 </button>
 <button
 onClick={() => setBeepEnabled(!beepEnabled)}
 className="glass-icon" style={{ ...quickActionBtn, opacity: beepEnabled ? 1 : 0.4 }}
-title={beepEnabled ? 'Bip de fin de repos activé' : 'Bip de fin de repos coupé'}
+title={beepEnabled ? t('Bip de fin de repos activé') : t('Bip de fin de repos coupé')}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconBell size={18} /></span>
 </button>
 <button
 onClick={() => setHapticsEnabled(!hapticsEnabled)}
 className="glass-icon" style={{ ...quickActionBtn, opacity: hapticsEnabled ? 1 : 0.4 }}
-title={hapticsEnabled ? 'Vibrations activées' : 'Vibrations coupées'}
+title={hapticsEnabled ? t('Vibrations activées') : t('Vibrations coupées')}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconVibrate size={18} /></span>
 </button>
 <button
 onClick={() => setWakeLockEnabled(!wakeLockEnabled)}
 className="glass-icon" style={{ ...quickActionBtn, opacity: wakeLockEnabled ? 1 : 0.4 }}
-title={wakeLockEnabled ? "Écran maintenu allumé" : "Écran peut s'éteindre"}
+title={wakeLockEnabled ? t("Écran maintenu allumé") : t("Écran peut s'éteindre")}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconLightbulb size={18} /></span>
 </button>
@@ -1161,12 +1161,12 @@ setShowUnitMenu((v) => !v);
 const next = weightUnit === 'kg' ? 'lbs' : 'kg';
 setWeightUnit(next);
 if (unitToastTimeoutRef.current) clearTimeout(unitToastTimeoutRef.current);
-setUnitToast(next === 'kg' ? 'Unité : Kilogrammes sélectionné' : 'Unité : Livres sélectionné');
+setUnitToast(next === 'kg' ? t('Unité : Kilogrammes sélectionné') : t('Unité : Livres sélectionné'));
 unitToastTimeoutRef.current = setTimeout(() => setUnitToast(null), 1400);
 }
 }}
 className="glass-icon" style={quickActionBtn}
-title={weightUnit === 'kg' ? "Unité : kilogrammes — toucher pour passer en livres" : "Unité : livres — toucher pour passer en kilogrammes"}
+title={weightUnit === 'kg' ? t("Unité : kilogrammes — toucher pour passer en livres") : t("Unité : livres — toucher pour passer en kilogrammes")}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconScale size={18} /></span>
 </button>
@@ -1325,7 +1325,7 @@ validateSignal={exIdx === currentExIdx ? shakeSignal : undefined}
           <>
             <div className="shake-flash" aria-hidden="true" />
             <div className="fade-in" style={shakeToastStyle}>
-              <span className="shake-ico" aria-hidden="true"><IconVibrate size={15} /></span> Série validée — secousse détectée
+              <span className="shake-ico" aria-hidden="true"><IconVibrate size={15} /></span> {t('Série validée — secousse détectée')}
             </div>
           </>
         )}
@@ -1341,25 +1341,25 @@ onStop={handleAbandon}
 )}
 {stopSheetOpen && (
 <div style={stopOverlay} onClick={() => setStopSheetOpen(false)}>
-<div style={stopSheet} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Arrêter la séance">
-<p style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 800, marginBottom: 6 }}>Arrêter la séance ?</p>
+<div style={stopSheet} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={t("Arrêter la séance")}>
+<p style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 800, marginBottom: 6 }}>{t('Arrêter la séance ?')}</p>
 <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 16 }}>
 {performedSetsCount > 0
 ? `Tu as fait ${performedSetsCount} série${performedSetsCount > 1 ? 's' : ''}. Tu peux les garder dans ton historique ou tout effacer.`
-: 'Tu n\'as pas encore validé de série : rien ne sera enregistré.'}
+: t('Tu n\'as pas encore validé de série : rien ne sera enregistré.')}
 </p>
 {performedSetsCount > 0 && (
 <button style={{ ...stopBtn, background: 'linear-gradient(135deg, #4CAF50, #3a8c3d)', color: '#fff', border: 'none' }}
 onClick={() => { setStopSheetOpen(false); finishSession(); }}>
-Terminer et enregistrer
+{t('Terminer et enregistrer')}
 </button>
 )}
 <button style={{ ...stopBtn, color: '#f55555' }}
 onClick={() => { setStopSheetOpen(false); abandonSession(); onBack(); }}>
-{performedSetsCount > 0 ? 'Abandonner sans enregistrer' : 'Abandonner la séance'}
+{performedSetsCount > 0 ? t('Abandonner sans enregistrer') : t('Abandonner la séance')}
 </button>
 <button style={{ ...stopBtn, color: 'var(--text-muted)' }} onClick={() => setStopSheetOpen(false)}>
-Continuer la séance
+{t('Continuer la séance')}
 </button>
 </div>
 </div>
@@ -1442,17 +1442,17 @@ return (
 <div style={{ maxWidth: 380, width: '100%', textAlign: 'center' }}>
 <div style={deloadBadge}><span style={{ display: 'inline-flex' }}><IconWind size={40} color="#4CAF50" /></span></div>
 <h2 style={{ color: 'var(--text-primary)', fontSize: 22, fontWeight: 800, marginBottom: 6, letterSpacing: -0.5 }}>
-Retour au calme
+{t('Retour au calme')}
 </h2>
 <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 24, lineHeight: '18px' }}>
-Dernière série terminée — 3 minutes de cardio lent (marche, vélo doux) pour redescendre en douceur avant de clôturer la séance.
+{t('Dernière série terminée — 3 minutes de cardio lent (marche, vélo doux) pour redescendre en douceur avant de clôturer la séance.')}
 </p>
 <p style={{ fontSize: 40, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: '#4CAF50', marginBottom: 20 }}>
-{isDone ? "C'est bon 💪" : `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`}
+{isDone ? t("C'est bon 💪") : `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`}
 </p>
 <div style={{ display: 'flex', gap: 10 }}>
 <button onClick={onToggleRunning} style={deloadBtnGhost}>{running ? '⏸ Pause' : '▶ Reprendre'}</button>
-<button onClick={onFinish} style={deloadBtnPrimary}>{isDone ? 'Terminer la séance' : 'Passer et terminer'}</button>
+<button onClick={onFinish} style={deloadBtnPrimary}>{isDone ? t('Terminer la séance') : t('Passer et terminer')}</button>
 </div>
 </div>
 </div>
@@ -1555,10 +1555,10 @@ const outOfRangeCount = allEntries.filter((e) => isRepOutOfRange(e.reps, e.targe
 const pct = allEntries.length > 0 ? outOfRangeCount / allEntries.length : 0;
 
 const getRec = () => {
-if (isPartialSession) return { icon: <IconTarget size={20} color="#9b9b9b" />, title: 'Séance écourtée', detail: 'Pas grave : chaque série compte. Reprends là où tu t\'es arrêté à la prochaine séance.', color: '#9b9b9b' };
-if (pct > 0.35) return { icon: <IconScale size={20} color="#f5a623" />, title: 'Calibration poids requise', detail: `${outOfRangeCount} série(s) hors plage cible. Ajuste les charges de ±2.5 kg.`, color: '#f5a623' };
-if (pct > 0.1) return { icon: <IconThumbsUp size={20} color="#e8a020" />, title: 'Bonne séance, quelques ajustements', detail: `${outOfRangeCount} série(s) légèrement hors cible. Surveille la semaine prochaine.`, color: '#e8a020' };
-return { icon: <IconTarget size={20} color="#4CAF50" />, title: 'Exécution parfaite !', detail: 'Toutes les séries dans la plage cible. +2.5 kg envisageable la semaine prochaine.', color: '#4CAF50' };
+if (isPartialSession) return { icon: <IconTarget size={20} color="#9b9b9b" />, title: t('Séance écourtée'), detail: t('Pas grave : chaque série compte. Reprends là où tu t\'es arrêté à la prochaine séance.'), color: '#9b9b9b' };
+if (pct > 0.35) return { icon: <IconScale size={20} color="#f5a623" />, title: t('Calibration poids requise'), detail: t('{n} série(s) hors plage cible. Ajuste les charges de ±2.5 kg.', { n: outOfRangeCount }), color: '#f5a623' };
+if (pct > 0.1) return { icon: <IconThumbsUp size={20} color="#e8a020" />, title: t('Bonne séance, quelques ajustements'), detail: t('{n} série(s) légèrement hors cible. Surveille la semaine prochaine.', { n: outOfRangeCount }), color: '#e8a020' };
+return { icon: <IconTarget size={20} color="#4CAF50" />, title: t('Exécution parfaite !'), detail: t('Toutes les séries dans la plage cible. +2.5 kg envisageable la semaine prochaine.'), color: '#4CAF50' };
 };
 const rec = getRec();
 
@@ -1612,8 +1612,8 @@ prNames: [],
 await shareOrDownloadRecapImage(
 blob,
 'ppl-tracker-seance.png',
-'Ma séance PPL Tracker',
-workout.name + ' - ' + tonnageDisplayShare + ' ' + weightUnitLabel(weightUnit) + ' soulevés !'
+t('Ma séance PPL Tracker'),
+workout.name + ' - ' + tonnageDisplayShare + ' ' + weightUnitLabel(weightUnit) + t(' soulevés !')
 );
 } catch (err) {
 console.error('share recap failed', err);
@@ -1631,7 +1631,7 @@ return (
 style={trophyBadge}
 className={ultraAnimationsEnabled ? 'ultra-pop-glow' : undefined}
 ><span style={{ display: 'inline-flex' }}><IconTrophy size={44} /></span></div>
-<h2 style={{ color: 'var(--text-primary)', fontSize: 24, fontWeight: 800, marginBottom: 6, letterSpacing: -0.5 }}>Séance terminée !</h2>
+<h2 style={{ color: 'var(--text-primary)', fontSize: 24, fontWeight: 800, marginBottom: 6, letterSpacing: -0.5 }}>{t('Séance terminée !')}</h2>
 <p style={{ color: 'var(--brand-1)', fontSize: 17, fontWeight: 700, marginBottom: 2 }}>{workout.name}</p>
 <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>{totalSets} série{totalSets > 1 ? 's' : ''} · {durationMin} min</p>
 </div>
@@ -1640,7 +1640,7 @@ className={ultraAnimationsEnabled ? 'ultra-pop-glow' : undefined}
 <div style={ultraAnimationsEnabled ? { ...statBlock, animationDelay: '0s' } : statBlock} className={ultraAnimationsEnabled ? 'ultra-stat-in' : 'bilan-in'}>
 <span style={{ display: 'inline-flex' }}><IconClock size={22} color="#4CAF50" /></span>
 <span style={{ color: '#4CAF50', fontSize: 20, fontWeight: 200 }}><RollNumber value={String(durationMin)} animate delay={200} /><span style={{ fontSize: 11 }}> min</span></span>
-<span style={{ color: 'var(--text-dim)', fontSize: 9, letterSpacing: 1 }}>DURÉE</span>
+<span style={{ color: 'var(--text-dim)', fontSize: 9, letterSpacing: 1 }}>{t('DURÉE')}</span>
 </div>
 <div style={ultraAnimationsEnabled ? { ...statBlock, animationDelay: '0.08s' } : statBlock} className={ultraAnimationsEnabled ? 'ultra-stat-in' : 'bilan-in'}>
 <span style={{ display: 'inline-flex' }}><IconFlame size={22} color="#e8a020" /></span>
@@ -1650,7 +1650,7 @@ className={ultraAnimationsEnabled ? 'ultra-pop-glow' : undefined}
 <div style={ultraAnimationsEnabled ? { ...statBlock, animationDelay: '0.16s' } : statBlock} className={ultraAnimationsEnabled ? 'ultra-stat-in' : 'bilan-in'}>
 <span style={{ display: 'inline-flex' }}><IconDumbbell size={22} color="#9b27af" /></span>
 <span style={{ color: '#9b27af', fontSize: 20, fontWeight: 200 }}><RollNumber value={String(totalSets)} animate delay={400} /></span>
-<span style={{ color: 'var(--text-dim)', fontSize: 9, letterSpacing: 1 }}>SÉRIES</span>
+<span style={{ color: 'var(--text-dim)', fontSize: 9, letterSpacing: 1 }}>{t('SÉRIES')}</span>
 </div>
 {totalRestSeconds > 0 && (
 <div style={ultraAnimationsEnabled ? { ...statBlock, animationDelay: '0.20s' } : statBlock} className={ultraAnimationsEnabled ? 'ultra-stat-in' : 'bilan-in'}>
@@ -1671,7 +1671,7 @@ className={ultraAnimationsEnabled ? 'ultra-pop-glow' : undefined}
 {!isPartialSession && (comparison.tonnagePctVsPrevious !== undefined || comparison.tonnagePctVsFirst !== undefined) && tonnage > 0 && (
 <div style={progressionCard}>
 <p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5, marginBottom: 10 }}>
-<span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconTrendingUp size={12} /></span>ÉVOLUTION DU TONNAGE
+<span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconTrendingUp size={12} /></span>{t('ÉVOLUTION DU TONNAGE')}
 </p>
 {comparison.tonnagePctVsPrevious !== undefined && comparison.previous && (
 <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: comparison.tonnagePctVsFirst !== undefined ? 6 : 0 }}>
@@ -1707,7 +1707,7 @@ LA PROCHAINE FOIS
 
 <div style={rpeCard}>
 <p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5, marginBottom: 10 }}>
-RESSENTI DE LA SÉANCE (RPE)<InfoTip term="RPE" />
+{t('RESSENTI DE LA SÉANCE (RPE)')}<InfoTip term="RPE" />
 </p>
 <div style={{ display: 'flex', gap: 5, marginBottom: rpe ? 8 : 0 }}>
 {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
@@ -1725,19 +1725,19 @@ border: rpe === n ? '1px solid transparent' : '1px solid var(--border-strong)',
 </div>
 {rpe && (
 <p style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-{RPE_LABELS[rpe]} · charge : <strong style={{ color: 'var(--text-secondary)' }}>{computeTrainingLoad(rpe, durationMs)}</strong>
+{t(RPE_LABELS[rpe])} · {t('charge :')} <strong style={{ color: 'var(--text-secondary)' }}>{computeTrainingLoad(rpe, durationMs)}</strong>
 </p>
 )}
 </div>
 
 <div style={rpeCard}>
 <p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5, marginBottom: 10 }}>
-NOTE DE SÉANCE (FACULTATIF)
+{t('NOTE DE SÉANCE (FACULTATIF)')}
 </p>
 <textarea
 value={note}
 onChange={(e) => { setNote(e.target.value); updateLastSessionNote(e.target.value); }}
-placeholder="Comment tu t'es senti aujourd'hui ?"
+placeholder={t("Comment tu t'es senti aujourd'hui ?")}
 rows={2}
 style={noteInput}
 />
@@ -1752,11 +1752,11 @@ style={noteInput}
 </div>
 
 <div style={{ background: 'var(--bg-gold-tint)', borderRadius: 14, padding: 14, marginBottom: 20, border: '1px solid var(--border-gold-tint)' }}>
-<p style={{ color: 'var(--text-gold-label)', fontSize: 11, fontWeight: 700, marginBottom: 6 }}><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconUtensils size={13} /></span>Nutrition maintenant</p>
+<p style={{ color: 'var(--text-gold-label)', fontSize: 11, fontWeight: 700, marginBottom: 6 }}><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 6 }}><IconUtensils size={13} /></span>{t('Nutrition maintenant')}</p>
 <p style={{ color: 'var(--text-gold-body)', fontSize: 13, lineHeight: '19px' }}>
-<strong style={{ color: '#e8a020' }}>30-40g</strong> protéines + <strong style={{ color: '#e8a020' }}>50-80g</strong> glucides dans les <strong style={{ color: '#e8a020' }}>30 minutes</strong>.
+<strong style={{ color: '#e8a020' }}>30-40g</strong> {t('protéines +')} <strong style={{ color: '#e8a020' }}>50-80g</strong> {t('glucides dans les')} <strong style={{ color: '#e8a020' }}>30 minutes</strong>.
 </p>
-<p style={{ color: 'var(--text-gold-footer)', fontSize: 11, marginTop: 6 }}>~{cal} kcal dépensées · hydrate-toi !</p>
+<p style={{ color: 'var(--text-gold-footer)', fontSize: 11, marginTop: 6 }}>~{cal} {t('kcal dépensées · hydrate-toi !')}</p>
 </div>
 
 <button
@@ -1771,9 +1771,9 @@ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
 }}
 >
 <span style={{ display: 'inline-flex' }}><IconShare size={18} /></span>
-{sharing ? 'Génération...' : 'Partager ma séance'}
+{sharing ? t('Génération...') : t('Partager ma séance')}
 </button>
-<button style={completeBtnStyle} onClick={onBack}>Retour à l'accueil</button>
+<button style={completeBtnStyle} onClick={onBack}>{t("Retour à l'accueil")}</button>
 </div>
 </div>
 );

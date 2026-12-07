@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import { fireShockwave } from '../utils/shockwave';
+import { t } from '../i18n';
 
 interface InlineRestBarProps {
   secondsLeft: number;
@@ -28,7 +29,7 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
 }) => {
   // La barre se remplit à mesure que le repos avance (progress va de 1 à 0).
   const elapsedPct = Math.max(0, Math.min(100, (1 - progress) * 100));
-  const status = isPaused ? 'Repos en pause' : finished ? 'Repos terminé' : 'Repos';
+  const status = isPaused ? t('Repos en pause') : finished ? t('Repos terminé') : t('Repos');
   const uiStyle = useWorkoutStore((s) => s.uiStyle);
   const isSport = uiStyle === 'sport';
   const isDots = uiStyle === 'points';
@@ -76,7 +77,7 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
           </svg>
           <div>
             <span key={clockKey} className={`sp-num${clockClass}`} style={{ color: finished ? 'var(--h-good)' : undefined }}>{finished ? 'GO' : formattedTime}</span>
-            <span className="sp-lbl">{isPaused ? 'Pause' : 'Repos'}</span>
+            <span className="sp-lbl">{isPaused ? t('Pause') : t('Repos')}</span>
           </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
@@ -84,10 +85,10 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
           <div className="sv2-rest-ctrls" style={{ gridTemplateColumns: '1fr 1fr' }}>
             <button onClick={onReduce}>−30 s</button>
             <button onClick={onAdd}>+30 s</button>
-            <button onClick={onTogglePause} style={{ gridColumn: '1 / -1' }}>{isPaused ? 'Reprendre' : 'Pause'}</button>
+            <button onClick={onTogglePause} style={{ gridColumn: '1 / -1' }}>{isPaused ? t('Reprendre') : t('Pause')}</button>
           </div>
           <button className="sv2-rest-skip" onClick={onSkip} style={{ height: 46 }}>
-            {finished ? 'Attaquer' : 'Passer'}
+            {finished ? t('Attaquer') : t('Passer')}
           </button>
         </div>
         {nextNote && <p className="sv2-rest-note" style={{ gridColumn: '1 / -1' }}>{nextNote}</p>}
@@ -103,11 +104,11 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
       {nextLabel && <span className="sv2-rest-next">{nextLabel}</span>}
       <div className="sv2-rest-ctrls">
         <button onClick={onReduce}>−30 s</button>
-        <button onClick={onTogglePause}>{isPaused ? 'Reprendre' : 'Pause'}</button>
+        <button onClick={onTogglePause}>{isPaused ? t('Reprendre') : t('Pause')}</button>
         <button onClick={onAdd}>+30 s</button>
       </div>
       <button className="sv2-rest-skip" onClick={onSkip}>
-        {finished ? 'Attaquer la série' : 'Passer le repos'}
+        {finished ? t('Attaquer la série') : t('Passer le repos')}
       </button>
       {nextNote && <p className="sv2-rest-note">{nextNote}</p>}
     </div>

@@ -3,6 +3,7 @@ import { IconAlert, IconClock, IconFlame, IconHeart } from './Icons';
 import { useSessionChrono } from '../hooks/useSessionChrono';
 import { useHeartRate } from '../hooks/useHeartRate';
 import { useWorkoutStore } from '../store/workoutStore';
+import { t } from '../i18n';
 
 interface Props { startTime: number; compact?: boolean; }
 
@@ -58,26 +59,26 @@ export const StatsPanel: React.FC<Props> = ({ startTime, compact }) => {
 
   return (
     <div style={sidePanel}>
-      <Block label="DURÉE">
+      <Block label={t("DURÉE")}>
         <p style={{ ...bigNum, color: '#4CAF50' }}>{chrono}</p>
       </Block>
 
-      <Block label="HEURE">
+      <Block label={t("HEURE")}>
         <p style={bigNum}>{time}</p>
       </Block>
 
-      <Block label="FRÉQUENCE CARDIAQUE">
+      <Block label={t("FRÉQUENCE CARDIAQUE")}>
         {connected ? (
           <>
             <p style={{ ...bigNum, color: hrColor, marginBottom: 10 }}>
               {hr ?? '–'} <span style={{ fontSize: 14, color: 'var(--text-muted)' }}>bpm</span>
             </p>
-            <button style={smallBtn} onClick={disconnect}>Déconnecter</button>
+            <button style={smallBtn} onClick={disconnect}>{t('Déconnecter')}</button>
           </>
         ) : (
           <>
             <p style={{ fontSize: 20, color: 'var(--text-dim)', fontWeight: 200, marginBottom: 10 }}>
-              {connecting ? 'Connexion…' : '–'}
+              {connecting ? t('Connexion…') : '–'}
             </p>
             <button
               style={{
@@ -90,9 +91,9 @@ export const StatsPanel: React.FC<Props> = ({ startTime, compact }) => {
               disabled={connecting || !isSupported}
             >
               {!isSupported ? (
-                <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 5 }}><IconAlert size={12} /></span>iOS non supporté</>
-              ) : connecting ? 'Connexion…' : (
-                <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 5 }}><IconHeart size={12} /></span>Connecter la ceinture</>
+                <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 5 }}><IconAlert size={12} /></span>{t('iOS non supporté')}</>
+              ) : connecting ? t('Connexion…') : (
+                <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 5 }}><IconHeart size={12} /></span>{t('Connecter la ceinture')}</>
               )}
             </button>
             {error && <p style={{ color: '#f66', fontSize: 11, marginTop: 6 }}>{error}</p>}
@@ -100,12 +101,12 @@ export const StatsPanel: React.FC<Props> = ({ startTime, compact }) => {
         )}
       </Block>
 
-      <Block label="CALORIES">
+      <Block label={t("CALORIES")}>
         <p style={bigNum}>
           {cal} <span style={{ fontSize: 14, color: 'var(--text-muted)' }}>kcal</span>
         </p>
         <p style={{ color: 'var(--text-micro)', fontSize: 10, marginTop: 4 }}>
-          {hr ? 'basé sur FC' : `estimation ~${caloriesPerHour} kcal/h`}
+          {hr ? t('basé sur FC') : t('estimation ~{n} kcal/h', { n: caloriesPerHour })}
         </p>
       </Block>
     </div>

@@ -12,6 +12,7 @@ import { SessionAdaptSheet } from '../components/SessionAdaptSheet';
 import { GymPickerSheet } from '../components/GymPickerSheet';
 import type { GymProfile, SessionAdaptation } from '../utils/gymAdapt';
 import { useScreenClass } from '../hooks/useScreenClass';
+import { t } from '../i18n';
 
 interface WorkoutIntroScreenProps {
 dayId: string;
@@ -182,7 +183,7 @@ return (
 <div style={scroll}>
 <div style={headerRow}>
 <button onClick={onBack} className="glass-icon" style={backBtn}>←</button>
-<span style={{ ...typeBadge, background: `${accent}20`, color: accent }}>{typeLabel} · J{workout.dayNumber}</span>
+<span style={{ ...typeBadge, background: `${accent}20`, color: accent }}>{typeLabel} · {t('J{n}', { n: workout.dayNumber })}</span>
 </div>
 
 {uiStyle === 'classique' ? (
@@ -193,15 +194,15 @@ return (
 <div style={statsRow}>
 <div style={statItem}>
 <span style={statValue}>{workout.exercises.length}</span>
-<span style={statLabel}>EXERCICES</span>
+<span style={statLabel}>{t('EXERCICES')}</span>
 </div>
 <div style={{ ...statItem, borderLeft: '1px solid var(--border-mid)', borderRight: '1px solid var(--border-mid)' }}>
 <span style={statValue}>{totalSets}</span>
-<span style={statLabel}>SÉRIES</span>
+<span style={statLabel}>{t('SÉRIES')}</span>
 </div>
 <div style={statItem}>
 <span style={statValue}>{workout.estimatedDuration.replace('≈ ', '')}</span>
-<span style={statLabel}>DURÉE</span>
+<span style={statLabel}>{t('DURÉE')}</span>
 </div>
 </div>
 </div>
@@ -214,19 +215,19 @@ return (
 <h1 className="home-hero-title">{workout.name}</h1>
 <div className="home-chips">
 {workout.muscleGroups.split(/\s*[/,·+]\s*/).map((g) => g.trim()).filter(Boolean).map((g) => (
-<span key={g}>{g}</span>
+<span key={g}>{t(g)}</span>
 ))}
 </div>
 </div>
 <div className="intro-stats">
-<div className="intro-stat"><b>{workout.exercises.length}</b><span>Exercices</span></div>
-<div className="intro-stat"><b>{totalSets}</b><span>Séries</span></div>
-<div className="intro-stat"><b>{workout.estimatedDuration.replace('≈ ', '')}</b><span>Durée</span></div>
+<div className="intro-stat"><b>{workout.exercises.length}</b><span>{t('Exercices')}</span></div>
+<div className="intro-stat"><b>{totalSets}</b><span>{t('Séries')}</span></div>
+<div className="intro-stat"><b>{workout.estimatedDuration.replace('≈ ', '')}</b><span>{t('Durée')}</span></div>
 </div>
 {workout.focus && (
 <>
 <button onClick={() => setFocusOpen((v) => !v)} className="intro-focus-btn" aria-expanded={focusOpen}>
-{focusOpen ? "Masquer l'objectif" : 'Objectif de la séance'}
+{focusOpen ? t("Masquer l'objectif") : t('Objectif de la séance')}
 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ transform: focusOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}><polyline points="6 9 12 15 18 9" /></svg>
 </button>
 {focusOpen && <p className="intro-focus">{workout.focus}</p>}
@@ -240,13 +241,13 @@ return (
 <span style={{ fontSize: 18, flexShrink: 0 }}>⚠️</span>
 <div>
 <p style={{ color: '#f5a623', fontSize: 13, fontWeight: 700 }}>
-Pas totalement récupéré
+{t('Pas totalement récupéré')}
 </p>
 <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 3, lineHeight: '16px' }}>
 {unrecoveredGroups.map((s, i) => (
 <span key={s.group}>
 {i > 0 && ', '}
-{s.group} (encore {s.hoursRemaining >= 24 ? `${String(Math.round(s.hoursRemaining / 24 * 10) / 10).replace('.', ',')} j` : `${s.hoursRemaining} h`})
+{t(s.group)} ({t('encore')} {s.hoursRemaining >= 24 ? `${String(Math.round(s.hoursRemaining / 24 * 10) / 10).replace('.', ',')} j` : `${s.hoursRemaining} h`})
 </span>
 ))}
 </p>
@@ -254,14 +255,14 @@ Pas totalement récupéré
 </div>
 )}
 
-<p style={{ ...sectionLabel }}>AU PROGRAMME</p>
+<p style={{ ...sectionLabel }}>{t('AU PROGRAMME')}</p>
 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 100 }}>
 {workout.exercises.map((ex, i) => (
 <button key={ex.id} style={exerciseRow} onClick={() => setDetailExercise(ex)}>
 <span style={{ ...exerciseIndex, color: accent }}>{i + 1}</span>
 <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
 <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{ex.name}</p>
-<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>{ex.muscleGroup}</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>{t(ex.muscleGroup)}</p>
 </div>
 <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
 {ex.sets} × {ex.targetReps}
@@ -336,9 +337,9 @@ aria-pressed={voiceCoachEnabled}
 >
 {voiceCoachEnabled ? <IconVolume size={15} /> : <IconVolumeOff size={15} />}
 <span style={{ flex: 1, textAlign: 'left' }}>
-Coach vocal
+{t('Coach vocal')}
 <span style={{ color: 'var(--text-dim)', fontWeight: 600 }}>
-{voiceCoachEnabled ? ' — séries et repos annoncés' : ' — séance en silence'}
+{voiceCoachEnabled ? t(' — séries et repos annoncés') : t(' — séance en silence')}
 </span>
 </span>
 <span style={{ fontWeight: 800, fontSize: 11, letterSpacing: 0.6 }}>
@@ -350,11 +351,11 @@ Coach vocal
 {/* Adapter avant de démarrer : temps dispo, forme du jour, matériel
 disponible. Volontairement à côté de « Démarrer » et pas caché dans
 les réglages — c'est une décision qui se prend au moment d'attaquer. */}
-<button onClick={() => setAdaptOpen(true)} style={adaptBtn} title="Adapter la séance">
-Adapter
+<button onClick={() => setAdaptOpen(true)} style={adaptBtn} title={t("Adapter la séance")}>
+{t('Adapter')}
 </button>
 <button onClick={handleStartClick} style={{ ...startBtn, background: `linear-gradient(135deg, ${accent}, var(--brand-2))` }}>
-Démarrer
+{t('Démarrer')}
 </button>
 </div>
 </div>

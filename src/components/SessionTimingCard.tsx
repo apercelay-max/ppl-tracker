@@ -3,6 +3,7 @@ import { IconScissors } from './Icons';
 import { WorkoutDay, WorkoutSession } from '../data/types';
 import { useWorkoutStore } from '../store/workoutStore';
 import { useSessionTiming } from '../hooks/useSessionTiming';
+import { t } from '../i18n';
 
 interface Props {
   workout: WorkoutDay;
@@ -41,7 +42,7 @@ export const SessionTimingCard: React.FC<Props> = ({ workout, session }) => {
   const showShorten = timing.deltaSeconds > SHORTEN_THRESHOLD_SECONDS && timing.hasDroppableExercises;
 
   const handleShorten = () => {
-    if (window.confirm('Couper les exercices non essentiels pas encore commencés pour finir plus vite ?')) {
+    if (window.confirm(t('Couper les exercices non essentiels pas encore commencés pour finir plus vite ?'))) {
       shortenSession();
     }
   };
@@ -50,19 +51,19 @@ export const SessionTimingCard: React.FC<Props> = ({ workout, session }) => {
     <div style={card}>
       <div style={row}>
         <div>
-          <p style={label}>FIN ESTIMÉE</p>
+          <p style={label}>{t('FIN ESTIMÉE')}</p>
           <p style={bigNum}>{formatClock(timing.estimatedFinishTimestamp)}</p>
-          <p style={sub}>dans {formatDuration(timing.remainingSeconds)}</p>
+          <p style={sub}>{t('dans {d}', { d: formatDuration(timing.remainingSeconds) })}</p>
         </div>
         {(isBehind || isAhead) && (
           <span style={{ ...badge, ...(isBehind ? badgeBehind : badgeAhead) }}>
-            {isBehind ? '⏱ En retard' : '⏱ En avance'} de {formatDuration(Math.abs(timing.deltaSeconds))}
+            {t(isBehind ? '⏱ En retard de {d}' : '⏱ En avance de {d}', { d: formatDuration(Math.abs(timing.deltaSeconds)) })}
           </span>
         )}
       </div>
       {showShorten && (
         <button onClick={handleShorten} style={shortenBtn}>
-          <span style={{ display: 'inline-flex', verticalAlign: '-3px', marginRight: 6 }}><IconScissors size={14} /></span>Raccourcir la séance — garder les essentiels
+          <span style={{ display: 'inline-flex', verticalAlign: '-3px', marginRight: 6 }}><IconScissors size={14} /></span>{t('Raccourcir la séance — garder les essentiels')}
         </button>
       )}
     </div>

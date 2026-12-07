@@ -2,6 +2,7 @@ import { isPerformedSet } from './weight';
 import { ExerciseProgress, HistoryEntry, SetEntry, WorkoutDay } from '../data/types';
 import { WORKOUTS, getBaseWorkout } from '../data/workouts';
 import { primaryGroupOf, resolveExerciseMuscles, volumeGroupOf } from './muscleMap';
+import { t } from '../i18n';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -1043,26 +1044,26 @@ export const suggestNextLoad = (
     // Sur une cible à répétitions fixes (5×5), il n'y a pas de « repars en bas
     // de fourchette » : la consigne s'arrête à la montée de charge.
     const cible = range.min === range.max
-      ? `Toutes tes séries à la cible de ${range.max} reps la dernière fois`
-      : `Toutes tes séries en haut de la fourchette (${range.max}) la dernière fois`;
-    const suite = range.min === range.max ? '' : ` et repars à ${range.min}`;
+      ? t('Toutes tes séries à la cible de {n} reps la dernière fois', { n: range.max })
+      : t('Toutes tes séries en haut de la fourchette ({n}) la dernière fois', { n: range.max });
+    const suite = range.min === range.max ? '' : t(' et repars à {n}', { n: range.min });
     return {
       weight: weight + incrementKg,
       kind: 'up',
-      reason: `${cible} : monte de ${formatIncrement(incrementKg)} kg${suite}.`,
+      reason: t('{cible} : monte de {inc} kg{suite}.', { cible, inc: formatIncrement(incrementKg), suite }),
     };
   }
   if (worstSet < range.min) {
     return {
       weight,
       kind: 'down',
-      reason: `Une série était descendue à ${worstSet} reps, sous la cible de ${range.min} : garde la même charge et vise d'abord ${range.min} partout.`,
+      reason: t("Une série était descendue à {w} reps, sous la cible de {n} : garde la même charge et vise d'abord {n} partout.", { w: worstSet, n: range.min }),
     };
   }
   return {
     weight,
     kind: 'hold',
-    reason: `Tu es dans la fourchette sans être en haut : même charge, cherche ${range.max} reps sur toutes les séries.`,
+    reason: t('Tu es dans la fourchette sans être en haut : même charge, cherche {n} reps sur toutes les séries.', { n: range.max }),
   };
 };
 

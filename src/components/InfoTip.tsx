@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { GLOSSARY } from '../data/glossary';
+import { t } from '../i18n';
 
 // Petit « ? » qui ouvre une définition en langage simple. Pas de
 // window.alert : une feuille en bas d'écran, fermable d'un tap.
@@ -11,7 +12,7 @@ export const InfoTip: React.FC<{ term: keyof typeof GLOSSARY | string; size?: nu
     <>
       <button
         type="button"
-        aria-label={`Que veut dire ${entry.title} ?`}
+        aria-label={t('Que veut dire {x} ?', { x: entry.title })}
         onClick={(e) => { e.stopPropagation(); setOpen(true); }}
         style={{
           width: size, height: size, borderRadius: '50%', marginLeft: 6, flexShrink: 0,
@@ -36,7 +37,7 @@ export const InfoTip: React.FC<{ term: keyof typeof GLOSSARY | string; size?: nu
             <button
               onClick={() => setOpen(false)}
               style={{ width: '100%', padding: '12px 10px', borderRadius: 12, fontSize: 14, fontWeight: 700, cursor: 'pointer', background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-primary)' }}
-            >J'ai compris</button>
+            >{t("J'ai compris")}</button>
           </div>
         </div>
       )}
