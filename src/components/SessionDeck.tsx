@@ -5,6 +5,7 @@ import { useWorkoutStore } from '../store/workoutStore';
 import { computeTonnage } from '../utils/training';
 import { kgToLbs } from '../utils/weight';
 import { prefersReducedMotion } from '../utils/motion';
+import { dateLocale } from '../i18n';
 
 // Séance sur grand écran (iPad en paysage) : l'exercice en cours au centre, le
 // précédent et le suivant en cartes inclinées derrière, et trois gestes.
@@ -101,9 +102,9 @@ const DeckInfo: React.FC<{ startTime: number; pausedAt: number | null; progress:
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const kg = computeTonnage(progress);
   const t = weightUnit === 'lbs'
-    ? { v: Math.round(kgToLbs(kg)).toLocaleString('fr-FR'), u: 'lbs' }
+    ? { v: Math.round(kgToLbs(kg)).toLocaleString(dateLocale()), u: 'lbs' }
     : kg >= 1000
-    ? { v: (kg / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 }), u: 't' }
+    ? { v: (kg / 1000).toLocaleString(dateLocale(), { maximumFractionDigits: 1 }), u: 't' }
     : { v: String(Math.round(kg)), u: 'kg' };
   return (
     <div className="deck-info">

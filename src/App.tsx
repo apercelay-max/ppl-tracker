@@ -66,6 +66,7 @@ const ProfilScreen = lazy(SCREEN_LOADERS.ProfilScreen);
 const TableurScreen = lazy(SCREEN_LOADERS.TableurScreen);
 const AuthScreen = lazy(SCREEN_LOADERS.AuthScreen);
 const SettingsScreen = lazy(SCREEN_LOADERS.SettingsScreen);
+import { useLang } from './i18n';
 
 type View =
 | 'home' | 'intro' | 'session' | 'dashboard' | 'settings' | 'objectifs' | 'historique'
@@ -100,6 +101,9 @@ const [settingsReturnView, setSettingsReturnView] = useState<View>('home');
 // lien d'invitation binôme ; remis à zéro dès qu'on ouvre les Réglages
 // normalement.
 const [settingsInitialCategory, setSettingsInitialCategory] = useState<SettingsCategory | undefined>(undefined);
+// Abonne App à la langue : quand elle change, tout l'arbre se redessine (aucun
+// composant n'est mémoïsé) et chaque t() est réévalué.
+useLang();
 const theme = useWorkoutStore((s) => s.theme);
 // Pour l'étiquette du bouton rouge de la barre (« Commencer » vs « Reprendre »).
 const session = useWorkoutStore((s) => s.session);
