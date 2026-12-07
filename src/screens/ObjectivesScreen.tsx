@@ -120,9 +120,9 @@ const screenClass = useScreenClass();
                 const late = s.daysSince === null || s.daysSince > MUSCLE_ALERT_THRESHOLD_DAYS;
                 const color = s.daysSince === null ? '#f55555' : late ? '#f5a623' : '#4CAF50';
                 return (
-                  <div key={s.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{s.group}</span>
-                    <span style={{ color, fontSize: 12, fontWeight: 700 }}>
+                  <div key={s.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: 13, minWidth: 0 }}>{s.group}</span>
+                    <span style={{ color, fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
                       {s.daysSince === null ? 'jamais travaillé' : `${s.daysSince} j`}
                     </span>
                   </div>
