@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { HomeScreen } from './screens/HomeScreen';
 import { HomeScreenClassic } from './screens/HomeScreenClassic';
 import { SessionScreen } from './screens/SessionScreen';
@@ -30,6 +30,7 @@ import { ICON_SHAPE_RADIUS } from './data/iconPrefs';
 import { revealTheme } from './utils/themeReveal';
 import { transitionTo } from './utils/viewTransition';
 import { DotEngine } from './components/DotEngine';
+import { buildSplashStory } from './utils/splashStory';
 
 // Écrans chargés à la demande : l'accueil et la séance (ce qu'on ouvre à la
 // salle) restent dans le fichier principal, le reste n'est téléchargé et lu
@@ -71,12 +72,14 @@ type View =
 | 'home' | 'intro' | 'session' | 'dashboard' | 'settings' | 'objectifs' | 'historique'
 | 'cardio' | 'activite' | 'exercices' | 'catalogue' | 'poids' | 'coach' | 'profil' | 'tableur' | 'auth';
 
-// Durée d'affichage du splash "PPL" au démarrage, avant le fondu de sortie
-// (voir .splash-fade dans index.css). Volontairement court pour ne pas
-// ralentir l'ouverture de l'appli à chaque fois.
 const NEWS_SEEN_KEY = 'ppl-news-seen';
 const INTRO_SEEN_KEY = 'ppl-intro-seen';
+// Durée d'affichage de l'écran de démarrage avant le fondu de sortie (voir
+// .splash-fade dans index.css). Sans carte, l'animation de la barre suffit ;
+// avec une carte (souvenir de séance, conseil), on laisse le temps de la lire.
+// Toucher le bas de l'écran passe tout de suite, ouvrir la carte le retient.
 const SPLASH_VISIBLE_MS = 2900;
+const SPLASH_WITH_STORY_MS = 5600;
 const SPLASH_FADE_MS = 450;
 
 // Lien « mot de passe oublié » reçu par e-mail : Supabase y ajoute type=recovery.
@@ -185,11 +188,25 @@ setView('settings');
 const [splashVisible, setSplashVisible] = useState(true);
 const [splashFading, setSplashFading] = useState(false);
 const dailyBrief = useDailyBrief(hasCompletedOnboarding);
-useEffect(() => {
-const fadeTimer = setTimeout(() => setSplashFading(true), SPLASH_VISIBLE_MS);
-const hideTimer = setTimeout(() => setSplashVisible(false), SPLASH_VISIBLE_MS + SPLASH_FADE_MS);
-return () => { clearTimeout(fadeTimer); clearTimeout(hideTimer); };
+// Carte du démarrage, tirée une seule fois à l'ouverture (pas à chaque rendu).
+// Pas de carte pour un tout nouvel utilisateur : le quiz l'attend.
+const [splashStory] = useState(() => {
+const st = useWorkoutStore.getState();
+return st.hasCompletedOnboarding ? buildSplashStory(st.history, st.weightUnit) : null;
+});
+const splashTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+const clearSplashTimers = () => { splashTimers.current.forEach(clearTimeout); splashTimers.current = []; };
+const dismissSplash = useCallback((delay = 0) => {
+clearSplashTimers();
+splashTimers.current.push(
+setTimeout(() => setSplashFading(true), delay),
+setTimeout(() => setSplashVisible(false), delay + SPLASH_FADE_MS),
+);
 }, []);
+useEffect(() => {
+dismissSplash(splashStory ? SPLASH_WITH_STORY_MS : SPLASH_VISIBLE_MS);
+return clearSplashTimers;
+}, [dismissSplash, splashStory]);
 
 // Nouveautés : après le splash, une seule fois par mise à jour. Un tout
 // nouvel utilisateur (quiz pas encore fait) n'a rien à « rattraper » : on
@@ -461,7 +478,15 @@ hasSessionInProgress={!!session && !session.isComplete}
 {summaryOpen && (
 <DailySummarySheet firstName={trainingProfile?.firstName} state={dailyBrief} onClose={() => setSummaryOpen(false)} />
 )}
-{splashVisible && <SplashScreen fadingOut={splashFading} firstName={trainingProfile?.firstName} />}
+{splashVisible && (
+<SplashScreen
+fadingOut={splashFading}
+firstName={trainingProfile?.firstName}
+story={splashStory}
+onExpand={clearSplashTimers}
+onSkip={() => dismissSplash(0)}
+/>
+)}
 {!splashVisible && !quizOpen && !introSeen && (
 <OnboardingIntro start={!splashVisible} replay={hasCompletedOnboarding} onDone={closeIntro} />
 )}

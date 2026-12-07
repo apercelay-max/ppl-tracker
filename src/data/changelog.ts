@@ -14,6 +14,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-07-demarrage-barre',
+    title: 'Un nouvel écran de démarrage',
+    items: [
+      'Au lancement, les disques se chargent sur la barre, puis une carte te rappelle ta dernière séance, un record battu, ta note ou un conseil. Touche-la pour voir le détail.',
+      'Pressé ? Touche le bas de l’écran pour passer directement à l’accueil.',
+    ],
+  },
+  {
     id: '2026-12-07-animations-reduites',
     title: 'Photos de progression, et une appli plus rapide',
     items: [
