@@ -556,55 +556,92 @@ button { cursor: pointer; }
   box-shadow: 0 10px 26px rgba(0,0,0,0.4);
 }
 
-/* ─── Écran de démarrage : fond noir, « Bonjour <prénom> », un point tombe ── */
-@keyframes splashBadgePop {
-  0% { transform: scale(0.4) rotate(-8deg); opacity: 0; }
-  60% { transform: scale(1.08) rotate(2deg); }
-  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+/* ─── Écran de démarrage : barre chargée, puis souvenir de séance ──────────
+   Ordre : disques (0,15 s et 0,5 s), « clang » (0,95 s), la barre monte
+   (1,35 s), « PPL » et bonjour (1,75 s), la carte (2,3 s). Garder ces délais
+   d'accord avec SPLASH_* dans App.tsx. */
+.splash-screen {
+  position: fixed; inset: 0; z-index: 999; background: #000;
+  display: flex; align-items: center; justify-content: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 24px) 20px calc(env(safe-area-inset-bottom, 0px) + 18vh);
 }
-@keyframes splashLetterIn {
-  0% { transform: translateY(28px) scale(0.7); opacity: 0; }
-  100% { transform: translateY(0) scale(1); opacity: 1; }
+.splash-stack { position: relative; z-index: 2; width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: center; }
+.splash-bb { position: relative; width: 240px; height: 100px; margin-bottom: -18px; transform: scale(0.62); }
+.splash-bbi, .splash-bar, .splash-plate { position: absolute; }
+.splash-bbi { inset: 0; }
+.splash-bar { left: 16px; right: 16px; top: 47px; height: 6px; border-radius: 3px; background: linear-gradient(#ddd, #888); }
+.splash-plate { width: 14px; border-radius: 4px; }
+.splash-plate.big { top: 7px; height: 86px; background: var(--brand-1); }
+.splash-plate.small { top: 21px; height: 58px; background: var(--brand-2); }
+.splash-plate.l1 { left: 42px; } .splash-plate.l2 { left: 28px; }
+.splash-plate.r1 { right: 42px; } .splash-plate.r2 { right: 28px; }
+.splash-plate.l1, .splash-plate.l2 { animation: splashPlateL 0.45s cubic-bezier(0.34, 1.5, 0.5, 1) both; }
+.splash-plate.r1, .splash-plate.r2 { animation: splashPlateR 0.45s cubic-bezier(0.34, 1.5, 0.5, 1) both; }
+.splash-plate.l1, .splash-plate.r1 { animation-delay: 0.15s; }
+.splash-plate.l2, .splash-plate.r2 { animation-delay: 0.5s; }
+@keyframes splashPlateL { from { transform: translateX(-60vw); } }
+@keyframes splashPlateR { from { transform: translateX(60vw); } }
+.splash-bbi { animation: splashClang 0.3s linear 0.95s; }
+@keyframes splashClang {
+  25% { transform: translate(-3px, 2px); }
+  50% { transform: translate(3px, -1px); }
+  75% { transform: translate(-2px, 1px); }
 }
-@keyframes splashSubFade { 0% { opacity: 0; } 100% { opacity: 1; } }
-/* Le « PPL » se fond en point : il se contracte vers le centre et disparaît. */
-@keyframes splashPplMorph {
-  0% { transform: scale(1); opacity: 1; filter: blur(0); }
-  100% { transform: scale(0.08); opacity: 0; filter: blur(6px); }
+/* Au début, la barre est en grand au milieu de l'écran ; elle monte ensuite à sa place. */
+.splash-bb { animation: splashLift 0.8s cubic-bezier(0.7, 0, 0.2, 1) 1.35s both; }
+@keyframes splashLift { from { transform: translateY(16vh) scale(1); } }
+.splash-title { margin: 0; text-align: center; }
+.splash-ppl { display: block; font-size: 58px; font-weight: 900; letter-spacing: -2px; line-height: 1.05; }
+.splash-hello { display: block; color: #fff; font-size: 24px; font-weight: 800; letter-spacing: -0.3px; margin-top: 8px; }
+@keyframes splashUp { from { opacity: 0; transform: translateY(16px); } }
+.splash-ppl { animation: splashUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) 1.75s both, irise 5s ease infinite; }
+.splash-hello { animation: splashUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) 2s both; }
+
+.splash-card {
+  margin-top: 30px; width: 100%; text-align: left; font: inherit; color: var(--text-primary);
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px;
+  padding: 14px 16px; cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+  animation: splashUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) 2.3s both;
+  transition: background var(--m-base) var(--m-out), border-color var(--m-base) var(--m-out), transform var(--m-fast) ease;
 }
-@keyframes splashTextIn { from { color: transparent; } to { color: #fff; } }
-@keyframes splashDotShow { from { opacity: 0; } to { opacity: 1; } }
-.splash-screen { animation: none; }
-.splash-ppl { animation: splashPplMorph 0.3s cubic-bezier(0.6, 0, 0.4, 1) 0.65s both; }
-.splash-badge { animation: splashBadgePop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-.splash-letter { display: inline-block; animation: splashLetterIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-.splash-sub { animation: splashSubFade 0.4s ease 0.4s both; }
-/* Point volant : posé au centre, déplacé par le script (SplashScreen.tsx). */
-.splash-fly {
-  position: fixed; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px;
-  border-radius: 50%; background: var(--brand-1, #ff4d4d);
-  box-shadow: 0 0 18px rgba(var(--brand-1-rgb, 255, 77, 77), 0.9);
-  transform: scale(0); pointer-events: none;
+.splash-card:active { transform: scale(var(--m-press)); }
+.splash-card.open { background: rgba(255,255,255,0.09); border-color: rgba(var(--brand-1-rgb), 0.45); }
+.splash-card-head { display: flex; align-items: center; justify-content: space-between; }
+.splash-card-label { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 999px; color: #fff; background: linear-gradient(135deg, var(--brand-1), var(--brand-2)); }
+.splash-card-label.k-tip { background: #2c5d8a; }
+.splash-card-label.k-note { background: #6a4a1c; }
+.splash-card-chev { font-size: 22px; line-height: 1; color: var(--text-muted); transition: transform var(--m-base) var(--m-out); }
+.splash-card.open .splash-card-chev { transform: rotate(90deg); }
+.splash-card-title { font-size: 16px; font-weight: 700; line-height: 1.35; }
+/* Ouverture : la hauteur passe de 0 à « ce qu'il faut » (astuce grid 0fr → 1fr). */
+.splash-card-more { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--m-slow) var(--m-out); }
+.splash-card.open .splash-card-more { grid-template-rows: 1fr; }
+.splash-card-inner { overflow: hidden; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.splash-card-inner > * { opacity: 0; transform: translateY(8px); transition: opacity var(--m-base) ease, transform var(--m-base) var(--m-out); }
+.splash-card.open .splash-card-inner > * { opacity: 1; transform: none; }
+.splash-card.open .splash-card-inner > *:nth-child(2) { transition-delay: 60ms; }
+.splash-card.open .splash-card-inner > *:nth-child(3) { transition-delay: 120ms; }
+.splash-card.open .splash-card-inner > *:nth-child(4) { transition-delay: 180ms; }
+.splash-card.open .splash-card-inner > *:nth-child(n+5) { transition-delay: 240ms; }
+.splash-card-text { display: block; padding-top: 6px; font-size: 15px; line-height: 1.45; color: var(--text-secondary); }
+.splash-card-row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--text-muted); padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.08); }
+.splash-card-row:first-child { margin-top: 6px; }
+.splash-card-row b { color: var(--text-primary); font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.splash-card-hint { font-size: 12px; color: var(--text-dim); }
+
+/* Bas de l'écran : zone pour passer (sous la carte, qui reste touchable). */
+.splash-skip {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; height: 22vh; min-height: 110px;
+  background: none; border: 0; font: inherit; cursor: pointer;
+  display: flex; align-items: flex-end; justify-content: center;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 22px);
 }
-/* Le texte reste transparent tant que le point n'est pas posé ; le point du
-   texte (la cible) apparaît à l'arrivée du point volant. */
-.splash-hello, .splash-name { display: inline-block; color: transparent; animation: splashTextIn 0.5s ease 2.01s both; }
-.splash-name { margin-left: 0.28em; }
-.splash-dot {
-  position: absolute; left: 50%; width: 0.24em; height: 0.24em; margin-left: -0.12em;
-  border-radius: 50%; background: var(--brand-1, #ff4d4d);
-  box-shadow: 0 0 14px rgba(var(--brand-1-rgb, 255, 77, 77), 0.9);
-  opacity: 0; animation: splashDotShow 0.01s linear 2.01s both;
-}
+.splash-skip span { font-size: 13px; font-weight: 600; color: var(--text-dim); animation: splashUp 0.5s ease 2.6s both; transition: color var(--m-base) ease; }
+.splash-skip.strong span { color: var(--text-secondary); }
 .splash-fade { animation: splashFadeOut 0.45s ease forwards; pointer-events: none; }
 @keyframes splashFadeOut {
   from { opacity: 1; }
   to { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .splash-ppl { display: none; }
-  .splash-hello, .splash-name { animation: none; color: #fff; }
-  .splash-dot { animation: none; opacity: 1; }
 }
 
 /* ─── Résumé du jour (plein écran) : apparition en cascade ─────────────── */
