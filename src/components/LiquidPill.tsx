@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef } from 'react';
+import { prefersReducedMotion } from '../utils/motion';
 
 interface LiquidPillProps {
   style?: React.CSSProperties;
@@ -33,7 +34,7 @@ export const LiquidPill: React.FC<LiquidPillProps> = ({ style, children, ...aria
     const prev = last.current;
     last.current = { x, w };
     const apply = () => { bubble.style.left = `${x}px`; bubble.style.width = `${w}px`; };
-    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const reduced = prefersReducedMotion();
     if (!prev || reduced || (prev.x === x && prev.w === w)) { apply(); return; }
     // Étirement : la bulle couvre l'ancien ET le nouveau choix à mi-course.
     const lo = Math.min(prev.x, x);

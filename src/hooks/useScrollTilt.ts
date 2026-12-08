@@ -1,5 +1,6 @@
 import { RefObject, useEffect } from 'react';
 import type { ScrollTilt } from '../store/workoutStore';
+import { prefersReducedMotion } from '../utils/motion';
 
 // Effet de profondeur au défilement : la carte qui entre par le bas de l'écran
 // bascule en arrière (son bas s'enfonce vers le fond) et se redresse à plat à
@@ -112,7 +113,7 @@ export function useScrollTilt(
     const root = contentRef.current;
     if (!root || mode === 'off' || !enabled) return;
     // Même règle que useFlip : si l'appareil demande moins d'animations, on s'abstient.
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (prefersReducedMotion()) return;
     const scroller = findScroller(root);
     if (!scroller) return;
 

@@ -6,11 +6,13 @@
 // store) n'est appelé qu'à la fin de l'animation. Sans animation possible (animation
 // réduite, navigateur ancien), `done` part tout de suite : la suppression ne dépend
 // jamais de l'animation pour avoir lieu.
+import { prefersReducedMotion } from './motion';
+
 const GAP = 8; // écart entre les lignes dans ces listes (gap du conteneur flex)
 
 export function removeRow(trigger: HTMLElement, rowSelector: string, done: () => void): void {
   const row = trigger.closest<HTMLElement>(rowSelector);
-  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = prefersReducedMotion();
   if (!row || reduced || typeof row.animate !== 'function') { done(); return; }
 
   const height = row.offsetHeight;

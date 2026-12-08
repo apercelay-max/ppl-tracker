@@ -1,22 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { HomeScreen } from './screens/HomeScreen';
 import { HomeScreenClassic } from './screens/HomeScreenClassic';
 import { SessionScreen } from './screens/SessionScreen';
-import { DashboardScreen } from './screens/DashboardScreen';
-import { SettingsScreen, type SettingsCategory } from './screens/SettingsScreen';
+import type { SettingsCategory } from './screens/SettingsScreen';
 import { WorkoutIntroScreen } from './screens/WorkoutIntroScreen';
 import type { SessionAdaptation } from './utils/gymAdapt';
 import type { CardioActivityType } from './data/types';
-import { ObjectivesScreen } from './screens/ObjectivesScreen';
-import { HistoryScreen } from './screens/HistoryScreen';
-import { CardioScreen } from './screens/CardioScreen';
-import { ActivityScreen } from './screens/ActivityScreen';
-import { ExercicesScreen } from './screens/ExercicesScreen';
-import { CatalogueScreen } from './screens/CatalogueScreen';
-import { PoidsScreen } from './screens/PoidsScreen';
-import { CoachScreen } from './screens/CoachScreen';
-import { ProfilScreen } from './screens/ProfilScreen';
-import { AuthScreen } from './screens/AuthScreen';
 import { NavBar } from './components/NavBar';
 import { TopNav } from './components/TopNav';
 import type { NavView } from './components/NavBar';
@@ -41,17 +30,54 @@ import { ICON_SHAPE_RADIUS } from './data/iconPrefs';
 import { revealTheme } from './utils/themeReveal';
 import { transitionTo } from './utils/viewTransition';
 import { DotEngine } from './components/DotEngine';
+import { buildSplashStory } from './utils/splashStory';
+
+// Écrans chargés à la demande : l'accueil et la séance (ce qu'on ouvre à la
+// salle) restent dans le fichier principal, le reste n'est téléchargé et lu
+// qu'au premier besoin, pour que l'appli s'ouvre plus vite.
+// Le service worker ne met en cache que ce qui a déjà été demandé : on
+// précharge donc ces écrans en tâche de fond juste après l'ouverture (voir
+// l'effet plus bas), sinon un écran jamais ouvert depuis la dernière mise à
+// jour serait introuvable sans réseau.
+const SCREEN_LOADERS = {
+  DashboardScreen: () => import('./screens/DashboardScreen').then((m) => ({ default: m.DashboardScreen })),
+  ObjectivesScreen: () => import('./screens/ObjectivesScreen').then((m) => ({ default: m.ObjectivesScreen })),
+  HistoryScreen: () => import('./screens/HistoryScreen').then((m) => ({ default: m.HistoryScreen })),
+  CardioScreen: () => import('./screens/CardioScreen').then((m) => ({ default: m.CardioScreen })),
+  ActivityScreen: () => import('./screens/ActivityScreen').then((m) => ({ default: m.ActivityScreen })),
+  ExercicesScreen: () => import('./screens/ExercicesScreen').then((m) => ({ default: m.ExercicesScreen })),
+  CatalogueScreen: () => import('./screens/CatalogueScreen').then((m) => ({ default: m.CatalogueScreen })),
+  PoidsScreen: () => import('./screens/PoidsScreen').then((m) => ({ default: m.PoidsScreen })),
+  CoachScreen: () => import('./screens/CoachScreen').then((m) => ({ default: m.CoachScreen })),
+  ProfilScreen: () => import('./screens/ProfilScreen').then((m) => ({ default: m.ProfilScreen })),
+  AuthScreen: () => import('./screens/AuthScreen').then((m) => ({ default: m.AuthScreen })),
+  SettingsScreen: () => import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen })),
+};
+const DashboardScreen = lazy(SCREEN_LOADERS.DashboardScreen);
+const ObjectivesScreen = lazy(SCREEN_LOADERS.ObjectivesScreen);
+const HistoryScreen = lazy(SCREEN_LOADERS.HistoryScreen);
+const CardioScreen = lazy(SCREEN_LOADERS.CardioScreen);
+const ActivityScreen = lazy(SCREEN_LOADERS.ActivityScreen);
+const ExercicesScreen = lazy(SCREEN_LOADERS.ExercicesScreen);
+const CatalogueScreen = lazy(SCREEN_LOADERS.CatalogueScreen);
+const PoidsScreen = lazy(SCREEN_LOADERS.PoidsScreen);
+const CoachScreen = lazy(SCREEN_LOADERS.CoachScreen);
+const ProfilScreen = lazy(SCREEN_LOADERS.ProfilScreen);
+const AuthScreen = lazy(SCREEN_LOADERS.AuthScreen);
+const SettingsScreen = lazy(SCREEN_LOADERS.SettingsScreen);
 
 type View =
 | 'home' | 'intro' | 'session' | 'dashboard' | 'settings' | 'objectifs' | 'historique'
 | 'cardio' | 'activite' | 'exercices' | 'catalogue' | 'poids' | 'coach' | 'profil' | 'auth';
 
-// Durée d'affichage du splash "PPL" au démarrage, avant le fondu de sortie
-// (voir .splash-fade dans index.css). Volontairement court pour ne pas
-// ralentir l'ouverture de l'appli à chaque fois.
 const NEWS_SEEN_KEY = 'ppl-news-seen';
 const INTRO_SEEN_KEY = 'ppl-intro-seen';
+// Durée d'affichage de l'écran de démarrage avant le fondu de sortie (voir
+// .splash-fade dans index.css). Sans carte, l'animation de la barre suffit ;
+// avec une carte (souvenir de séance, conseil), on laisse le temps de la lire.
+// Toucher le bas de l'écran passe tout de suite, ouvrir la carte le retient.
 const SPLASH_VISIBLE_MS = 2900;
+const SPLASH_WITH_STORY_MS = 5600;
 const SPLASH_FADE_MS = 450;
 
 // Lien « mot de passe oublié » reçu par e-mail : Supabase y ajoute type=recovery.
@@ -81,6 +107,7 @@ const session = useWorkoutStore((s) => s.session);
 const themeMode = useWorkoutStore((s) => s.themeMode);
 const setThemeMode = useWorkoutStore((s) => s.setThemeMode);
 const accentTheme = useWorkoutStore((s) => s.accentTheme);
+const reduceMotion = useWorkoutStore((s) => s.reduceMotion);
 const customAccentColor = useWorkoutStore((s) => s.customAccentColor);
 const amoledMode = useWorkoutStore((s) => s.amoledMode);
 const fontScale = useWorkoutStore((s) => s.fontScale);
@@ -135,6 +162,16 @@ const t = setTimeout(() => { void maybeAutoBackup(); }, 8000);
 return () => clearTimeout(t);
 }, []);
 
+// Précharge les écrans chargés à la demande une fois le splash passé, pour
+// qu'ils soient en cache même hors ligne (voir SCREEN_LOADERS). Un échec
+// (pas de réseau) n'est pas grave : on réessaiera à la prochaine ouverture.
+useEffect(() => {
+const t = setTimeout(() => {
+Object.values(SCREEN_LOADERS).forEach((load) => { load().catch(() => {}); });
+}, SPLASH_VISIBLE_MS + 1500);
+return () => clearTimeout(t);
+}, []);
+
 useEffect(() => {
 const code = readInviteCodeFromUrl();
 if (!code) return;
@@ -149,11 +186,25 @@ setView('settings');
 const [splashVisible, setSplashVisible] = useState(true);
 const [splashFading, setSplashFading] = useState(false);
 const dailyBrief = useDailyBrief(hasCompletedOnboarding);
-useEffect(() => {
-const fadeTimer = setTimeout(() => setSplashFading(true), SPLASH_VISIBLE_MS);
-const hideTimer = setTimeout(() => setSplashVisible(false), SPLASH_VISIBLE_MS + SPLASH_FADE_MS);
-return () => { clearTimeout(fadeTimer); clearTimeout(hideTimer); };
+// Carte du démarrage, tirée une seule fois à l'ouverture (pas à chaque rendu).
+// Pas de carte pour un tout nouvel utilisateur : le quiz l'attend.
+const [splashStory] = useState(() => {
+const st = useWorkoutStore.getState();
+return st.hasCompletedOnboarding ? buildSplashStory(st.history, st.weightUnit) : null;
+});
+const splashTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+const clearSplashTimers = () => { splashTimers.current.forEach(clearTimeout); splashTimers.current = []; };
+const dismissSplash = useCallback((delay = 0) => {
+clearSplashTimers();
+splashTimers.current.push(
+setTimeout(() => setSplashFading(true), delay),
+setTimeout(() => setSplashVisible(false), delay + SPLASH_FADE_MS),
+);
 }, []);
+useEffect(() => {
+dismissSplash(splashStory ? SPLASH_WITH_STORY_MS : SPLASH_VISIBLE_MS);
+return clearSplashTimers;
+}, [dismissSplash, splashStory]);
 
 // Nouveautés : après le splash, une seule fois par mise à jour. Un tout
 // nouvel utilisateur (quiz pas encore fait) n'a rien à « rattraper » : on
@@ -223,6 +274,12 @@ document.documentElement.setAttribute('data-amoled', amoledMode ? 'on' : 'off');
 useEffect(() => {
 document.documentElement.setAttribute('data-font-scale', fontScale);
 }, [fontScale]);
+
+// Animations réduites (Réglages → Apparence → Effets) : lu par la règle CSS
+// [data-motion="reduce"] et par utils/motion.ts.
+useEffect(() => {
+document.documentElement.setAttribute('data-motion', reduceMotion ? 'reduce' : 'full');
+}, [reduceMotion]);
 
 useEffect(() => {
 document.documentElement.style.setProperty('--icon-radius', ICON_SHAPE_RADIUS[iconShape]);
@@ -395,7 +452,7 @@ return (
 <>
 <DotEngine />
 <div key={view} className={transitionClass} style={{ height: '100%', paddingTop: topNavVariant ? 58 : undefined }}>
-{screen}
+<Suspense fallback={null}>{screen}</Suspense>
 </div>
 {topNavVariant && (
 <TopNav
@@ -417,8 +474,16 @@ hasSessionInProgress={!!session && !session.isComplete}
 {summaryOpen && (
 <DailySummarySheet firstName={trainingProfile?.firstName} state={dailyBrief} onClose={() => setSummaryOpen(false)} />
 )}
-{splashVisible && <SplashScreen fadingOut={splashFading} firstName={trainingProfile?.firstName} />}
-{!quizOpen && !introSeen && (
+{splashVisible && (
+<SplashScreen
+fadingOut={splashFading}
+firstName={trainingProfile?.firstName}
+story={splashStory}
+onExpand={clearSplashTimers}
+onSkip={() => dismissSplash(0)}
+/>
+)}
+{!splashVisible && !quizOpen && !introSeen && (
 <OnboardingIntro start={!splashVisible} replay={hasCompletedOnboarding} onDone={closeIntro} />
 )}
 {(!hasCompletedOnboarding || quizOpen) && (

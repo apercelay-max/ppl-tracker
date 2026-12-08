@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import { prefersReducedMotion } from './motion';
 
 interface ViewTransitionLike {
   ready?: Promise<void>;
@@ -21,7 +22,7 @@ interface ViewTransitionLike {
 // le changement nous-mêmes ; `applied` garantit qu'il n'a lieu qu'une fois.
 export function transitionTo(update: () => void): void {
   const start = (document as unknown as { startViewTransition?: (cb: () => void) => ViewTransitionLike }).startViewTransition;
-  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = prefersReducedMotion();
   if (!start || reduced) { update(); return; }
 
   let applied = false;

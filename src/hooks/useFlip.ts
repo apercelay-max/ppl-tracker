@@ -1,4 +1,5 @@
 import { RefObject, useLayoutEffect, useRef } from 'react';
+import { prefersReducedMotion } from '../utils/motion';
 
 // Fait glisser les éléments d'une liste vers leur nouvelle place quand l'ordre
 // change, au lieu de les téléporter. Technique « FLIP » :
@@ -21,7 +22,7 @@ export function useFlip(containerRef: RefObject<HTMLElement>, signature: string)
     const root = containerRef.current;
     if (!root) return;
     const origin = root.getBoundingClientRect();
-    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const reduced = prefersReducedMotion();
     const orderChanged = signature !== lastSignature.current;
     lastSignature.current = signature;
 

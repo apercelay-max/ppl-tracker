@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import type { DotAnimation, DotDensity, DotSize } from '../store/workoutStore';
 import { layoutText } from '../data/dotFont';
+import { prefersReducedMotion } from '../utils/motion';
 
 // Moteur du style « Points » : il repère les gros textes de l'écran et les redessine en
 // petits points lumineux, SANS toucher à la mise en page.
@@ -85,7 +86,7 @@ function effect(anim: DotAnimation, T: number, gx: number, gy: number, id: numbe
 function startEngine(): () => void {
   const root = document.getElementById('root');
   if (!root) return () => {};
-  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = prefersReducedMotion();
   const dpr = Math.min(3, window.devicePixelRatio || 2);
   const T0 = performance.now();
 
