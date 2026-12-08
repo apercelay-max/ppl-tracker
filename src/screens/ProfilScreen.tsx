@@ -1,12 +1,14 @@
 import React from 'react';
 import { BadgeMedallion } from '../components/BadgeMedallion';
-import { IconArrowLeft, IconTrophy, IconUser } from '../components/Icons';
+import { IconArrowLeft, IconFlame, IconPause, IconPlay, IconTrophy, IconUser } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getAllExercises, getMaxWeightEver, computeTonnage, bucketByWeek, countPersonalRecords } from '../utils/training';
 import { BADGE_CATEGORIES, computeBadgeProgress } from '../data/badges';
 import { MESOCYCLE_WEEKS } from '../data/workouts';
 import { useScreenClass } from '../hooks/useScreenClass';
+import { StreakDetails, plural, useStreak } from '../components/StreakPill';
+import { computeStreak, STREAK_REST_DAY_CHOICES } from '../utils/streak';
 
 interface ProfilScreenProps { onBack: () => void; }
 
@@ -24,6 +26,23 @@ const screenClass = useScreenClass();
   const bestWeekStreak = useWorkoutStore((s) => s.bestWeekStreak);
   const bodyWeightHistory = useWorkoutStore((s) => s.bodyWeightHistory);
   const cardioHistory = useWorkoutStore((s) => s.cardioHistory);
+
+  // Série de séances (voir utils/streak.ts) et ses réglages.
+  const streak = useStreak();
+  const streakPillEnabled = useWorkoutStore((s) => s.streakPillEnabled);
+  const setStreakPillEnabled = useWorkoutStore((s) => s.setStreakPillEnabled);
+  const streakRestDays = useWorkoutStore((s) => s.streakRestDays);
+  const setStreakRestDays = useWorkoutStore((s) => s.setStreakRestDays);
+  const streakPauses = useWorkoutStore((s) => s.streakPauses);
+  const startStreakPause = useWorkoutStore((s) => s.startStreakPause);
+  const endStreakPause = useWorkoutStore((s) => s.endStreakPause);
+  const streakPaused = streak.pausedSince !== null;
+  // Changer les jours de repos recalcule toute la série (elle est rejouée depuis
+  // l'historique) : chaque choix montre donc la série qu'il donnerait.
+  const restPreview = React.useMemo(
+    () => STREAK_REST_DAY_CHOICES.map((n) => ({ n, count: computeStreak(history, weeklySessionGoal, { restDays: n, pauses: streakPauses }).count })),
+    [history, weeklySessionGoal, streakPauses],
+  );
 
   const totalSessions = history.length;
   const totalTonnage = history.reduce((sum, e) => sum + (e.tonnage ?? computeTonnage(e.exerciseProgress)), 0);
@@ -86,6 +105,71 @@ const screenClass = useScreenClass();
           </div>
         </div>
 
+        {/* Série de séances : le même détail que la fiche de l'accueil, et ses réglages. */}
+        <p style={{ ...sectionLabel, marginTop: 0 }}>TA SÉRIE</p>
+        <div data-tilt className="streak-card" style={{ marginBottom: 12 }}>
+          <StreakDetails info={streak} goal={weeklySessionGoal} />
+          <div className="streak-settings">
+            <div className="streak-setting-row">
+              <div style={{ flex: 1 }}>
+                <p className="streak-setting-title">Flamme sur l'accueil</p>
+                <p className="streak-setting-sub">La pastille à côté de la date.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={streakPillEnabled}
+                aria-label="Flamme sur l'accueil"
+                onClick={() => setStreakPillEnabled(!streakPillEnabled)}
+                data-switch data-on={String(streakPillEnabled)}
+                style={{
+                  ...switchTrack,
+                  background: streakPillEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
+                  justifyContent: streakPillEnabled ? 'flex-end' : 'flex-start',
+                }}
+              >
+                <span style={switchThumb} />
+              </button>
+            </div>
+
+            <div>
+              <p className="streak-setting-title">Jours de repos permis</p>
+              <p className="streak-setting-sub">D'affilée, avant qu'un gel parte. Sous chaque choix : ta série avec cette règle.</p>
+              <div className="streak-seg" role="radiogroup" aria-label="Jours de repos permis">
+                {restPreview.map(({ n, count }) => (
+                  <button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={streakRestDays === n}
+                    className={streakRestDays === n ? 'on' : ''}
+                    onClick={() => setStreakRestDays(n)}
+                  >
+                    {plural(n, 'jour')}
+                    <small><IconFlame size={11} />{count}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="streak-setting-title">Pause vacances / blessure</p>
+              <p className="streak-setting-sub">
+                {streakPaused
+                  ? 'En pause : ces jours ne comptent pas. Une séance relance aussi la série.'
+                  : 'Les jours de pause ne comptent pas comme du repos : aucun gel perdu, série intacte.'}
+              </p>
+              <button
+                type="button"
+                className={`streak-pause-btn${streakPaused ? ' is-resume' : ''}`}
+                onClick={streakPaused ? endStreakPause : startStreakPause}
+              >
+                {streakPaused ? <><IconPlay size={15} />Relancer la série</> : <><IconPause size={15} />Mettre en pause</>}
+              </button>
+            </div>
+          </div>
+        </div>
+
         {totalSessions === 0 ? (
           <div style={card}>
             <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '18px', textAlign: 'center' }}>
@@ -109,7 +193,8 @@ const screenClass = useScreenClass();
               </div>
             </div>
 
-            <p style={sectionLabel}>SÉRIE EN COURS</p>
+            {/* Rebaptisée : « Ta série », plus haut, compte les séances ; celle-ci, les semaines (badge Régularité). */}
+            <p style={sectionLabel}>SEMAINES À L'OBJECTIF</p>
             <div style={card}>
               <p style={{ color: 'var(--text-secondary)', fontSize: 16, fontWeight: 800 }}>
                 {weekStreak} semaine{weekStreak > 1 ? 's' : ''} d'affilée
@@ -219,3 +304,15 @@ const statBlock: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
 };
 const statLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 8, fontWeight: 700, letterSpacing: 1, textAlign: 'center' };
+// Même interrupteur que dans Réglages (le glissement de la pastille vient de
+// button[data-switch] dans index.css).
+const switchTrack: React.CSSProperties = {
+  width: 44, height: 26, borderRadius: 13, padding: 3,
+  border: '1px solid var(--border-strong)', boxSizing: 'border-box',
+  display: 'flex', alignItems: 'center', flexShrink: 0, cursor: 'pointer',
+  transition: 'background 0.2s',
+};
+const switchThumb: React.CSSProperties = {
+  width: 20, height: 20, borderRadius: '50%', background: '#fff',
+  boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+};

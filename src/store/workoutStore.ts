@@ -9,6 +9,7 @@ import { Program } from '../data/programs';
 import { bucketByWeek, computeTonnage } from '../utils/training';
 import { getNextStep, setDoneIn, protectedSupersetGroupIds, isCuttable } from '../utils/supersets';
 import type { TrainingProfile } from '../utils/onboardingQuiz';
+import { closeEndedPauses, STREAK_DEFAULT_REST_DAYS, STREAK_REST_DAY_CHOICES, type StreakPause } from '../utils/streak';
 
 const notifSupported = typeof Notification !== 'undefined';
 let notifTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -170,6 +171,7 @@ if (!document.hidden && wakeLockSentinel === null && useWorkoutStore.getState().
 }
 
 export interface HomeSectionsVisible {
+aiCoach: boolean;
 coach: boolean;
 cycle: boolean;
 nutrition: boolean;
@@ -187,11 +189,11 @@ plateau: boolean;
 }
 
 export type HomeSectionKey =
-| 'coach' | 'cycle' | 'seances' | 'nutrition' | 'supersetRule' | 'muscleAlert' | 'cardio' | 'weeklyGoal' | 'nextSession'
+| 'aiCoach' | 'coach' | 'cycle' | 'seances' | 'nutrition' | 'supersetRule' | 'muscleAlert' | 'cardio' | 'weeklyGoal' | 'nextSession'
 | 'lastSession' | 'weeklyStats' | 'bodyWeight' | 'personalRecord' | 'exerciseProgress' | 'plateau';
 
 const DEFAULT_HOME_ORDER: HomeSectionKey[] = [
-'coach', 'nextSession', 'lastSession', 'weeklyStats', 'cycle', 'weeklyGoal', 'seances', 'muscleAlert', 'cardio', 'nutrition', 'supersetRule',
+'coach', 'nextSession', 'aiCoach', 'lastSession', 'weeklyStats', 'cycle', 'weeklyGoal', 'seances', 'muscleAlert', 'cardio', 'nutrition', 'supersetRule',
 'bodyWeight', 'personalRecord', 'exerciseProgress', 'plateau',
 ];
 
@@ -209,7 +211,7 @@ const DEFAULT_HOME_ORDER: HomeSectionKey[] = [
 // chaque ouverture. Le coach ne coûte rien les premiers jours : il s'efface
 // déjà tout seul tant qu'aucune séance n'est terminée.
 const DEFAULT_HOME_ESSENTIALS: Record<HomeSectionKey, boolean> = {
-coach: true, nextSession: true, weeklyGoal: true,
+aiCoach: true, coach: true, nextSession: true, weeklyGoal: true,
 cycle: false, seances: false, lastSession: false, weeklyStats: false,
 nutrition: false, supersetRule: false, muscleAlert: false, cardio: false,
 bodyWeight: false, personalRecord: false, exerciseProgress: false, plateau: false,
@@ -237,12 +239,14 @@ autre: { label: 'Autre', icon: 'other' },
 // individuellement dans les Réglages — "settings" reste toujours affiché (voir
 // NavBar.tsx) pour ne jamais bloquer l'accès aux réglages.
 export const NAV_TAB_ORDER: NavTabKey[] = [
-'home', 'objectifs', 'historique', 'cardio', 'exercices', 'catalogue', 'poids', 'dashboard', 'profil', 'tableur', 'settings',
+'home', 'objectifs', 'historique', 'cardio', 'exercices', 'catalogue', 'poids', 'dashboard', 'profil', 'settings',
 ];
 
+// L'onglet « tableur » a été retiré (nov. 2026). Une sauvegarde plus ancienne peut encore
+// contenir cette clé : le merge plus bas la garde telle quelle, elle n'est plus lue nulle part.
 const DEFAULT_NAV_TABS_ENABLED: Record<NavTabKey, boolean> = {
 home: true, objectifs: true, historique: true, cardio: true,
-exercices: true, catalogue: true, poids: true, dashboard: true, coach: true, profil: true, tableur: true, settings: true,
+exercices: true, catalogue: true, poids: true, dashboard: true, coach: true, profil: true, settings: true,
 };
 
 // Parmi les onglets activés, ceux qui restent épinglés directement dans la
@@ -255,7 +259,7 @@ const DEFAULT_NAV_TABS_PINNED: Record<NavTabKey, boolean> = {
 // écran de 375 px. Le reste est dans le menu « Plus », à épingler dans
 // Réglages si voulu. Les sauvegardes existantes gardent leur répartition.
 home: true, historique: true, dashboard: true, settings: true,
-objectifs: false, cardio: false, exercices: false, catalogue: false, poids: false, profil: false, coach: false, tableur: false,
+objectifs: false, cardio: false, exercices: false, catalogue: false, poids: false, profil: false, coach: false,
 };
 
 // Matériel de la salle — sert au calcul des disques (« 2×10 + 2,5 par côté »)
@@ -381,6 +385,14 @@ voiceVerbosity: VoiceVerbosity;
 totalSessionsCompleted: number;
 totalCardioSessions: number;
 bestWeekStreak: number;
+// ─── Série de séances (flamme de l'accueil, voir utils/streak.ts) ────────
+// La série elle-même est recalculée depuis l'historique : seuls ses réglages
+// sont enregistrés (et synchronisés). Les pauses finies sont gardées, car la
+// série est rejouée depuis le début : oublier une pause ferait réapparaître le
+// trou des vacances et casserait la série après coup.
+streakPillEnabled: boolean;
+streakRestDays: number;
+streakPauses: StreakPause[];
 hapticsEnabled: boolean;
 // « Animations réduites » (Réglages → Effets) : coupe les mouvements
 // décoratifs, comme le réglage Accessibilité du téléphone (voir utils/motion.ts).
@@ -504,6 +516,10 @@ importHistory: (program: Program, entries: HistoryEntry[]) => { added: number; d
 upsertCustomProgram: (program: Program) => void;
 removeCustomProgram: (id: string) => void;
 setBadgesEnabled: (enabled: boolean) => void;
+setStreakPillEnabled: (enabled: boolean) => void;
+setStreakRestDays: (days: number) => void;
+startStreakPause: () => void;
+endStreakPause: () => void;
 setVoiceCoachEnabled: (enabled: boolean) => void;
 setVoiceRate: (rate: number) => void;
 setVoiceVerbosity: (v: VoiceVerbosity) => void;
@@ -579,6 +595,9 @@ homeSections: {
 // séance. Il ne s'affiche de toute façon qu'une fois une séance
 // terminée — avant, il n'a rien à dire.
 coach: true,
+// Le coach IA (résumé du jour) : même logique, il ne s'affiche qu'une fois
+// qu'il y a un historique à commenter.
+aiCoach: true,
 cycle: true, nutrition: true, supersetRule: true, muscleAlert: true, cardio: true, weeklyGoal: true, nextSession: true,
 // Les 2 widgets demandés en priorité (séance précédente, stats de la
 // semaine) sont visibles par défaut. Les 3 autres (poids du corps,
@@ -635,6 +654,9 @@ voiceVerbosity: 'court',
 totalSessionsCompleted: 0,
 totalCardioSessions: 0,
 bestWeekStreak: 0,
+streakPillEnabled: true,
+streakRestDays: STREAK_DEFAULT_REST_DAYS,
+streakPauses: [],
 hapticsEnabled: true,
 reduceMotion: false,
 ultraAnimationsEnabled: false,
@@ -1383,6 +1405,20 @@ activeProgramId: state.activeProgramId === id ? 'strict-v10' : state.activeProgr
 },
 
 setBadgesEnabled: (enabled) => set({ badgesEnabled: enabled }),
+setStreakPillEnabled: (enabled) => set({ streakPillEnabled: enabled }),
+setStreakRestDays: (days) => set({ streakRestDays: Math.min(3, Math.max(1, Math.round(days))) }),
+// Une seule pause ouverte à la fois : on ferme d'abord celles qu'une séance a
+// déjà terminées (s'entraîner, c'est revenir), et on n'en empile pas une
+// deuxième par-dessus une pause en cours.
+startStreakPause: () => set((state) => {
+const pauses = closeEndedPauses(state.streakPauses, state.history);
+if (pauses.some((p) => p.to === null)) return { streakPauses: pauses };
+// 100 pauses gardées, soit des années de vacances : la liste ne grossit pas sans fin.
+return { streakPauses: [...pauses, { from: Date.now(), to: null }].slice(-100) };
+}),
+endStreakPause: () => set((state) => ({
+streakPauses: closeEndedPauses(state.streakPauses, state.history).map((p) => (p.to === null ? { ...p, to: Date.now() } : p)),
+})),
 setVoiceCoachEnabled: (enabled) => set({ voiceCoachEnabled: enabled }),
 setVoiceRate: (rate) => set({ voiceRate: rate }),
 setVoiceVerbosity: (v) => set({ voiceVerbosity: v }),
@@ -1478,6 +1514,9 @@ voiceVerbosity: state.voiceVerbosity,
 totalSessionsCompleted: state.totalSessionsCompleted,
 totalCardioSessions: state.totalCardioSessions,
 bestWeekStreak: state.bestWeekStreak,
+streakPillEnabled: state.streakPillEnabled,
+streakRestDays: state.streakRestDays,
+streakPauses: state.streakPauses,
 hapticsEnabled: state.hapticsEnabled,
 reduceMotion: state.reduceMotion,
 ultraAnimationsEnabled: state.ultraAnimationsEnabled,
@@ -1527,8 +1566,17 @@ merged.homeEssentials = { ...current.homeEssentials, ...(p.homeEssentials ?? {})
 // d'une autre version, cloud) faisait planter l'accueil (HOME_SECTION_META[key] undefined).
 const savedOrder = (p.homeSectionOrder ?? current.homeSectionOrder)
 .filter((k, i, a) => current.homeSectionOrder.includes(k) && a.indexOf(k) === i);
-const missingKeys = current.homeSectionOrder.filter((k) => !savedOrder.includes(k));
-merged.homeSectionOrder = [...savedOrder, ...missingKeys];
+// Une carte ajoutée après coup se glisse à sa place d'origine (juste après la carte qui la
+// précède dans l'ordre par défaut) au lieu de finir tout en bas : sinon une carte pensée pour
+// la tête de l'accueil resterait cachée sous les autres sur tous les téléphones qui ont déjà
+// une sauvegarde.
+const order = [...savedOrder];
+current.homeSectionOrder.forEach((key, idx) => {
+if (order.includes(key)) return;
+const before = current.homeSectionOrder.slice(0, idx).reverse().find((k) => order.includes(k));
+order.splice(before ? order.indexOf(before) + 1 : 0, 0, key);
+});
+merged.homeSectionOrder = order;
 // Même logique pour les onglets de la nav bar : un nouvel onglet
 // ajouté plus tard (ex: Profil) doit apparaître actif par défaut
 // pour les téléphones qui ont déjà une sauvegarde, pas disparaître.
@@ -1589,6 +1637,15 @@ const baseGoal = p.weeklySessionGoal ?? current.weeklySessionGoal;
 merged.totalSessionsCompleted = p.totalSessionsCompleted ?? baseHistory.length;
 merged.totalCardioSessions = p.totalCardioSessions ?? baseCardio.length;
 merged.bestWeekStreak = p.bestWeekStreak ?? computeCurrentWeekStreak(baseHistory, baseGoal);
+// Série de séances (30 nov 2026) : réglages absents des anciennes sauvegardes.
+// Les valeurs sont vérifiées, car elles peuvent arriver du cloud.
+merged.streakPillEnabled = p.streakPillEnabled ?? true;
+merged.streakRestDays = typeof p.streakRestDays === 'number' && (STREAK_REST_DAY_CHOICES as readonly number[]).includes(p.streakRestDays)
+? p.streakRestDays
+: STREAK_DEFAULT_REST_DAYS;
+merged.streakPauses = Array.isArray(p.streakPauses)
+? p.streakPauses.filter((x) => !!x && typeof x.from === 'number' && (x.to === null || typeof x.to === 'number'))
+: [];
 // Vibrations — activées par défaut, comme le reste des retours
 // sensoriels (bip, wake lock).
 merged.hapticsEnabled = p.hapticsEnabled ?? true;

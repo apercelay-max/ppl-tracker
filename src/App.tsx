@@ -50,7 +50,6 @@ const SCREEN_LOADERS = {
   PoidsScreen: () => import('./screens/PoidsScreen').then((m) => ({ default: m.PoidsScreen })),
   CoachScreen: () => import('./screens/CoachScreen').then((m) => ({ default: m.CoachScreen })),
   ProfilScreen: () => import('./screens/ProfilScreen').then((m) => ({ default: m.ProfilScreen })),
-  TableurScreen: () => import('./screens/TableurScreen').then((m) => ({ default: m.TableurScreen })),
   AuthScreen: () => import('./screens/AuthScreen').then((m) => ({ default: m.AuthScreen })),
   SettingsScreen: () => import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen })),
 };
@@ -64,13 +63,12 @@ const CatalogueScreen = lazy(SCREEN_LOADERS.CatalogueScreen);
 const PoidsScreen = lazy(SCREEN_LOADERS.PoidsScreen);
 const CoachScreen = lazy(SCREEN_LOADERS.CoachScreen);
 const ProfilScreen = lazy(SCREEN_LOADERS.ProfilScreen);
-const TableurScreen = lazy(SCREEN_LOADERS.TableurScreen);
 const AuthScreen = lazy(SCREEN_LOADERS.AuthScreen);
 const SettingsScreen = lazy(SCREEN_LOADERS.SettingsScreen);
 
 type View =
 | 'home' | 'intro' | 'session' | 'dashboard' | 'settings' | 'objectifs' | 'historique'
-| 'cardio' | 'activite' | 'exercices' | 'catalogue' | 'poids' | 'coach' | 'profil' | 'tableur' | 'auth';
+| 'cardio' | 'activite' | 'exercices' | 'catalogue' | 'poids' | 'coach' | 'profil' | 'auth';
 
 const NEWS_SEEN_KEY = 'ppl-news-seen';
 const INTRO_SEEN_KEY = 'ppl-intro-seen';
@@ -139,8 +137,8 @@ const closeIntro = () => {
 try { localStorage.setItem(INTRO_SEEN_KEY, '1'); } catch { /* ignoré */ }
 setIntroSeen(true);
 };
-// Résumé du jour (Gemini) : préparé en arrière-plan dès l'ouverture, affiché
-// en touchant le prénom sur l'accueil.
+// Résumé du jour (écrit par l'IA) : préparé en arrière-plan dès l'ouverture, affiché
+// en touchant le « Bonjour <prénom> » (et sa grosse flèche) ou la carte Coach IA de l'accueil.
 const [summaryOpen, setSummaryOpen] = useState(false);
 
 // Synchro cloud (Supabase) — se met en route toute seule dès qu'un
@@ -407,8 +405,6 @@ screen = <PoidsScreen onBack={handleBack} />;
 screen = <CoachScreen onBack={handleBack} />;
 } else if (view === 'profil') {
 screen = <ProfilScreen onBack={handleBack} />;
-} else if (view === 'tableur') {
-screen = <TableurScreen onBack={handleBack} />;
 } else if (view === 'auth') {
 screen = <AuthScreen onBack={handleBackFromAccount} initialMode={recoveryPending ? 'reset' : undefined} />;
 } else if (view === 'settings') {
@@ -426,13 +422,13 @@ lastSyncedAt={sync.lastSyncedAt}
 {
   // Réglages → Personnalisation → Style de l'interface.
   const Home = uiStyle === 'classique' ? HomeScreenClassic : HomeScreen;
-  screen = <Home onOpenSummary={() => setSummaryOpen(true)} onSelectDay={handleSelectDay} onOpenDashboard={handleOpenDashboard} onOpenSettings={() => handleOpenSettings()} onOpenSettingsCategory={handleOpenSettings} />;
+  screen = <Home onOpenSummary={() => setSummaryOpen(true)} onSelectDay={handleSelectDay} onOpenDashboard={handleOpenDashboard} onOpenSettings={() => handleOpenSettings()} onOpenSettingsCategory={handleOpenSettings} dailyBrief={dailyBrief} onOpenCoach={() => handleNavigate('coach')} />;
 }
 }
 
 // La barre ne s'affiche jamais pendant une séance (intro/session) — même
 // activée dans les Réglages, elle distrairait pendant l'entraînement.
-const NAV_VIEWS: View[] = ['home', 'objectifs', 'historique', 'cardio', 'exercices', 'catalogue', 'poids', 'dashboard', 'coach', 'profil', 'tableur', 'settings'];
+const NAV_VIEWS: View[] = ['home', 'objectifs', 'historique', 'cardio', 'exercices', 'catalogue', 'poids', 'dashboard', 'coach', 'profil', 'settings'];
 const showNavBar = navBarEnabled && NAV_VIEWS.includes(view);
 const activeNavTab: NavView = (NAV_VIEWS.includes(view) ? view : 'home') as NavView;
 // Barre du haut (Ruban / Sommaire) : elle remplace la capsule du bas. Les écrans se
