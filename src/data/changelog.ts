@@ -14,6 +14,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-19-annuler-repos',
+    title: 'Série validée par erreur ? Annule le repos',
+    items: [
+      'Pendant le repos, le bouton « Annuler le repos » arrête le minuteur et rouvre la série que tu viens de valider : tu peux la refaire ou corriger le poids et les reps.',
+      'Ça marche aussi après la toute dernière série, depuis l’écran « Retour au calme ».',
+    ],
+  },
+  {
     id: '2026-11-30-serie-seances',
     title: 'Ta série de séances, en haut de l’accueil',
     items: [
