@@ -14,6 +14,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-19-barre-pixels',
+    title: 'Plus de place pour tes séries',
+    items: [
+      'Pendant la séance, la barre du haut se change en pixels et disparaît quand tu ne touches pas l’écran pendant 4 secondes.',
+      'Touche l’écran n’importe où : elle revient aussitôt.',
+    ],
+  },
+  {
     id: '2026-12-19-annuler-repos',
     title: 'Série validée par erreur ? Annule le repos',
     items: [

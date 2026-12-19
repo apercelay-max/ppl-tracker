@@ -2430,3 +2430,22 @@ html[data-points="on"] .pr-svg {
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
+
+/* ─── En-tête de séance qui s'efface en pixels (PixelHeader.tsx) ────────── */
+.px-head { position: sticky; top: 0; z-index: 30; }
+/* Le fond est sur ::before, pas sur .px-head : un backdrop-filter posé sur le
+   parent enfermerait le voile plein écran du menu kg/lbs (position: fixed). */
+.px-head::before { content: ''; position: absolute; inset: 0; background: var(--h-bg); }
+/* Style classique : du verre, pour garder le halo de couleur derrière l'en-tête. */
+.screen-ambient .px-head::before { background: color-mix(in srgb, var(--bg-base) 55%, transparent); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
+.px-head-content { position: relative; }
+.px-head-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* L'heure et la batterie restent lisibles quand les séries passent dessous. */
+.px-head-safe { position: absolute; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); background: var(--bg-base); pointer-events: none; opacity: 0; }
+.session-v2 .px-head-safe { background: var(--h-bg); }
+/* Effacé ou en train de revenir : le doigt qui le réveille ne doit pas
+   actionner un bouton apparu juste dessous. */
+.px-head[data-state="cover"], .px-head[data-state="off"] { pointer-events: none; }
+/* opacity et non visibility : l'en-tête reste accessible à VoiceOver. */
+.px-head[data-state="off"]::before, .px-head[data-state="off"] .px-head-content { opacity: 0; }
+.px-head[data-state="off"] .px-head-safe { opacity: 1; }

@@ -31,6 +31,7 @@ import { SetEntry, Exercise, ExerciseProgress, HistoryEntry } from '../data/type
 import { InfoTip } from '../components/InfoTip';
 import { RecordMedal } from '../components/RecordMedal';
 import { RollNumber } from '../components/RollNumber';
+import { PixelHeader } from '../components/PixelHeader';
 
 interface SessionScreenProps { dayId: string; onBack: () => void; onOpenSettings: () => void; }
 
@@ -1072,6 +1073,11 @@ return (
 )}
 {sessionTab === 'exercise' && (
         <div className={isDeck ? 'deck-screen' : undefined} style={isWide ? mainArea : { display: 'contents' }}>
+{/* L'en-tête est dans la zone qui défile : les séries passent dessous, et il
+s'efface quand on ne touche plus l'écran (voir PixelHeader). Pas en vue iPad,
+où il porte la barre de repos et où rien ne défile. */}
+<div style={isDeck ? { display: 'contents' } : scrollArea}>
+<PixelHeader enabled={!isDeck} hold={showUnitMenu || stopSheetOpen}>
 {isNewStyle ? (
 <div className="sv2-header">
 <div className="sv2-header-row">
@@ -1256,9 +1262,9 @@ style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
 </div>
 </>
 )}
+</PixelHeader>
 
 {isDeck ? deckNode : (
-<div style={scrollArea}>
 <div style={{ maxWidth: 480, margin: '0 auto', padding: '16px 16px 80px' }}>
 {sessionBanners}
 {groupedExercises.map((item) => {
@@ -1333,8 +1339,8 @@ validateSignal={exIdx === currentExIdx ? shakeSignal : undefined}
 );
 })}
 </div>
-</div>
 )}
+</div>
 </div>
 
 )}
