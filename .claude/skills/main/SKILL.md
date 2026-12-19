@@ -1,13 +1,13 @@
 ---
-name: fonctionnalite-main
-description: Ajoute une fonctionnalité à PPL Tracker puis la vérifie, la commite et la pousse directement sur main (donc en production via Vercel), sans redemander. Ne se lance que si l'utilisateur tape /fonctionnalite-main suivi de sa demande.
+name: main
+description: Ajoute une fonctionnalité à PPL Tracker puis la vérifie, la commite et la pousse directement sur main (donc en production via Vercel), sans redemander. Ne se lance que si l'utilisateur tape /main suivi de sa demande.
 disable-model-invocation: true
 argument-hint: <la fonctionnalité à ajouter>
 ---
 
 # Ajouter une fonctionnalité et la publier sur main
 
-Taper `/fonctionnalite-main …` est l'accord de l'utilisateur pour commiter et pousser **directement sur `main`**
+Taper `/main …` est l'accord de l'utilisateur pour commiter et pousser **directement sur `main`**
 à la fin, sans repasser par une branche, une PR ni une question « je pousse ? » (voir `CLAUDE.md` : pousser sur
 `main` est permis quand l'utilisateur le demande). Cet accord vaut pour la fonctionnalité demandée dans ce
 message, pas pour la suite de la conversation.
