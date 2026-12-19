@@ -11,8 +11,9 @@ chaque ordinateur : tout ce qui doit être partagé va dans ce fichier.
 
 ## Travailler à deux sans se marcher dessus
 
-- **`main` est publié en production automatiquement** (Vercel) et n'est pas protégé : ne jamais y travailler
-  ni y pousser directement.
+- **`main` est publié en production automatiquement** (Vercel) et n'est pas protégé : ce qui y arrive est en
+  ligne dans la minute. Pousser directement sur `main` est permis quand l'utilisateur le demande ; avant,
+  `git pull`, puis `npx tsc --noEmit` et `npm run build` sans erreur. Sinon, branche et PR comme ci-dessous.
 - Début de session : `git switch main && git pull`, puis une branche par tâche (`feat/…`, `fix/…`, `chore/…`).
 - Fin de tâche : commit, `git push -u origin <branche>`, puis une PR (`gh pr create` ou l'interface GitHub).
   Vercel construit une version d'essai de chaque PR : son check doit être vert et la version d'essai testée
