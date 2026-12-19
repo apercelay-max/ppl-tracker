@@ -12,11 +12,13 @@ interface SessionRestBigProps {
   onAdd: () => void;
   isPaused: boolean;
   onTogglePause: () => void;
+  /** Coupe le repos et rouvre la série qui l'a déclenché (validée par erreur). */
+  onUndo?: () => void;
 }
 
 export const SessionRestBig: React.FC<SessionRestBigProps> = ({
   secondsLeft, formattedTime, progress, finished, nextLabel, nextNote, onSkip, onReduce, onAdd,
-  isPaused, onTogglePause,
+  isPaused, onTogglePause, onUndo,
 }) => {
   const usesBrand = !finished && progress > 0.5;
   const accentColor = finished ? '#4CAF50' : usesBrand ? 'var(--brand-1)' : progress > 0.25 ? '#FF9800' : '#e03030';
@@ -51,6 +53,11 @@ export const SessionRestBig: React.FC<SessionRestBigProps> = ({
           <button onClick={onAdd} style={sideBtn}>+30s</button>
         </div>
         <button onClick={onTogglePause} style={pauseBtnBig}>{isPaused ? '▶ Reprendre' : '⏸ Mettre en pause'}</button>
+        {onUndo && (
+          <button onClick={onUndo} style={undoBtnBig} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
+            ↶ Annuler le repos (rouvrir la série)
+          </button>
+        )}
       </div>
     </div>
   );
@@ -72,3 +79,4 @@ const skipBtnBig: React.CSSProperties = { flex: 1, height: 52, borderRadius: 14,
 const skipBtnBigReady: React.CSSProperties = { background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))', border: '1px solid transparent', color: '#fff' };
 
 const pauseBtnBig: React.CSSProperties = { width: '100%', marginTop: 10, background: 'var(--bg-elevated)', border: '1px dashed var(--border-strong)', borderRadius: 14, padding: '10px 12px', color: 'var(--text-muted)', fontSize: 13, fontWeight: 700, cursor: 'pointer' };
+const undoBtnBig: React.CSSProperties = { width: '100%', marginTop: 10, background: 'none', padding: '8px 12px', color: 'var(--text-muted)', fontSize: 13, fontWeight: 700, cursor: 'pointer' };

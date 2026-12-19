@@ -14,6 +14,8 @@ interface InlineRestBarProps {
   onAdd: () => void;
   isPaused: boolean;
   onTogglePause: () => void;
+  /** Coupe le repos et rouvre la série qui l'a déclenché (validée par erreur). */
+  onUndo?: () => void;
 }
 
 // Nombre de points de l'anneau du style Points.
@@ -24,7 +26,7 @@ const DOT_RING = 44;
 // du téléphone. Styles dans index.css (.sv2-rest…).
 export const InlineRestBar: React.FC<InlineRestBarProps> = ({
   secondsLeft, formattedTime, progress, finished, nextLabel, nextNote, onSkip, onReduce, onAdd,
-  isPaused, onTogglePause,
+  isPaused, onTogglePause, onUndo,
 }) => {
   // La barre se remplit à mesure que le repos avance (progress va de 1 à 0).
   const elapsedPct = Math.max(0, Math.min(100, (1 - progress) * 100));
@@ -89,6 +91,11 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
           <button className="sv2-rest-skip" onClick={onSkip} style={{ height: 46 }}>
             {finished ? 'Attaquer' : 'Passer'}
           </button>
+          {onUndo && (
+            <button className="sv2-rest-undo" onClick={onUndo} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
+              ↶ Annuler le repos
+            </button>
+          )}
         </div>
         {nextNote && <p className="sv2-rest-note" style={{ gridColumn: '1 / -1' }}>{nextNote}</p>}
       </div>
@@ -109,6 +116,11 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
       <button className="sv2-rest-skip" onClick={onSkip}>
         {finished ? 'Attaquer la série' : 'Passer le repos'}
       </button>
+      {onUndo && (
+          <button className="sv2-rest-undo" onClick={onUndo} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
+            ↶ Annuler le repos
+          </button>
+        )}
       {nextNote && <p className="sv2-rest-note">{nextNote}</p>}
     </div>
   );

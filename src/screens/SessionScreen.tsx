@@ -135,6 +135,16 @@ const [shakeSignal, setShakeSignal] = useState(0);
 const [shakeToast, setShakeToast] = useState(false);
 const shakeToastRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 useEffect(() => () => { if (shakeToastRef.current) clearTimeout(shakeToastRef.current); }, []);
+// Confirmation après « Annuler le repos » : sans elle, la série qui réapparaît
+// à l'écran pourrait passer pour un bug.
+const [undoToast, setUndoToast] = useState(false);
+const undoToastRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+useEffect(() => () => { if (undoToastRef.current) clearTimeout(undoToastRef.current); }, []);
+const flashUndoToast = useCallback(() => {
+setUndoToast(true);
+if (undoToastRef.current) clearTimeout(undoToastRef.current);
+undoToastRef.current = setTimeout(() => setUndoToast(false), 2200);
+}, []);
 // Bandeau "séance adaptée" repliable, ouvert au démarrage de la séance.
 const [adaptBannerOpen, setAdaptBannerOpen] = useState(false);
   const [sessionTab, setSessionTab] = useState<'exercise' | 'stats' | 'programme' | 'repos'>('exercise');
@@ -228,6 +238,9 @@ if (cardioRunning && cardioSeconds === 0 && 'vibrate' in navigator) navigator.vi
 const [deloadActive, setDeloadActive] = useState(false);
 const [deloadRunning, setDeloadRunning] = useState(true);
 const [deloadSeconds, setDeloadSeconds] = useState(180);
+// La dernière série, celle qui a ouvert le retour au calme : « Annuler » la
+// rouvre si elle a été validée par erreur.
+const deloadSetKeyRef = useRef<{ exerciseId: string; setIndex: number } | null>(null);
 // Même correctif d'ancrage temporel que l'échauffement cardio plus haut
 // (voir cardioEndRef) — en plus pausable : on efface l'ancrage à la
 // pause (le décompte reste figé sur la valeur courante) et on le
@@ -541,6 +554,7 @@ return;
 // (la séance se termine juste après) — on propose plutôt 3 min de
 // cardio lent façon retour au calme, voir handleDeloadFinish.
 if (isFinalSetOfSession(exerciseId, setIndex)) {
+deloadSetKeyRef.current = { exerciseId, setIndex };
 setDeloadSeconds(180);
 setDeloadRunning(true);
 setDeloadActive(true);
@@ -660,6 +674,47 @@ editRestoreRef.current = null;
 skipExercise();
 }, [skipExercise]);
 
+// « Annuler le repos » : la série a été validée par erreur (mauvais bouton,
+// secousse involontaire, poids ou reps faux). On coupe le repos et on rouvre
+// CETTE série pour la refaire ou la corriger. Différent de « Passer le repos » :
+// rien n'avance, et le temps passé n'est pas retenu comme nouveau temps de repos.
+const handleUndoRest = useCallback(() => {
+let key = pendingSetKeyRef.current;
+skipTimer();
+pendingSetKeyRef.current = null;
+skipTimerAdvanceRef.current = false;
+timerAlreadyElapsedRef.current = false;
+editRestoreRef.current = null;
+const cur = useWorkoutStore.getState().session;
+if (!cur || !workout) return;
+// Après un rechargement, le repos est restauré mais pas la série qui l'a
+// lancé (gardée en mémoire vive) : pendant un repos, le pointeur est encore
+// sur la série validée, on la prend donc.
+if (!key) {
+const curEx = workout.exercises[cur.currentExerciseIndex];
+if (curEx) key = { exerciseId: curEx.id, setIndex: cur.currentSetIndex };
+}
+// Repos lancé dès la saisie du poids, série pas encore validée : couper le
+// repos suffit, la série est toujours là, prête à être faite.
+if (key && cur.exerciseProgress[key.exerciseId]?.[key.setIndex]?.completed) {
+// editSet replace aussi le pointeur sur cette série, même si la séance avait
+// déjà avancé à l'exercice suivant (dernière série d'un exercice).
+editSet(key.exerciseId, key.setIndex);
+}
+setSessionTab('exercise');
+flashUndoToast();
+}, [workout, skipTimer, editSet, flashUndoToast]);
+
+// Même chose sur l'écran de retour au calme, qui remplace le repos après la
+// toute dernière série : on revient à la séance, sur cette série rouverte.
+const handleDeloadUndo = useCallback(() => {
+const key = deloadSetKeyRef.current;
+deloadSetKeyRef.current = null;
+setDeloadActive(false);
+if (key) editSet(key.exerciseId, key.setIndex);
+flashUndoToast();
+}, [editSet, flashUndoToast]);
+
 if (!workout || !session || session.dayId !== dayId) {
 return (
 <div style={{ height: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-base)' }}>
@@ -679,6 +734,7 @@ seconds={deloadSeconds}
 running={deloadRunning}
 onToggleRunning={() => setDeloadRunning((r) => !r)}
 onFinish={handleDeloadFinish}
+onUndo={deloadSetKeyRef.current ? handleDeloadUndo : undefined}
 />
 );
 }
@@ -772,6 +828,7 @@ onReduce={handleReduceRest}
 onAdd={handleAddRest}
 isPaused={isPaused}
 onTogglePause={handleToggleRestPause}
+onUndo={handleUndoRest}
 />
 ) : null;
 
@@ -1318,6 +1375,7 @@ validateSignal={exIdx === currentExIdx ? shakeSignal : undefined}
             onAdd={handleAddRest}
             isPaused={isPaused}
             onTogglePause={handleToggleRestPause}
+            onUndo={handleUndoRest}
           />
         )}
         {shakeToast && (
@@ -1327,6 +1385,11 @@ validateSignal={exIdx === currentExIdx ? shakeSignal : undefined}
               <span className="shake-ico" aria-hidden="true"><IconVibrate size={15} /></span> Série validée — secousse détectée
             </div>
           </>
+        )}
+        {undoToast && (
+          <div className="fade-in" style={shakeToastStyle} role="status">
+            ↶ Repos annulé — série rouverte
+          </div>
         )}
         {!isDeck && (
 <SessionTabBar
@@ -1433,7 +1496,8 @@ seconds: number;
 running: boolean;
 onToggleRunning: () => void;
 onFinish: () => void;
-}> = ({ seconds, running, onToggleRunning, onFinish }) => {
+onUndo?: () => void;
+}> = ({ seconds, running, onToggleRunning, onFinish, onUndo }) => {
 const screenClass = useScreenClass();
 const isDone = seconds === 0;
 return (
@@ -1453,6 +1517,11 @@ Dernière série terminée — 3 minutes de cardio lent (marche, vélo doux) pou
 <button onClick={onToggleRunning} style={deloadBtnGhost}>{running ? '⏸ Pause' : '▶ Reprendre'}</button>
 <button onClick={onFinish} style={deloadBtnPrimary}>{isDone ? 'Terminer la séance' : 'Passer et terminer'}</button>
 </div>
+{onUndo && (
+<button onClick={onUndo} style={deloadBtnUndo} title="Dernière série validée par erreur : la rouvrir pour la refaire ou la corriger">
+↶ Annuler — rouvrir la dernière série
+</button>
+)}
 </div>
 </div>
 );
@@ -1467,6 +1536,10 @@ const deloadBtnPrimary: React.CSSProperties = {
 flex: 1, background: 'linear-gradient(135deg, #4CAF50, #3a8c3d)', color: '#fff',
 borderRadius: 12, padding: '12px 8px', fontSize: 13, fontWeight: 700, cursor: 'pointer',
 boxShadow: '0 3px 12px rgba(76,175,80,0.3)',
+};
+const deloadBtnUndo: React.CSSProperties = {
+width: '100%', marginTop: 12, background: 'none', padding: '8px 12px',
+color: 'var(--text-muted)', fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
 };
 const deloadBtnGhost: React.CSSProperties = {
 flex: 1, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',

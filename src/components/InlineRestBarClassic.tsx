@@ -14,11 +14,13 @@ interface InlineRestBarProps {
   onAdd: () => void;
   isPaused: boolean;
   onTogglePause: () => void;
+  /** Coupe le repos et rouvre la série qui l'a déclenché (validée par erreur). */
+  onUndo?: () => void;
 }
 
 export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
   secondsLeft, formattedTime, progress, finished, nextLabel, nextNote, onSkip, onReduce, onAdd,
-  isPaused, onTogglePause,
+  isPaused, onTogglePause, onUndo,
 }) => {
   // progress va de 1 (début du repos) à 0 (temps écoulé). On garde des
   // couleurs d'urgence universelles (vert/orange/rouge) mais la couleur
@@ -54,6 +56,11 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
       </div>
       {nextNote && (
         <p style={noteText}>💡 {nextNote}</p>
+      )}
+      {onUndo && (
+        <button onClick={onUndo} style={undoBtn} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
+          ↶ Annuler le repos
+        </button>
       )}
     </div>
   );
@@ -92,6 +99,10 @@ const skipBtn: React.CSSProperties = {
 const skipBtnReady: React.CSSProperties = {
   background: 'linear-gradient(135deg, #4CAF50, #2e7d32)',
   boxShadow: '0 3px 14px rgba(76,175,80,0.4)',
+};
+const undoBtn: React.CSSProperties = {
+  position: 'relative', display: 'block', margin: '8px auto 0', padding: '4px 10px',
+  background: 'none', color: 'var(--text-muted)', fontSize: 11, fontWeight: 700, cursor: 'pointer',
 };
 const noteText: React.CSSProperties = {
   position: 'relative', color: 'var(--text-muted)', fontSize: 11, lineHeight: '15px',

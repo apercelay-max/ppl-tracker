@@ -1040,6 +1040,7 @@ button { cursor: pointer; }
 .sv2-rest-ctrls button { height: 46px; border-radius: 999px; background: var(--h-raised); color: var(--h-text); font-size: 14px; font-weight: 600; }
 .sv2-rest-skip { width: 100%; height: 54px; border-radius: 999px; background: var(--grad); color: #fff; font-size: 16px; font-weight: 600; box-shadow: 0 6px 18px rgba(var(--brand-1-rgb),0.35); }
 .sv2-rest.over .sv2-rest-skip { background: var(--h-good); color: #07110C; box-shadow: none; }
+.sv2-rest-undo { padding: 6px 12px; background: none; color: var(--h-text2); font-size: 13px; font-weight: 600; }
 .sv2-rest-note { font-size: 12.5px; line-height: 1.45; color: var(--h-text2); border-top: 1px solid var(--h-line); padding-top: 10px; width: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
