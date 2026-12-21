@@ -442,7 +442,7 @@ abandonSession: () => void;
 // autre calcul n'ait à connaître l'existence de la pause.
 pauseSession: () => void;
 resumeSession: () => void;
-startTimer: (seconds: number) => void;
+startTimer: (seconds: number, pendingSetKey?: { exerciseId: string; setIndex: number } | null) => void;
 skipTimer: () => void;
 reduceTimer: (secondsToRemove: number) => void;
 addTimer: (secondsToAdd: number) => void;
@@ -1035,10 +1035,10 @@ releaseWakeLock();
 setSessionWorkoutOverride(null);
 },
 
-startTimer: (seconds) => {
+startTimer: (seconds, pendingSetKey) => {
 if (seconds <= 0) return;
 const endTimestamp = Date.now() + seconds * 1000;
-set({ timer: { isRunning: true, endTimestamp, totalSeconds: seconds } });
+set({ timer: { isRunning: true, endTimestamp, totalSeconds: seconds, pendingSetKey: pendingSetKey ?? null } });
 scheduleRestNotification(seconds);
 if (get().hapticsEnabled) vibrate();
 },

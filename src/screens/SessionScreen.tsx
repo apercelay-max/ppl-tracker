@@ -601,7 +601,7 @@ return;
 }
 timerExerciseRef.current = exerciseId;
 pendingSetKeyRef.current = { exerciseId, setIndex };
-startTimer(restSecs);
+startTimer(restSecs, pendingSetKeyRef.current);
 }, [workout, completeSet, advanceSession, startTimer, customRestSeconds, defaultRestSeconds, history, ultraAnimationsEnabled, fireConfetti, isFinalSetOfSession, restoreSessionPosition]);
 
 // Démarre le repos dès que le poids est saisi (avant même de valider la
@@ -635,7 +635,7 @@ timerExerciseRef.current = exerciseId;
 pendingSetKeyRef.current = { exerciseId, setIndex };
 timerAlreadyElapsedRef.current = false;
 skipTimerAdvanceRef.current = false;
-startTimer(restSecs);
+startTimer(restSecs, pendingSetKeyRef.current);
 }, [workout, customRestSeconds, defaultRestSeconds, startTimer, isFinalSetOfSession]);
 
 // « Passer la série » : pendant le repos qui suit une série validée, la série
@@ -680,7 +680,11 @@ skipExercise();
 // CETTE série pour la refaire ou la corriger. Différent de « Passer le repos » :
 // rien n'avance, et le temps passé n'est pas retenu comme nouveau temps de repos.
 const handleUndoRest = useCallback(() => {
-let key = pendingSetKeyRef.current;
+// Après un rechargement (téléphone verrouillé...), pendingSetKeyRef est reparti de
+// zéro, mais le timer persisté garde la trace de la série qui a lancé ce repos —
+// contrairement au pointeur de séance, qui a déjà avancé si c'était la dernière
+// série d'un exercice (voir plus haut, « on débloque le suivant tout de suite »).
+let key = pendingSetKeyRef.current ?? useWorkoutStore.getState().timer.pendingSetKey ?? null;
 skipTimer();
 pendingSetKeyRef.current = null;
 skipTimerAdvanceRef.current = false;
@@ -688,9 +692,8 @@ timerAlreadyElapsedRef.current = false;
 editRestoreRef.current = null;
 const cur = useWorkoutStore.getState().session;
 if (!cur || !workout) return;
-// Après un rechargement, le repos est restauré mais pas la série qui l'a
-// lancé (gardée en mémoire vive) : pendant un repos, le pointeur est encore
-// sur la série validée, on la prend donc.
+// Repères vraiment perdus (sauvegarde d'avant ce réglage) : à défaut, le pointeur
+// courant reste la meilleure estimation.
 if (!key) {
 const curEx = workout.exercises[cur.currentExerciseIndex];
 if (curEx) key = { exerciseId: curEx.id, setIndex: cur.currentSetIndex };

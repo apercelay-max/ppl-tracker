@@ -105,6 +105,10 @@ export interface TimerState {
   totalSeconds: number;          // Durée initiale (pour la progress bar)
   isPaused?: boolean;             // vrai quand le repos est mis en pause manuellement
   pausedRemainingSeconds?: number | null; // secondes figées pendant la pause
+  // Série qui a déclenché ce repos : contrairement à pendingSetKeyRef (en mémoire,
+  // perdu au rechargement), ce champ est persisté avec le timer pour qu'« Annuler
+  // le repos » retrouve la bonne série après un verrouillage de téléphone.
+  pendingSetKey?: { exerciseId: string; setIndex: number } | null;
 }
 
 // ─── Cardio (hors-programme PPL) ────────────────────────────────────────────
