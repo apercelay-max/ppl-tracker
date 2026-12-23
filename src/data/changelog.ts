@@ -14,10 +14,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-23-barre-balayage',
+    title: 'La barre de séance se range d’un geste',
+    items: [
+      'La barre du haut disparaît maintenant au bout d’1 seconde sans toucher l’écran, et revient quand tu le touches.',
+      'Balaye-la vers le haut : elle reste rangée, même si tu touches l’écran.',
+      'Pour la ressortir, balaye vers le bas tout en haut de l’écran.',
+    ],
+  },
+  {
     id: '2026-12-19-barre-pixels',
     title: 'Plus de place pour tes séries',
     items: [
-      'Pendant la séance, la barre du haut se change en pixels et disparaît quand tu ne touches pas l’écran pendant 4 secondes.',
+      'Pendant la séance, la barre du haut se change en pixels et disparaît quand tu ne touches pas l’écran.',
       'Touche l’écran n’importe où : elle revient aussitôt.',
     ],
   },

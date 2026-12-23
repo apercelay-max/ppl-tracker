@@ -4,6 +4,10 @@ import { prefersReducedMotion } from '../utils/motion';
 // En-tête de séance qui s'efface quand on ne touche plus l'écran, pour laisser
 // toute la place aux séries, et qui revient dès qu'on retouche.
 //
+// On peut aussi le commander au doigt : le balayer vers le haut le range pour de
+// bon (les touchers suivants ne le rappellent plus, sinon le geste ne servirait à
+// rien), et balayer vers le bas à sa place, en haut de l'écran, le ressort.
+//
 // Il est posé en « sticky » DANS la zone qui défile : le contenu passe dessous.
 // Le cacher ou le montrer ne déplace donc rien à l'écran — sinon le bouton visé
 // bougerait sous le doigt au moment précis où l'en-tête réapparaît.
@@ -15,7 +19,9 @@ import { prefersReducedMotion } from '../utils/motion';
 // et de la couleur de chaque élément (voir paintMosaic).
 
 /** Temps sans toucher l'écran avant que l'en-tête s'efface. */
-const IDLE_MS = 4000;
+const IDLE_MS = 1000;
+/** Distance du doigt, en px, à partir de laquelle un toucher devient un balayage. */
+const SWIPE_PX = 24;
 const HIDE_MS = 850;
 /** Retour plus rapide : on a touché l'écran, on attend l'en-tête. */
 const SHOW_MS = 400;
@@ -24,7 +30,8 @@ const CELL = 8;
 /** Part de l'animation où la mosaïque recouvre l'en-tête ; le reste, elle s'éteint. */
 const COVER = 0.4;
 
-const WAKE_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'touchmove', 'touchend', 'wheel', 'keydown', 'input', 'focusin'] as const;
+// Pas de clavier ici : à 1 s de délai, l'en-tête clignoterait à chaque chiffre tapé.
+const WAKE_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'touchmove', 'touchend', 'wheel'] as const;
 
 /** L'en-tête en miniature : une case = la couleur moyenne de ce qu'elle recouvre. */
 const paintMosaic = (root: HTMLElement, content: HTMLElement, cols: number, rows: number): HTMLCanvasElement | null => {
@@ -111,6 +118,9 @@ export const PixelHeader: React.FC<Props> = ({ enabled, hold = false, children }
     let raf = 0;
     let last = 0;
     let idle: ReturnType<typeof setTimeout> | undefined;
+    let stowed = false; // rangé d'un balayage vers le haut
+    let swipe: { x: number; y: number; shown: boolean } | null = null;
+    let swiped = false;
     let cols = 0;
     let rows = 0;
     let order: number[] = [];
@@ -133,6 +143,12 @@ export const PixelHeader: React.FC<Props> = ({ enabled, hold = false, children }
     const draw = () => {
       const moving = p > 0 && p < 1;
       root.dataset.state = p === 0 ? 'on' : p < COVER ? 'cover' : 'off';
+      // Ses boutons répondent tant qu'il n'a pas disparu (sinon un doigt déjà en
+      // route vers les réglages toucherait la série dessous), puis plus du tout
+      // avant qu'il soit entièrement revenu : le doigt qui le réveille ne doit pas
+      // actionner un bouton apparu juste dessous.
+      if (p === 0) root.style.pointerEvents = '';
+      else if (p >= COVER) root.style.pointerEvents = 'none';
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (!moving || !mini) return;
       const s = (CELL * canvas.width) / root.offsetWidth;
@@ -193,21 +209,89 @@ export const PixelHeader: React.FC<Props> = ({ enabled, hold = false, children }
     };
 
     const wake = () => {
+      if (stowed) return;
+      const back = p * SHOW_MS; // le délai compte à partir de l'en-tête entièrement revenu
       go(0);
       clearTimeout(idle);
-      idle = setTimeout(hide, IDLE_MS);
+      idle = setTimeout(hide, IDLE_MS + back);
     };
     const onVisible = () => { if (!document.hidden) wake(); };
+
+    // ── Balayage ──────────────────────────────────────────────────────────
+    // Au doigt, le mouvement se suit avec « touchmove » : le navigateur coupe les
+    // « pointermove » dès que la liste se met à défiler. Le départ, lui, se lit
+    // toujours sur « pointerdown », qui arrive en premier : on y voit si l'en-tête
+    // était visible AVANT que ce même toucher ne le réveille.
+    const swipeStart = (x: number, y: number) => {
+      swiped = false;
+      const inside = y <= root.getBoundingClientRect().bottom;
+      swipe = inside ? { x, y, shown: target === 0 || p < COVER } : null;
+    };
+    const swipeMove = (x: number, y: number) => {
+      if (!swipe) return;
+      const dy = y - swipe.y;
+      if (Math.abs(dy) < SWIPE_PX || Math.abs(dy) < Math.abs(x - swipe.x)) return;
+      const { shown } = swipe;
+      swipe = null;
+      if (dy > 0) {
+        stowed = false;
+        wake();
+      } else if (shown && !holdRef.current) {
+        // « shown » : en-tête déjà effacé, ce geste fait simplement défiler la liste.
+        stowed = true;
+        swiped = true;
+        clearTimeout(idle);
+        hide();
+      }
+    };
+    const swipeEnd = () => { swipe = null; };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.isPrimary) swipeStart(e.clientX, e.clientY);
+      else swipeEnd(); // deuxième doigt : un zoom, pas un balayage
+    };
+    const onTouchMove = (e: TouchEvent) => swipeMove(e.touches[0].clientX, e.touches[0].clientY);
+    const onPointerMove = (e: PointerEvent) => { if (e.pointerType !== 'touch' && e.buttons) swipeMove(e.clientX, e.clientY); };
+    // Un balayage parti d'un bouton ne doit pas l'actionner en relevant le doigt.
+    const onClick = (e: MouseEvent) => {
+      if (!swiped) return;
+      swiped = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    // Clavier ou VoiceOver entré dans l'en-tête : il doit se voir, même rangé.
+    const onFocus = (e: FocusEvent) => {
+      if (!(e.target as HTMLElement).matches(':focus-visible')) return;
+      stowed = false;
+      wake();
+    };
 
     wakeRef.current = wake;
     draw();
     wake();
+    // À brancher avant WAKE_EVENTS (voir « Balayage » plus haut).
+    const opts = { capture: true, passive: true };
+    window.addEventListener('pointerdown', onPointerDown, opts);
+    window.addEventListener('pointermove', onPointerMove, opts);
+    window.addEventListener('pointerup', swipeEnd, opts);
+    window.addEventListener('touchmove', onTouchMove, opts);
+    window.addEventListener('touchend', swipeEnd, opts);
+    window.addEventListener('touchcancel', swipeEnd, opts);
+    root.addEventListener('click', onClick, true);
+    root.addEventListener('focusin', onFocus);
     WAKE_EVENTS.forEach((e) => window.addEventListener(e, wake, { capture: true, passive: true }));
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       wakeRef.current = () => {};
       clearTimeout(idle);
       cancelAnimationFrame(raf);
+      window.removeEventListener('pointerdown', onPointerDown, opts);
+      window.removeEventListener('pointermove', onPointerMove, opts);
+      window.removeEventListener('pointerup', swipeEnd, opts);
+      window.removeEventListener('touchmove', onTouchMove, opts);
+      window.removeEventListener('touchend', swipeEnd, opts);
+      window.removeEventListener('touchcancel', swipeEnd, opts);
+      root.removeEventListener('click', onClick, true);
+      root.removeEventListener('focusin', onFocus);
       WAKE_EVENTS.forEach((e) => window.removeEventListener(e, wake, { capture: true }));
       document.removeEventListener('visibilitychange', onVisible);
     };
