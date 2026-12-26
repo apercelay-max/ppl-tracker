@@ -1030,7 +1030,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   // record, en liste plutôt qu'en cartes.
   const epureSummary = (() => {
     if (history.length === 0) return null;
-    const weekSessions = history.filter((e) => Date.now() - e.date < 7 * 86400000).length;
+    // Même fenêtre que les pastilles des 7 jours (aujourd'hui + les 6 jours
+    // calendaires d'avant, depuis minuit) : avec « 7 × 24 h avant maintenant »,
+    // une séance d'il y a 7 jours comptait sans avoir de pastille.
+    const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - 6);
+    const weekSessions = history.filter((e) => e.date >= weekStart.getTime()).length;
     const weekTonnage = bucketByWeek(history, 1)[0]?.tonnage ?? 0;
     const pr = getMostRecentPersonalRecord(history);
     return (
