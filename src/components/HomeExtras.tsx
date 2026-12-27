@@ -64,8 +64,9 @@ export const AiCoachCard: React.FC<AiCoachCardProps> = ({ brief, onOpenSummary, 
     sub = 'Touche pour lire ton résumé du jour';
   } else if (brief.needsKey) {
     tone = 'warn';
-    line = 'Branche ton coach IA : colle une clé gratuite (Groq ou Gemini).';
-    sub = 'Touche pour le brancher';
+    // Créer une clé chez un fournisseur, c'est l'affaire d'un adulte : on ne le demande pas ici.
+    line = 'Le coach IA n’est pas branché : demande à un adulte.';
+    sub = 'Touche pour voir le réglage avancé';
     go = onOpenCoach;
   } else if (brief.error && !brief.loading) {
     tone = 'warn';
