@@ -1,6 +1,8 @@
 import type { CardioEntry, HistoryEntry } from '../data/types';
-import { isPerformedSet } from './weight';
-import { getMuscleRecoverySummary } from './training';
+import { repsCount } from './weight';
+import { isTimedExercise } from './muscleMap';
+import { MAX_SESSION_MS, MINUTES_PER_SET, effectiveMinutes, getMuscleRecoverySummary, recordedLoad } from './training';
+import { dayNumber } from './streak';
 
 // ─── Statut d'entraînement (dans l'esprit de celui des montres Garmin) ──────
 //
@@ -22,7 +24,7 @@ export const THRESHOLDS = {
   /** RPE supposé quand la séance n'en a pas (échelle 1-10). */
   defaultRpe: 6,
   /** Minutes par série quand la durée n'est pas connue (import Fitbod…), repos compris. */
-  minutesPerSetFallback: 2.5,
+  minutesPerSetFallback: MINUTES_PER_SET,
   /** Ratio charge aiguë / chronique. */
   ratioLow: 0.8,
   ratioHighFrom: 1.3,
@@ -49,16 +51,15 @@ export interface HealthSignals {
 // ── Charge ──────────────────────────────────────────────────────────────────
 interface LoadPoint { date: number; load: number; estimated: boolean }
 
-const setsPerformed = (e: HistoryEntry): number =>
-  Object.values(e.exerciseProgress).flat().filter(isPerformedSet).length;
-
 /** Charge d'une séance de muscu : celle enregistrée, sinon estimée (et marquée comme telle). */
 export const strengthLoad = (e: HistoryEntry): LoadPoint => {
-  if (typeof e.trainingLoad === 'number') return { date: e.date, load: e.trainingLoad, estimated: false };
-  const minutes = e.durationMs > 0 ? e.durationMs / 60000 : setsPerformed(e) * THRESHOLDS.minutesPerSetFallback;
+  // Une durée aberrante rend la charge estimée, même si elle avait été enregistrée.
+  const measured = e.durationMs > 0 && e.durationMs <= MAX_SESSION_MS;
+  const stored = recordedLoad(e);
+  if (stored !== undefined) return { date: e.date, load: stored, estimated: e.durationMs > MAX_SESSION_MS };
   const rpe = e.rpe ?? THRESHOLDS.defaultRpe;
   // Sans RPE ni durée mesurée, la charge est une estimation.
-  return { date: e.date, load: Math.round(rpe * minutes), estimated: e.rpe === undefined || e.durationMs <= 0 };
+  return { date: e.date, load: Math.round(rpe * effectiveMinutes(e)), estimated: e.rpe === undefined || !measured };
 };
 
 const cardioLoad = (c: CardioEntry): LoadPoint => ({
@@ -74,7 +75,8 @@ const allLoads = (history: HistoryEntry[], cardio: CardioEntry[]): LoadPoint[] =
 export const weeklyLoads = (history: HistoryEntry[], cardio: CardioEntry[], weeks = 8, now = Date.now()): number[] => {
   const out = new Array<number>(weeks).fill(0);
   for (const p of allLoads(history, cardio)) {
-    const w = Math.floor((now - p.date) / (7 * DAY_MS));
+    // Mêmes semaines que bucketByWeek : le Dashboard superpose les deux.
+    const w = Math.floor((dayNumber(now) - dayNumber(p.date)) / 7);
     if (w >= 0 && w < weeks) out[w] += p.load;
   }
   return out;
@@ -92,11 +94,12 @@ const performanceTrend = (history: HistoryEntry[], now: number): { trend: Perfor
     const bucket = age <= 21 ? recent : prior;
     for (const [exId, sets] of Object.entries(e.exerciseProgress)) {
       if (e.exerciseNameOverrides?.[exId]) continue; // autre mouvement que celui prévu
+      if (isTimedExercise(exId)) continue; // des secondes : pas de 1RM
       let best = 0;
       for (const s of sets) {
         if (!s.completed) continue;
         const w = parseFloat(s.weight);
-        const r = parseInt(s.reps, 10);
+        const r = repsCount(s.reps);
         // Epley n'est fiable qu'en séries courtes.
         if (isNaN(w) || isNaN(r) || w <= 0 || r <= 0 || r > 12) continue;
         best = Math.max(best, w * (1 + r / 30));
@@ -140,7 +143,7 @@ export interface TrainingStatus {
   detail: string;
   /** Charge des 7 derniers jours. */
   acuteLoad: number;
-  /** Charge hebdomadaire moyenne sur les 28 derniers jours. */
+  /** Charge hebdomadaire moyenne sur les 28 derniers jours (ou depuis le début s'il y en a moins). */
   chronicLoad: number;
   ratio: number | null;
   zone: LoadZone | null;
@@ -169,7 +172,13 @@ export const computeTrainingStatus = (
     if (p.estimated) loadEstimated = true;
     if (age < 7) acute += p.load;
   }
-  const chronic = chronic28 / 4;
+  // Divisée par les semaines réellement couvertes : avec 2 semaines d'historique,
+  // diviser par 4 faisait passer une routine régulière pour une surcharge.
+  const dates = loads.map((p) => p.date).filter((d) => d <= now);
+  const last = dates.length ? Math.max(...dates) : null;
+  const first = dates.length ? Math.min(...dates) : null;
+  const span = first === null ? 0 : (now - first) / DAY_MS;
+  const chronic = chronic28 / Math.min(4, Math.max(1, span / 7));
   const ratio = chronic > 0 ? acute / chronic : null;
   const zone: LoadZone | null = ratio === null ? null
     : ratio < THRESHOLDS.ratioLow ? 'low'
@@ -179,16 +188,12 @@ export const computeTrainingStatus = (
     ? { min: Math.round(chronic * THRESHOLDS.ratioLow), max: Math.round(chronic * THRESHOLDS.ratioHighFrom) }
     : null;
 
-  const dates = loads.map((p) => p.date);
-  const last = dates.length ? Math.max(...dates) : null;
-  const first = dates.length ? Math.min(...dates) : null;
   const daysSinceLast = last === null ? null : Math.floor((now - last) / DAY_MS);
   const { trend, changePct } = performanceTrend(history, now);
 
   const base = { acuteLoad: Math.round(acute), chronicLoad: Math.round(chronic), ratio: ratio === null ? null : Math.round(ratio * 100) / 100, zone, optimalRange, trend, trendChangePct: changePct, loadEstimated, daysSinceLastActivity: daysSinceLast };
   const make = (status: TrainingStatusKey, detail: string): TrainingStatus => ({ status, detail, ...base });
 
-  const span = first === null ? 0 : (now - first) / DAY_MS;
   if (history.length < THRESHOLDS.minSessions || span < THRESHOLDS.minSpanDays) {
     return make('none', "Il faut au moins deux semaines et quelques séances pour établir un statut. Continue, il apparaîtra tout seul.");
   }
@@ -201,9 +206,9 @@ export const computeTrainingStatus = (
 
   const trendTxt = changePct === null ? '' : ` (force ${changePct > 0 ? '+' : ''}${changePct} %)`;
   if (ratio > THRESHOLDS.ratioVeryHighFrom) {
-    return trend === 'down'
-      ? make('overreaching', `Charge très supérieure à ta moyenne et force en baisse${trendTxt} : le corps ne suit plus. Allège quelques jours.`)
-      : make('productive', `Charge très supérieure à ta moyenne${trendTxt}, mais tu progresses encore. Surveille la fatigue : ça ne peut pas durer.`);
+    if (trend === 'down') return make('overreaching', `Charge très supérieure à ta moyenne et force en baisse${trendTxt} : le corps ne suit plus. Allège quelques jours.`);
+    if (trend === 'up') return make('productive', `Charge très supérieure à ta moyenne${trendTxt}, mais tu progresses encore. Surveille la fatigue : ça ne peut pas durer.`);
+    return make('maintaining', 'Charge très supérieure à ta moyenne : surveille la fatigue et allège si besoin.');
   }
   if (ratio < THRESHOLDS.ratioLow) {
     if (trend === 'up') return make('peaking', `Charge en baisse et force en hausse${trendTxt} : tu es frais et fort, bon moment pour tenter des records.`);
@@ -214,6 +219,7 @@ export const computeTrainingStatus = (
   }
   if (trend === 'up') return make('productive', `Charge adaptée et force en hausse${trendTxt} : ton entraînement porte ses fruits.`);
   if (trend === 'down') return make('unproductive', `Charge normale mais force en baisse${trendTxt} : sommeil, nutrition ou volume à revoir.`);
+  if (zone === 'high') return make('maintaining', 'Charge un peu au-dessus de ta moyenne : surveille la fatigue.');
   return make('maintaining', trend === 'unknown'
     ? "Charge régulière. La tendance de force n'est pas encore lisible (il faut les mêmes exercices sur plusieurs semaines)."
     : "Charge régulière et force stable : tu entretiens tes acquis. Pour progresser, augmente un peu la charge ou le volume.");
@@ -256,9 +262,10 @@ export const computeReadiness = (
     else if (status.zone === 'high') add(20, 'charge de la semaine élevée');
   }
 
-  const lastStrength = history[0]?.date;
-  if (lastStrength) {
-    const hours = (now - (lastStrength + Math.max(0, history[0].durationMs))) / 3600000;
+  // Une séance datée dans le futur (horloge faussée) ne compte pas.
+  const last = history.find((e) => e.date <= now);
+  if (last) {
+    const hours = (now - (last.date + Math.max(0, last.durationMs))) / 3600000;
     if (hours < 24) add(20, 'dernière séance il y a moins de 24 h');
     else if (hours < 48) add(8, 'dernière séance il y a moins de 48 h');
   }

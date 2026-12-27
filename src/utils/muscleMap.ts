@@ -26,7 +26,9 @@ import {
   LEGACY_LEGS_REHAB_WORKOUTS,
   LEGACY_STRICT_RETIRED_WORKOUTS,
 } from '../data/legacyWorkouts';
+import { CUSTOM_WORKOUTS, customWorkoutsVersion } from '../data/workouts';
 import { findCatalogExercise, normalize } from './catalogMatch';
+import { isTimedTarget } from './weight';
 
 /** Poids d'un muscle synergiste dans le décompte des séries effectives. */
 export const SYNERGIST_WEIGHT = 0.5;
@@ -75,7 +77,7 @@ const CATALOG_MUSCLE_TO_GROUP: Record<string, string> = {
 // historiques : sert à retrouver le nom et le groupe déclaré d'un exercice
 // à partir du seul id enregistré dans l'historique.
 
-interface IndexedExercise { name: string; muscleGroup: string }
+interface IndexedExercise { name: string; muscleGroup: string; timed: boolean }
 
 const EXERCISE_INDEX: Record<string, IndexedExercise> = {};
 for (const program of BUILT_IN_PROGRAMS) {
@@ -84,7 +86,10 @@ for (const program of BUILT_IN_PROGRAMS) {
       // Premier arrivé, premier servi : un id partagé entre programmes
       // (les `cat-…`) désigne de toute façon le même exercice.
       if (!EXERCISE_INDEX[ex.id]) {
-        EXERCISE_INDEX[ex.id] = { name: ex.name, muscleGroup: ex.muscleGroup };
+        EXERCISE_INDEX[ex.id] = { name: ex.name, muscleGroup: ex.muscleGroup, timed: isTimedTarget(ex.targetReps) };
+      } else if (!isTimedTarget(ex.targetReps)) {
+        // Fait en répétitions quelque part : ses séries ne sont pas des secondes partout.
+        EXERCISE_INDEX[ex.id].timed = false;
       }
     }
   }
@@ -99,14 +104,78 @@ for (const workout of [
 ]) {
   for (const ex of workout.exercises) {
     if (!EXERCISE_INDEX[ex.id]) {
-      EXERCISE_INDEX[ex.id] = { name: ex.name, muscleGroup: ex.muscleGroup };
+      EXERCISE_INDEX[ex.id] = { name: ex.name, muscleGroup: ex.muscleGroup, timed: isTimedTarget(ex.targetReps) };
     }
   }
 }
 
-/** Nom et groupe déclarés d'un exercice, tous programmes confondus. */
-export const lookupExercise = (exerciseId: string): IndexedExercise | null =>
-  EXERCISE_INDEX[exerciseId] ?? null;
+// ─── Exercices des programmes importés ─────────────────────────────────────
+//
+// Leur groupe enregistré n'est pas fiable (deviné à l'import, « AUTRE » pour les
+// historiques Strong/Hevy/Fitbod) : on le retrouve À LA LECTURE, par le nom, sans
+// réécrire les données déjà stockées.
+
+// Du plus précis au plus général : « leg curl » avant « curl », « élévation de
+// mollets » avant « élévation ». Noms sans accents, en français et en anglais.
+const NAME_KEYWORDS: [RegExp, string][] = [
+  [/leg curl|lying curl|seated curl|nordic|\brdl\b|romanian|stiff|jambes tendues|hamstring|ischio/, 'ISCHIO-JAMBIERS'],
+  [/\bcalf|\bcalves|mollet/, 'MOLLETS'],
+  [/leg press|leg extension|extension (des )?jambes|squat|lunge|fente|presse (a )?(cuisses|jambes)|\bquad|step[- ]?up/, 'QUADRICEPS'],
+  [/hip thrust|glute|fessier|abducti/, 'FESSIERS'],
+  [/wrist|forearm|avant[- ]bras|poignet/, 'AVANT-BRAS'],
+  [/triceps|push[- ]?down|skull ?crusher|barre au front|kickback|extension (a la )?(poulie haute|corde)/, 'TRICEPS'],
+  [/leg raise|knee raise|(elevations?|releves?) de (jambes|genoux)|plank|planche|gainage|crunch|sit[- ]?up|\babdo|\babs\b|\bcore\b|russian twist/, 'ABDOS'],
+  [/face pull|rear delt|reverse (fly|pec)|oiseau|upright row|tirage menton|lat(eral)? raise|front raise|overhead press|push[- ]?press|shoulder|militaire|military|arnold|epaule|elevation|delto|\bohp\b/, 'ÉPAULES'],
+  [/shrug|haussement|trapeze/, 'TRAPÈZES'],
+  [/bench|chest|\bfly|flye|\bpec|developpe|pompe|push[- ]?up|\bdips?\b|ecarte/, 'PECS'],
+  [/\brow\b|rowing|pull[- ]?down|pull[- ]?up|chin[- ]?up|tirage|traction|\blats?\b|pullover|\bdos\b/, 'DOS'],
+  [/curl|biceps/, 'BICEPS'],
+  [/dead ?lift|souleve de terre|good morning|hyperextension|back extension|lombaire/, 'LOMBAIRES'],
+];
+
+/** Groupe deviné d'après le nom seul, ou « AUTRE ». */
+export const guessMuscleGroup = (exerciseName: string): string => {
+  const n = normalize(exerciseName);
+  return NAME_KEYWORDS.find(([pattern]) => pattern.test(n))?.[1] ?? 'AUTRE';
+};
+
+const CUSTOM_INDEX: Record<string, IndexedExercise> = {};
+let customIndexVersion = -1;
+
+const contributionCache = new Map<string, MuscleContribution[]>();
+
+const indexedExercise = (exerciseId: string): IndexedExercise | undefined => {
+  if (EXERCISE_INDEX[exerciseId]) return EXERCISE_INDEX[exerciseId];
+  if (customIndexVersion !== customWorkoutsVersion) {
+    customIndexVersion = customWorkoutsVersion;
+    contributionCache.clear();
+    for (const id of Object.keys(CUSTOM_INDEX)) delete CUSTOM_INDEX[id];
+    for (const workout of CUSTOM_WORKOUTS) {
+      for (const ex of workout.exercises) {
+        if (CUSTOM_INDEX[ex.id]) continue;
+        const guessed = findCatalogExercise(ex.id, ex.name)?.group ?? guessMuscleGroup(ex.name);
+        CUSTOM_INDEX[ex.id] = {
+          name: ex.name,
+          muscleGroup: guessed !== 'AUTRE' ? guessed : ex.muscleGroup,
+          timed: isTimedTarget(ex.targetReps),
+        };
+      }
+    }
+  }
+  return CUSTOM_INDEX[exerciseId];
+};
+
+/** Nom et groupe d'un exercice, tous programmes confondus (importés compris). */
+export const lookupExercise = (exerciseId: string): IndexedExercise | null => {
+  const indexed = indexedExercise(exerciseId);
+  if (indexed) return indexed;
+  // Programme généré puis supprimé : sans la fiche, l'Historique affichait « cat-… ».
+  const hit = exerciseId.startsWith('cat-') ? findCatalogExercise(exerciseId, '') : null;
+  return hit ? { name: hit.name, muscleGroup: hit.group, timed: false } : null;
+};
+
+/** Exercice prévu au temps : ses « reps » enregistrées sont des secondes. */
+export const isTimedExercise = (exerciseId: string): boolean => !!indexedExercise(exerciseId)?.timed;
 
 // ─── Correspondances écrites à la main ─────────────────────────────────────
 //
@@ -153,6 +222,7 @@ const MANUAL_CATALOG_MATCH: Record<string, string> = {
   'push-b-2': 'pompes',
   // Strict V5.3 (14/11/2026) : les deux tirages verticaux barre large, puis les
   // deux exercices de la séance Legs B qui ont un équivalent catalogue fiable.
+  'pull-a-1': 'tractions-pronation',
   'pull-a-11': 'tirage-vertical-prise-large',
   'pull-b-10': 'tirage-vertical-prise-large',
   'legs-b-v5-3': 'souleve-de-terre-jambes-tendues-halteres',
@@ -194,13 +264,22 @@ const VOLUME_GROUP_ALIASES: Record<string, string> = {
   'DELTOÏDE POSTÉRIEUR': 'ÉPAULES',
 };
 
+/** « TRICEPS — FINITION » est toujours le muscle TRICEPS : sans le suffixe, ses
+ *  séries comptaient à part et n'allumaient rien sur le schéma. */
+export const baseGroupOf = (group: string): string => group.split(' — ')[0];
+
+// Ce sont des étiquettes de séance, pas des muscles : ni volume, ni
+// récupération, ni alerte « pas assez de séries ».
+const NON_MUSCLE_GROUPS = new Set(['GENOU', 'ÉCHAUFFEMENT', 'ÉTIREMENTS', 'CARDIO', 'AUTRE']);
+export const isMuscleGroup = (group: string): boolean => !NON_MUSCLE_GROUPS.has(baseGroupOf(group));
+
 /** Nom de groupe à utiliser dans le décompte des séries effectives. */
-export const volumeGroupOf = (group: string): string =>
-  VOLUME_GROUP_ALIASES[group] ?? group;
+export const volumeGroupOf = (group: string): string => {
+  const base = baseGroupOf(group);
+  return VOLUME_GROUP_ALIASES[base] ?? base;
+};
 
 // ─── Résolution des muscles ────────────────────────────────────────────────
-
-const contributionCache = new Map<string, MuscleContribution[]>();
 
 /**
  * Muscles travaillés par un exercice, avec leur poids (1 = principal,
@@ -223,11 +302,12 @@ export const resolveExerciseMuscles = (
   exerciseId: string,
   fallbackName?: string
 ): MuscleContribution[] => {
+  // Avant le cache : un registre modifié doit d'abord le vider.
+  let indexed = indexedExercise(exerciseId);
   const cacheKey = `${exerciseId} ${fallbackName ?? ''}`;
   const cached = contributionCache.get(cacheKey);
   if (cached) return cached;
 
-  let indexed: IndexedExercise | undefined = EXERCISE_INDEX[exerciseId];
   const name = indexed?.name ?? fallbackName ?? '';
   const manual: string | undefined = MANUAL_CATALOG_MATCH[exerciseId];
   let catalogHit = manual
@@ -253,7 +333,8 @@ export const resolveExerciseMuscles = (
   const primaries = new Set<string>();
 
   if (indexed) {
-    primaries.add(indexed.muscleGroup);
+    // « AUTRE » n'est pas un muscle : il ne doit entrer dans aucune statistique.
+    if (indexed.muscleGroup !== 'AUTRE') primaries.add(indexed.muscleGroup);
   } else if (catalogHit) {
     primaries.add(catalogHit.group);
     for (const muscle of catalogHit.primary) {
@@ -283,8 +364,8 @@ export const resolveExerciseMuscles = (
  * connaissait que le programme Strict.
  */
 export const primaryGroupOf = (exerciseId: string, fallbackName?: string): string | null => {
-  const indexed = EXERCISE_INDEX[exerciseId];
-  if (indexed) return indexed.muscleGroup;
+  const indexed = indexedExercise(exerciseId);
+  if (indexed) return indexed.muscleGroup === 'AUTRE' ? null : indexed.muscleGroup;
   const contributions = resolveExerciseMuscles(exerciseId, fallbackName);
   const primary = contributions.find((c) => c.weight === 1);
   return primary?.group ?? null;

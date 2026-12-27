@@ -47,6 +47,31 @@ for (const ex of EXERCISE_CATALOG) {
 }
 const idf = (w: string) => Math.log(EXERCISE_CATALOG.length / (1 + (DOC_FREQ.get(w) ?? 0))) + 1;
 
+// Le mot qui dit le GESTE : « poulie basse assis » ne suffit pas à rapprocher
+// un rowing d'un curl.
+const MOVEMENTS: Record<string, string> = {
+  rowing: 'rowing', row: 'rowing', curl: 'curl', tirage: 'tirage', traction: 'traction', tractions: 'traction',
+  developpe: 'developpe', ecarte: 'ecarte', ecartes: 'ecarte', squat: 'squat', squats: 'squat',
+  fente: 'fente', fentes: 'fente', extension: 'extension', extensions: 'extension',
+  elevation: 'elevation', elevations: 'elevation', oiseau: 'oiseau', souleve: 'souleve', crunch: 'crunch',
+  gainage: 'gainage', planche: 'gainage', pompe: 'pompe', pompes: 'pompe', dips: 'dips', kickback: 'kickback',
+  shrug: 'shrug', shrugs: 'shrug', pont: 'pont',
+};
+const movementOf = (tokens: Iterable<string>): string | undefined => {
+  for (const w of tokens) if (MOVEMENTS[w]) return MOVEMENTS[w];
+  return undefined;
+};
+
+// Noms des programmes intégrés que les mots seuls rapprochent mal.
+const ALIASES: Record<string, string> = {
+  'rowing poulie basse assis': 'Tirage horizontal à la poulie',
+  'planche gainage lateral': 'Gainage latéral',
+  'pont fessier': 'Pont fessier au poids du corps',
+  'fentes marchees': 'Fentes marchées au poids du corps',
+  'extensions mollets debout': 'Extensions mollets debout (machine)',
+  'developpe militaire barre': 'Développé militaire debout',
+};
+
 const catalogTokens = EXERCISE_CATALOG.map((ex) => {
   const tokens = new Set(tokenize(ex.name));
   let norm = 0;
@@ -64,7 +89,8 @@ export const findCatalogExercise = (
     if (hit) return hit;
   }
 
-  const exact = byNormalizedName.get(normalize(exerciseName));
+  const key = normalize(exerciseName).trim();
+  const exact = byNormalizedName.get(key) ?? byNormalizedName.get(normalize(ALIASES[key] ?? ''));
   if (exact) return exact;
 
   const wanted = [...new Set(tokenize(exerciseName))];
@@ -77,7 +103,10 @@ export const findCatalogExercise = (
   // Similarité cosinus sur les mots pondérés.
   let best: CatalogExercise | null = null;
   let bestScore = 0;
+  const movement = movementOf(wanted);
   for (const { ex, tokens, norm } of catalogTokens) {
+    const other = movementOf(tokens);
+    if (movement && other && movement !== other) continue;
     let dot = 0;
     let common = 0;
     for (const w of wanted) if (tokens.has(w)) { dot += idf(w) ** 2; common++; }
