@@ -28,8 +28,8 @@ const formatDuration = (totalSeconds: number): string => {
 /**
  * Estimation de fin de séance + écart avance/retard, affichée dans les
  * onglets Programme et Stats de la séance en cours. Voir useSessionTiming
- * pour le calcul (planning théorique séries × (45 s + repos) vs progression
- * réelle) et workoutStore.shortenSession pour ce que fait le bouton.
+ * pour le calcul (durée prévue de la séance vs progression réelle) et
+ * workoutStore.shortenSession pour ce que fait le bouton.
  */
 export const SessionTimingCard: React.FC<Props> = ({ workout, session }) => {
   const customRestSeconds = useWorkoutStore((s) => s.customRestSeconds);

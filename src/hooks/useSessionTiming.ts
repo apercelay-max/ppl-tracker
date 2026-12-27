@@ -2,11 +2,10 @@ import { useState, useEffect } from 'react';
 import { WorkoutDay, WorkoutSession } from '../data/types';
 import { useWorkoutStore } from '../store/workoutStore';
 import { protectedSupersetGroupIds, isCuttable } from '../utils/supersets';
+import { plannedMinutes } from '../utils/gymAdapt';
 
-// Mêmes constantes que utils/workoutGenerator.ts (estimation "≈ X min" des
-// séances) : le temps de travail réel par série n'est pas mesurable à
-// l'avance, 45 s est le forfait déjà utilisé ailleurs dans l'appli, donc on
-// le réutilise pour rester cohérent avec les durées affichées ailleurs.
+// Forfaits qui ne servent qu'à répartir la durée de la séance entre les séries :
+// le total, lui, vient de plannedMinutes (la durée annoncée avant de démarrer).
 const SECONDS_PER_SET = 45;
 const WARMUP_SECONDS = 6 * 60;
 
@@ -20,11 +19,9 @@ export interface SessionTiming {
 }
 
 /**
- * Estime, à partir du plan (séries × (45 s + repos)) et de la progression
- * réelle, le temps qu'il reste et si la séance est en avance ou en retard
- * sur son propre planning. C'est une estimation — les tri-sets/supersets
- * sont comptés comme des exercices normaux (comme le fait déjà
- * workoutGenerator.ts pour le "≈ X min" affiché avant de démarrer).
+ * Estime le temps qu'il reste et si la séance est en avance ou en retard sur son
+ * propre planning : la durée prévue est répartie entre les séries au prorata de
+ * (45 s + repos), puis comparée à la progression réelle.
  */
 export const useSessionTiming = (
   workout: WorkoutDay,
@@ -42,9 +39,21 @@ export const useSessionTiming = (
   }, []);
 
   const elapsedSeconds = ((pausedAt ?? now) - session.startTime) / 1000;
+  // Même durée que sur l'écran d'avant séance, sinon la fin estimée la contredisait
+  // (39 min calculées pour 61 annoncées). Le facteur se calcule sur le programme
+  // seul : un repos personnalisé ou une série ajoutée déplacent toujours la fin.
+  const announcedSeconds = plannedMinutes(workout) * 60;
+  // Séance très courte : l'échauffement ne doit pas manger toute la durée.
+  const warmupSeconds = Math.min(WARMUP_SECONDS, announcedSeconds / 4);
+  const programSeconds = workout.exercises.reduce(
+    (sum, ex) => sum + ex.sets * (SECONDS_PER_SET + ex.restSeconds),
+    0,
+  );
+  const factor = programSeconds > 0 ? (announcedSeconds - warmupSeconds) / programSeconds : 1;
+
   let doneSets = 0;
-  let plannedUpToNowSeconds = WARMUP_SECONDS;
-  let totalPlannedSeconds = WARMUP_SECONDS;
+  let plannedUpToNowSeconds = warmupSeconds;
+  let totalPlannedSeconds = warmupSeconds;
   let hasDroppableExercises = false;
   // Même règle que shortenSession : on ne propose pas de raccourcir si la
   // seule chose coupable est la moitié d'un superset.
@@ -57,7 +66,7 @@ export const useSessionTiming = (
     const entries = session.exerciseProgress[ex.id] ?? [];
     const totalSets = Math.max(ex.sets, entries.length);
     const doneCount = entries.filter((e) => e.completed).length;
-    const perSetSeconds = SECONDS_PER_SET + (customRestSeconds[ex.id] ?? ex.restSeconds);
+    const perSetSeconds = (SECONDS_PER_SET + (customRestSeconds[ex.id] ?? ex.restSeconds)) * factor;
     doneSets += doneCount;
     plannedUpToNowSeconds += doneCount * perSetSeconds;
     totalPlannedSeconds += totalSets * perSetSeconds;
@@ -66,7 +75,7 @@ export const useSessionTiming = (
 
   // Aucune série faite : l'échauffement n'est compté qu'à mesure qu'il passe, sinon on
   // annonçait « en avance de 6 min » dès la première seconde.
-  if (doneSets === 0) plannedUpToNowSeconds = Math.min(Math.max(0, elapsedSeconds), WARMUP_SECONDS);
+  if (doneSets === 0) plannedUpToNowSeconds = Math.min(Math.max(0, elapsedSeconds), warmupSeconds);
 
   const remainingSeconds = Math.max(0, totalPlannedSeconds - plannedUpToNowSeconds);
 

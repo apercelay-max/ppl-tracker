@@ -501,6 +501,8 @@ shakePendingRef.current = false;
 flashShakeToast("Secousse détectée : indique d'abord tes reps");
 }, 300);
 }, [flashShakeToast]),
+// Sans ce message, secouer resterait sans effet et sans explication.
+onDenied: () => flashToast('Capteur refusé : valide tes séries au doigt'),
 });
 
 // Passer un repos une fois n'est pas une préférence : rien n'est mémorisé.

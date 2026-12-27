@@ -54,19 +54,27 @@ let permissionAsked = false;
 interface ShakeOptions {
   enabled: boolean;
   onShake: () => void;
+  /** iOS a refusé le capteur : à signaler, sinon secouer ne fait rien sans explication. */
+  onDenied?: () => void;
 }
 
-export const useShakeToValidate = ({ enabled, onShake }: ShakeOptions): void => {
+export const useShakeToValidate = ({ enabled, onShake, onDenied }: ShakeOptions): void => {
   // On garde le callback dans une ref : ça évite de désabonner/réabonner le
   // capteur à chaque rendu de l'écran de séance (qui re-crée la fonction).
   const onShakeRef = useRef(onShake);
   useEffect(() => { onShakeRef.current = onShake; }, [onShake]);
 
+  const onDeniedRef = useRef(onDenied);
+  useEffect(() => { onDeniedRef.current = onDenied; }, [onDenied]);
+
   // iOS oublie l'autorisation à chaque relance : sans la redemander au premier
   // toucher, le réglage restait allumé et secouer ne faisait rien.
   useEffect(() => {
     if (!enabled || permissionAsked || !motionPermissionNeeded()) return;
-    const ask = () => { permissionAsked = true; void requestMotionPermission(); };
+    const ask = () => {
+      permissionAsked = true;
+      void requestMotionPermission().then((ok) => { if (!ok) onDeniedRef.current?.(); });
+    };
     window.addEventListener('click', ask, { capture: true, once: true });
     return () => window.removeEventListener('click', ask, { capture: true });
   }, [enabled]);
