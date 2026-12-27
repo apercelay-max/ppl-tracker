@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { addPhoto, deletePhoto, listPhotos, type ProgressPhoto } from '../lib/progressPhotos';
+import { addPhoto, deletePhoto, listPhotos, updatePhotoDate, type ProgressPhoto } from '../lib/progressPhotos';
 
 // Photos de progression (écran Poids) : on les ajoute au fil des semaines et on
 // compare deux dates côte à côte. Rangées sur le téléphone seulement, voir
@@ -13,6 +13,12 @@ const gapLabel = (from: number, to: number): string => {
   if (days < 14) return `${days} jour${days > 1 ? 's' : ''} d'écart`;
   if (days < 61) return `${Math.round(days / 7)} semaines d'écart`;
   return `${Math.round(days / 30.4)} mois d'écart`;
+};
+
+/** Date au format d'un champ `<input type="date">`, à l'heure locale. */
+const toDateInput = (ts: number) => {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
 export const ProgressPhotos: React.FC = () => {
@@ -30,6 +36,13 @@ export const ProgressPhotos: React.FC = () => {
   const reload = () => listPhotos().then(setPhotos).catch(() => { setPhotos([]); setError('Les photos ne sont pas disponibles sur ce navigateur.'); });
   useEffect(() => { void reload(); }, []);
 
+  // Un « Suppr. ? » oublié à l'écran ne doit pas rester armé : une photo effacée est perdue.
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const t = setTimeout(() => setConfirmDelete(null), 4000);
+    return () => clearTimeout(t);
+  }, [confirmDelete]);
+
   // Une adresse locale par photo, créée et libérée dans le même effet (sinon
   // le double montage du mode développement les libérerait trop tôt).
   const [urls, setUrls] = useState<Map<string, string>>(new Map());
@@ -44,8 +57,10 @@ export const ProgressPhotos: React.FC = () => {
 
   // Par défaut : la toute première photo à gauche, la plus récente à droite.
   const byId = (id: string | null) => photos.find((p) => p.id === id);
-  const left = byId(leftId) ?? photos[0];
-  const right = byId(rightId) ?? photos[photos.length - 1];
+  const one = byId(leftId) ?? photos[0];
+  const two = byId(rightId) ?? photos[photos.length - 1];
+  // La plus ancienne toujours à gauche, quel que soit l'ordre du choix.
+  const [left, right] = one && two && one.takenAt > two.takenAt ? [two, one] : [one, two];
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -53,9 +68,15 @@ export const ProgressPhotos: React.FC = () => {
     if (!file) return;
     setBusy(true); setError(null);
     try {
-      const added = await addPhoto(file);
+      // La date du fichier vaut mieux que celle de l'import ; elle reste corrigeable.
+      const takenAt = file.lastModified > 0 && file.lastModified <= Date.now() ? file.lastModified : Date.now();
+      const added = await addPhoto(file, takenAt);
       await reload();
-      setRightId(added.id);
+      // La nouvelle photo face à la plus ancienne (ou à la plus récente si c'est elle la plus ancienne).
+      setLeftId(null);
+      setRightId(null);
+      const all = await listPhotos();
+      if (all[0]?.id === added.id) setLeftId(added.id); else setRightId(added.id);
     } catch {
       setError("La photo n'a pas pu être enregistrée (format non lu ou plus de place).");
     } finally {
@@ -64,20 +85,63 @@ export const ProgressPhotos: React.FC = () => {
   };
 
   const handleThumb = (id: string) => {
-    if (picking === 'left') setLeftId(id);
-    else if (picking === 'right') setRightId(id);
-    else setRightId(id);
+    // L'autre côté garde sa photo, même si les deux échangent leurs places ensuite.
+    const keep = picking === 'left' ? right : left;
+    setLeftId(keep?.id ?? null);
+    setRightId(id);
     setPicking(null);
+    setConfirmDelete(null);
   };
 
   const handleDelete = async (id: string) => {
     if (confirmDelete !== id) { setConfirmDelete(id); return; }
     setConfirmDelete(null);
-    await deletePhoto(id).catch(() => {});
+    setError(null);
+    try {
+      await deletePhoto(id);
+    } catch {
+      setError("La photo n'a pas pu être supprimée. Réessaie.");
+      return;
+    }
     if (leftId === id) setLeftId(null);
     if (rightId === id) setRightId(null);
     await reload();
   };
+
+  const handleDate = async (id: string, value: string) => {
+    const [y, m, d] = value.split('-').map(Number);
+    // Saisie au clavier : l'année passe par 0002, 0020… avant d'être complète.
+    if (!y || y < 2000 || value > toDateInput(Date.now())) return;
+    setError(null);
+    try {
+      await updatePhotoDate(id, new Date(y, m - 1, d, 12).getTime());
+      await reload();
+    } catch {
+      setError("La date n'a pas pu être enregistrée. Réessaie.");
+    }
+  };
+
+  // Sous la grande photo : sa date et sa suppression (une croix sur la vignette se touchait par erreur).
+  const tools = (p: ProgressPhoto) => (
+    <>
+      <input
+        key={p.id}
+        type="date"
+        defaultValue={toDateInput(p.takenAt)}
+        max={toDateInput(Date.now())}
+        onChange={(e) => void handleDate(p.id, e.target.value)}
+        style={dateInput}
+        aria-label={`Date de la photo du ${formatDay(p.takenAt)}`}
+      />
+      <button
+        type="button"
+        onClick={() => void handleDelete(p.id)}
+        style={{ ...delBtn, ...(confirmDelete === p.id ? delBtnConfirm : {}) }}
+      >
+        {confirmDelete === p.id ? 'Confirmer la suppression' : 'Supprimer'}
+      </button>
+    </>
+  );
 
   const side = (which: 'left' | 'right', p: ProgressPhoto | undefined, label: string) => (
     <div style={{ flex: 1, minWidth: 0 }}>
@@ -90,6 +154,7 @@ export const ProgressPhotos: React.FC = () => {
         {p && <img src={urls.get(p.id)} alt={`${label}, ${formatDay(p.takenAt)}`} style={img} />}
       </button>
       <p style={caption}><b style={{ color: 'var(--text-secondary)' }}>{label}</b> · {p ? formatDay(p.takenAt) : '—'}</p>
+      {p && tools(p)}
     </div>
   );
 
@@ -109,25 +174,19 @@ export const ProgressPhotos: React.FC = () => {
           </>
         )}
         {photos.length === 1 && (
-          <div style={{ ...frame, cursor: 'default' }}><img src={urls.get(photos[0].id)} alt={`Photo du ${formatDay(photos[0].takenAt)}`} style={img} /></div>
+          <>
+            <div style={{ ...frame, cursor: 'default' }}><img src={urls.get(photos[0].id)} alt={`Photo du ${formatDay(photos[0].takenAt)}`} style={img} /></div>
+            <p style={caption}>{formatDay(photos[0].takenAt)}</p>
+            {tools(photos[0])}
+          </>
         )}
 
         {photos.length > 0 && (
           <div style={thumbRow}>
             {[...photos].reverse().map((p) => (
-              <div key={p.id} style={{ position: 'relative', flexShrink: 0 }}>
-                <button type="button" onClick={() => handleThumb(p.id)} style={{ ...thumb, outline: p.id === left?.id || p.id === right?.id ? '2px solid var(--brand-1)' : 'none' }} aria-label={`Photo du ${formatDay(p.takenAt)}`}>
-                  <img src={urls.get(p.id)} alt="" style={img} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDelete(p.id)}
-                  style={{ ...delBtn, ...(confirmDelete === p.id ? delBtnConfirm : {}) }}
-                  aria-label={confirmDelete === p.id ? 'Confirmer la suppression' : 'Supprimer cette photo'}
-                >
-                  {confirmDelete === p.id ? 'Suppr. ?' : '×'}
-                </button>
-              </div>
+              <button key={p.id} type="button" onClick={() => handleThumb(p.id)} style={{ ...thumb, outline: p.id === left?.id || p.id === right?.id ? '2px solid var(--brand-1)' : 'none' }} aria-label={`Photo du ${formatDay(p.takenAt)}`}>
+                <img src={urls.get(p.id)} alt="" style={img} />
+              </button>
             ))}
           </div>
         )}
@@ -160,16 +219,21 @@ const frame: React.CSSProperties = {
 const img: React.CSSProperties = { width: '100%', height: '100%', objectFit: 'cover', display: 'block' };
 const caption: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 11, marginTop: 6, textAlign: 'center' };
 const hint: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 11, lineHeight: '15px', marginTop: 10 };
-const thumbRow: React.CSSProperties = { display: 'flex', gap: 8, overflowX: 'auto', marginTop: 12, paddingBottom: 4, paddingTop: 2 };
+const thumbRow: React.CSSProperties = { display: 'flex', gap: 8, overflowX: 'auto', marginTop: 12, padding: '2px 2px 4px' };
 const thumb: React.CSSProperties = {
-  display: 'block', width: 56, height: 74, borderRadius: 8, overflow: 'hidden', padding: 0,
+  display: 'block', flexShrink: 0, width: 56, height: 74, borderRadius: 8, overflow: 'hidden', padding: 0,
   background: 'var(--bg-elevated)', cursor: 'pointer', outlineOffset: 1,
 };
-const delBtn: React.CSSProperties = {
-  position: 'absolute', top: 2, right: 2, minWidth: 20, height: 20, borderRadius: 10, padding: '0 5px',
-  background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 12, lineHeight: '20px', cursor: 'pointer',
+const dateInput: React.CSSProperties = {
+  display: 'block', width: '100%', minWidth: 0, minHeight: 40, marginTop: 6, padding: '6px 8px', borderRadius: 10,
+  background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-primary)',
+  fontSize: 16, fontFamily: 'inherit', textAlign: 'center',
 };
-const delBtnConfirm: React.CSSProperties = { background: '#e53935', fontSize: 9, fontWeight: 700 };
+const delBtn: React.CSSProperties = {
+  display: 'block', width: '100%', minHeight: 40, marginTop: 4, borderRadius: 10,
+  color: 'var(--text-muted)', fontSize: 12, textDecoration: 'underline', cursor: 'pointer',
+};
+const delBtnConfirm: React.CSSProperties = { background: '#e53935', color: '#fff', fontWeight: 700, textDecoration: 'none' };
 const addBtn: React.CSSProperties = {
   display: 'block', width: '100%', marginTop: 12, textAlign: 'center',
   background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',

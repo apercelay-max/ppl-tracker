@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from './useAuth';
 import { useWorkoutStore } from '../store/workoutStore';
 import { saveBackup } from '../lib/localBackups';
-import { fetchRemoteData, pushRemoteData, getLocalSnapshot, applyRemoteSnapshot } from '../lib/sync';
-import type { RemoteRow } from '../lib/sync';
+import {
+  RESOLVED_KEY, isSyncResolved, fetchRemoteData, fetchRemoteUpdatedAt, pushRemoteData,
+  getLocalSnapshot, applyRemoteSnapshot, hashSnapshot, setConflictInfo, summarizeHistory,
+} from '../lib/sync';
+import type { RemoteRow, PushResult } from '../lib/sync';
+import { readStoredApiKey, resetChat, useCoachSession, writeCachedBrief, writeStoredApiKey } from '../utils/coachAi';
+import { writeCachedDaily } from '../utils/dailyBrief';
 
 export type SyncStatus = 'idle' | 'checking' | 'conflict' | 'syncing' | 'synced' | 'error';
 
@@ -11,196 +16,361 @@ export interface SyncConflict {
   remoteUpdatedAt: string;
 }
 
-// Clé locale (jamais synchronisée) qui retient, par utilisateur, si on a
-// déjà résolu le choix "cloud vs cet appareil" une première fois. Sans
-// ça, l'appli redemanderait à chaque connexion même après un premier
-// choix — et si elle était synchronisée, un autre appareil "hériterait"
-// à tort d'un choix qui ne le concerne pas.
-const RESOLVED_KEY = 'ppl-tracker-sync-resolved-user';
-// Clé locale (jamais synchronisée) : date `updated_at` du cloud telle que cet
-// appareil l'a vue à sa dernière synchro réussie (lecture appliquée ou envoi).
-// Au démarrage, si le cloud a une autre date, une autre séance y a été
-// enregistrée depuis : pousser nos données l'écraserait.
+// Clé locale (jamais synchronisée) : ce que cet appareil sait du cloud.
+//  - `at` / `hash` : date et empreinte à la dernière synchro réussie ;
+//  - `pending` : envois partis sans réponse. Ils ont pu arriver : sans ça,
+//    l'appli se croirait en conflit avec elle-même à la relance.
 const SEEN_KEY = 'ppl-tracker-sync-seen-updated-at';
 const PUSH_DEBOUNCE_MS = 2500;
-/** Nouvelle lecture du cloud après un échec (réseau coupé au démarrage). */
-const READ_RETRY_MS = 30_000;
+/** En pleine séance on tape sans arrêt et tout l'état repart à chaque envoi
+ *  (plus d'1 Mo avec un long historique) : on attend une vraie pause. */
+const PUSH_DEBOUNCE_SESSION_MS = 20_000;
+/** Nouvel essai après un échec : 30 s, puis 1 min, 2 min… jusqu'à 5 min. */
+const RETRY_MS = 30_000;
+const RETRY_MAX_MS = 300_000;
+/** Pas plus d'un contrôle du cloud au retour au premier plan toutes les 30 s. */
+const FOCUS_THROTTLE_MS = 30_000;
 
-const readSeen = (userId: string): string | null => {
+interface Mark { at: string; hash?: string }
+interface Seen extends Mark { pending?: Mark[] }
+
+const readSeen = (userId: string): Seen | null => {
   try {
     const raw = localStorage.getItem(SEEN_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { userId?: string; at?: string };
-    return parsed.userId === userId && typeof parsed.at === 'string' ? parsed.at : null;
+    const parsed = JSON.parse(raw) as Partial<Seen> & { userId?: string };
+    if (parsed.userId !== userId || typeof parsed.at !== 'string') return null;
+    return { at: parsed.at, hash: parsed.hash, pending: Array.isArray(parsed.pending) ? parsed.pending : [] };
   } catch { return null; }
 };
 
-const writeSeen = (userId: string, at: string) => {
-  try { localStorage.setItem(SEEN_KEY, JSON.stringify({ userId, at })); } catch { /* stockage indisponible */ }
+const writeSeen = (userId: string, seen: Seen) => {
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify({ userId, ...seen })); } catch { /* stockage indisponible */ }
 };
 
-/** Le cloud a-t-il changé depuis notre dernière synchro ? On compare les instants
- *  (Supabase et notre horloge n'écrivent pas la date avec le même format) et on
- *  teste « différent » plutôt que « plus récent » : l'horloge d'un autre appareil
- *  peut être en retard. Sans date mémorisée (appareil resté sur l'ancienne
- *  version), on ne sait pas : par prudence on considère que le cloud a changé. */
-const cloudChangedSince = (remoteUpdatedAt: string, seen: string | null): boolean => {
-  if (!seen) return true;
+/** Retrouve la date du cloud parmi celles que cet appareil connaît. On compare les
+ *  instants (Supabase et notre horloge n'écrivent pas la date avec le même format),
+ *  à l'égalité : l'horloge d'un autre appareil peut être en retard. */
+const findMark = (seen: Seen | null, remoteUpdatedAt: string): Mark | null => {
+  if (!seen) return null;
   const remote = Date.parse(remoteUpdatedAt);
-  const last = Date.parse(seen);
-  if (Number.isNaN(remote) || Number.isNaN(last)) return true;
-  return remote !== last;
+  return [seen, ...(seen.pending ?? [])].find((m) => Date.parse(m.at) === remote) ?? null;
+};
+
+const readResolved = (): string | null => {
+  try { return localStorage.getItem(RESOLVED_KEY); } catch { return null; }
+};
+const markResolved = (userId: string) => {
+  try { localStorage.setItem(RESOLVED_KEY, userId); } catch { /* stockage indisponible */ }
+};
+
+const localHash = () => hashSnapshot(getLocalSnapshot());
+
+/** Une séance en cours ici ne doit pas être remplacée sans demander. */
+const sessionRunning = () => {
+  const s = useWorkoutStore.getState().session;
+  return !!s && !s.isComplete;
+};
+
+/** Téléphone partagé : la conversation, les bilans et la clé IA du compte
+ *  précédent ne doivent pas passer au suivant. */
+const forgetCoachData = () => {
+  resetChat();
+  writeCachedBrief(null);
+  writeCachedDaily(null);
+  useCoachSession.setState({ brief: null, briefError: null, briefLoading: false, question: '', needsKey: false });
+  if (readStoredApiKey() && window.confirm('Une clé IA de l\'autre compte est enregistrée sur cet appareil. La supprimer ? (Annuler pour la garder)')) {
+    writeStoredApiKey('');
+  }
+};
+
+/** Les données d'un appareil neuf (pour « Commencer à zéro »). */
+const emptySnapshot = (): Record<string, unknown> => {
+  const api = useWorkoutStore as unknown as {
+    getInitialState: () => unknown;
+    persist: { getOptions: () => { partialize?: (state: unknown) => unknown } };
+  };
+  const initial = api.getInitialState();
+  return (api.persist.getOptions().partialize?.(initial) ?? initial) as Record<string, unknown>;
 };
 
 export function useCloudSync() {
   const { user } = useAuth();
+  // Tout dépend de l'identifiant et pas de l'objet `user` : Supabase en fournit un
+  // nouveau à chaque retour dans l'appli, ce qui annulait l'envoi en attente.
+  const userId = user?.id ?? null;
   const [status, setStatus] = useState<SyncStatus>('idle');
   const [conflict, setConflict] = useState<SyncConflict | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
-  // Vrai seulement après une lecture du cloud réussie (ou un choix explicite
-  // de l'utilisateur) pour CETTE session de l'appli — voir l'effet d'envoi
-  // plus bas, qui s'en sert pour ne jamais pousser sans avoir d'abord vu
-  // l'état réel du cloud.
-  const [readOk, setReadOk] = useState(false);
-  const handledUserId = useRef<string | null>(null);
+
+  const userRef = useRef<string | null>(null);
+  // Une seule opération réseau à la fois : un envoi lent ne doit pas arriver
+  // après le suivant et remettre un état ancien dans le cloud.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // Vrai seulement après une lecture du cloud réussie (ou un choix explicite) :
+  // on n'envoie jamais sans avoir d'abord vu l'état réel du cloud.
+  const readOk = useRef(false);
+  const inConflict = useRef(false);
   const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const readRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [readRetry, setReadRetry] = useState(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const failures = useRef(0);
+  const lastCheck = useRef(0);
 
-  // Résolution initiale : dès qu'un utilisateur est détecté (connexion ou
-  // session déjà active au chargement), on regarde ce qu'il y a dans le
-  // cloud pour décider quoi faire.
-  useEffect(() => {
-    if (!user) {
-      handledUserId.current = null;
-      setStatus('idle');
-      setConflict(null);
-      setReadOk(false);
-      return;
-    }
-    if (handledUserId.current === user.id) return;
-    handledUserId.current = user.id;
-
-    const alreadyResolved = localStorage.getItem(RESOLVED_KEY) === user.id;
-    const userId = user.id;
-
-    (async () => {
-      setStatus('checking');
-      let remote: RemoteRow | null;
-      try {
-        remote = await fetchRemoteData(userId);
-      } catch {
-        // Lecture impossible ≠ cloud vide : on n'envoie RIEN (ça écraserait le
-        // cloud avec les données de cet appareil) et on réessaie plus tard.
-        // readOk reste à false : sans ça, un appareil déjà résolu lors d'une
-        // session précédente (RESOLVED_KEY posé) aurait quand même laissé
-        // l'effet d'envoi plus bas pousser au premier changement du store,
-        // sans avoir vu l'état actuel du cloud pendant CETTE session.
-        handledUserId.current = null;
-        setStatus('error');
-        setReadOk(false);
-        if (readRetryTimer.current) clearTimeout(readRetryTimer.current);
-        readRetryTimer.current = setTimeout(() => setReadRetry((n) => n + 1), READ_RETRY_MS);
-        return;
-      }
-      setReadOk(true);
-
-      if (!remote) {
-        // Rien dans le cloud pour ce compte → première synchro, on y
-        // envoie les données de cet appareil.
-        const pushedAt = await pushRemoteData(userId, getLocalSnapshot());
-        localStorage.setItem(RESOLVED_KEY, userId);
-        if (pushedAt) { writeSeen(userId, pushedAt); setLastSyncedAt(Date.now()); }
-        setStatus(pushedAt ? 'synced' : 'error');
-        return;
-      }
-
-      if (alreadyResolved && !cloudChangedSince(remote.updated_at, readSeen(userId))) {
-        // Déjà résolu sur cet appareil ET le cloud n'a pas bougé depuis notre
-        // dernière synchro → cet appareil pousse simplement son état actuel.
-        const pushedAt = await pushRemoteData(userId, getLocalSnapshot());
-        if (pushedAt) { writeSeen(userId, pushedAt); setLastSyncedAt(Date.now()); }
-        setStatus(pushedAt ? 'synced' : 'error');
-        return;
-      }
-
-      // Des données existent déjà dans le cloud et soit ce n'est pas encore
-      // résolu ici, soit le cloud a été modifié ailleurs pendant que cet
-      // appareil était fermé → on laisse l'utilisateur choisir plutôt que
-      // d'écraser silencieusement l'un ou l'autre.
-      setConflict({ remoteUpdatedAt: remote.updated_at });
-      setStatus('conflict');
-    })();
-  }, [user, readRetry]);
-
-  // Pas de nouvelle lecture programmée une fois le hook démonté.
-  useEffect(() => () => {
-    if (readRetryTimer.current) clearTimeout(readRetryTimer.current);
+  const enqueue = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const next = queue.current.then(task);
+    queue.current = next.catch((err) => { console.error('useCloudSync', err); });
+    return next;
   }, []);
 
-  const resolveUseCloud = useCallback(async () => {
-    if (!user) return;
-    setStatus('checking');
+  const clearRetry = () => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+  };
+
+  const succeed = useCallback(() => {
+    failures.current = 0;
+    clearRetry();
+    // Une modification faite pendant l'envoi attend encore son tour.
+    setStatus(pushTimer.current ? 'syncing' : 'synced');
+    setLastSyncedAt(Date.now());
+  }, []);
+
+  const openConflict = useCallback((remote: RemoteRow | null, otherAccount: boolean) => {
+    inConflict.current = true;
+    setConflictInfo({ otherAccount, cloud: remote ? summarizeHistory(remote.data?.history) : null });
+    setConflict({ remoteUpdatedAt: remote?.updated_at ?? '' });
+    setStatus('conflict');
+  }, []);
+
+  const closeConflict = useCallback(() => {
+    inConflict.current = false;
+    readOk.current = true;
+    setConflict(null);
+  }, []);
+
+  /** Envoie l'état actuel. `expected` : voir pushRemoteData. */
+  const send = useCallback(async (uid: string, expected: string[] | null): Promise<PushResult['status']> => {
+    const data = getLocalSnapshot();
+    const hash = hashSnapshot(data);
+    const at = new Date().toISOString();
+    const seen = readSeen(uid);
+    writeSeen(uid, { at: seen?.at ?? '', hash: seen?.hash, pending: [...(seen?.pending ?? []).slice(-4), { at, hash }] });
+    const result = await pushRemoteData(uid, data, at, expected);
+    if (result.status === 'ok' && userRef.current === uid) writeSeen(uid, { at: result.updatedAt, hash });
+    return result.status;
+  }, []);
+
+  /** Lit le cloud et décide : ne rien faire, envoyer, charger ou demander. */
+  const reconcile = useCallback(async (uid: string): Promise<void> => {
+    // Après chaque attente : le compte a pu être déconnecté ou remplacé.
+    const gone = () => userRef.current !== uid;
+    if (gone() || inConflict.current) return;
+
+    const fail = () => {
+      setStatus('error');
+      clearRetry();
+      const delay = Math.min(RETRY_MS * 2 ** failures.current, RETRY_MAX_MS);
+      failures.current += 1;
+      retryTimer.current = setTimeout(() => { void enqueue(() => reconcile(uid)); }, delay);
+    };
+    const sendAndReport = async (expected: string[]) => {
+      const result = await send(uid, expected);
+      if (gone()) return;
+      if (result === 'ok') { markResolved(uid); succeed(); } else fail();
+    };
+
     let remote: RemoteRow | null;
     try {
-      remote = await fetchRemoteData(user.id);
+      remote = await fetchRemoteData(uid);
     } catch {
-      // Le cloud n'a pas pu être lu : le choix reste ouvert (rien n'est marqué
-      // comme résolu, sinon le prochain envoi écraserait le cloud sans l'avoir chargé).
-      setStatus('error');
+      // Lecture impossible ≠ cloud vide : on n'envoie RIEN, on réessaiera.
+      if (!gone()) fail();
       return;
     }
-    if (remote) {
-      // Les données de cet appareil vont être remplacées : on en garde une copie.
-      await saveBackup('safety', 'Avant remplacement par les données du cloud');
-      applyRemoteSnapshot(remote.data);
-      writeSeen(user.id, remote.updated_at);
+    if (gone()) return;
+
+    const resolved = isSyncResolved(uid);
+    const otherAccount = !resolved && readResolved() !== null;
+
+    if (!remote) {
+      // Compte neuf sur un téléphone qui a servi à quelqu'un d'autre : on demande.
+      if (otherAccount) { openConflict(null, true); return; }
+      readOk.current = true;
+      await sendAndReport([]);
+      return;
     }
-    localStorage.setItem(RESOLVED_KEY, user.id);
-    setReadOk(true);
-    setConflict(null);
-    setStatus('synced');
-    setLastSyncedAt(Date.now());
-  }, [user]);
 
-  const resolveUseDevice = useCallback(async () => {
-    if (!user) return;
+    const seen = readSeen(uid);
+    const mine = localHash();
+    const known = findMark(seen, remote.updated_at);
+
+    // Même contenu des deux côtés : rien à envoyer ni à demander.
+    if (!otherAccount && (hashSnapshot(remote.data) === mine || (resolved && known?.hash === mine))) {
+      markResolved(uid);
+      writeSeen(uid, { at: remote.updated_at, hash: mine });
+      readOk.current = true;
+      succeed();
+      return;
+    }
+    // Le cloud n'a pas bougé : seul cet appareil a du neuf.
+    if (resolved && known) {
+      readOk.current = true;
+      await sendAndReport([remote.updated_at]);
+      return;
+    }
+    // Le cloud a bougé et rien n'a changé ici depuis : on le charge.
+    if (resolved && seen?.hash === mine && !sessionRunning()) {
+      await saveBackup('safety', 'Avant mise à jour depuis le cloud');
+      if (gone()) return;
+      if (localHash() === mine) {
+        applyRemoteSnapshot(remote.data);
+        writeSeen(uid, { at: remote.updated_at, hash: localHash() });
+        readOk.current = true;
+        succeed();
+        return;
+      }
+    }
+    // Les deux côtés ont changé : on laisse l'utilisateur choisir plutôt que
+    // d'écraser silencieusement l'un ou l'autre.
+    openConflict(remote, otherAccount);
+  }, [enqueue, send, succeed, openConflict]);
+
+  /** Envoi d'une modification faite sur cet appareil. */
+  const pushChanges = useCallback(async (uid: string): Promise<void> => {
+    if (userRef.current !== uid || inConflict.current || !readOk.current || !isSyncResolved(uid)) return;
+    const seen = readSeen(uid);
+    if (seen?.hash === localHash() && !seen.pending?.length) { setStatus('synced'); return; }
+    const expected = [seen?.at ?? '', ...(seen?.pending ?? []).map((m) => m.at)].filter(Boolean);
+    if (expected.length === 0) { await reconcile(uid); return; }
     setStatus('syncing');
-    const pushedAt = await pushRemoteData(user.id, getLocalSnapshot());
-    if (pushedAt) writeSeen(user.id, pushedAt);
-    localStorage.setItem(RESOLVED_KEY, user.id);
-    // Choix explicite de l'utilisateur ("garder cet appareil") : il vaut
-    // comme lecture confirmée, même sans nouvelle lecture du cloud.
-    setReadOk(true);
-    setConflict(null);
-    setStatus(pushedAt ? 'synced' : 'error');
-    if (pushedAt) setLastSyncedAt(Date.now());
-  }, [user]);
+    const result = await send(uid, expected);
+    if (userRef.current !== uid) return;
+    if (result === 'ok') succeed();
+    // Refusé ou raté : reconcile relit le cloud et programme un nouvel essai si besoin.
+    else await reconcile(uid);
+  }, [reconcile, send, succeed]);
 
-  // Une fois résolu, chaque changement du store déclenche un envoi vers
-  // le cloud (avec un léger débounce pour ne pas spammer l'API à chaque
-  // frappe pendant une saisie de série).
+  // Résolution initiale : dès qu'un utilisateur est détecté (connexion ou
+  // session déjà active au chargement), puis suivi de ses modifications.
   useEffect(() => {
-    if (!user || conflict || !readOk) return;
-    const userId = user.id;
-    const unsubscribe = useWorkoutStore.subscribe(() => {
-      // Tant que le choix cloud / appareil n'est pas fait (ou que la première
-      // lecture a échoué), on n'envoie rien : ce serait écraser le cloud.
-      try { if (localStorage.getItem(RESOLVED_KEY) !== userId) return; } catch { return; }
+    userRef.current = userId;
+    readOk.current = false;
+    inConflict.current = false;
+    failures.current = 0;
+    setConflict(null);
+    if (!userId) { setStatus('idle'); return; }
+
+    setStatus('checking');
+    void enqueue(() => reconcile(userId));
+
+    /** Envoie tout de suite ce qui attendait la fin du délai. */
+    const flush = () => {
+      if (!pushTimer.current) return;
+      clearTimeout(pushTimer.current);
+      pushTimer.current = null;
+      void enqueue(() => pushChanges(userId));
+    };
+
+    const { partialize } = (useWorkoutStore as unknown as {
+      persist: { getOptions: () => { partialize?: (state: unknown) => unknown } };
+    }).persist.getOptions();
+    const persisted = (state: unknown) => (partialize?.(state) ?? state) as Record<string, unknown>;
+
+    const unsubscribe = useWorkoutStore.subscribe((state, previous) => {
+      const now = persisted(state);
+      const before = persisted(previous);
+      if (!Object.keys(now).some((k) => k !== 'timer' && now[k] !== before[k])) return;
+      if (inConflict.current || !readOk.current) return;
       if (pushTimer.current) clearTimeout(pushTimer.current);
-      pushTimer.current = setTimeout(() => {
-        setStatus('syncing');
-        pushRemoteData(userId, getLocalSnapshot()).then((pushedAt) => {
-          if (pushedAt) { writeSeen(userId, pushedAt); setLastSyncedAt(Date.now()); }
-          setStatus(pushedAt ? 'synced' : 'error');
-        });
-      }, PUSH_DEBOUNCE_MS);
+      // Fin de séance : on envoie tout de suite. Quitter l'appli aussi (voir onVisibility).
+      const running = (s: typeof state) => !!s.session && !s.session.isComplete;
+      const delay = running(state) ? PUSH_DEBOUNCE_SESSION_MS : running(previous) ? 0 : PUSH_DEBOUNCE_MS;
+      pushTimer.current = setTimeout(flush, delay);
+      setStatus('syncing');
     });
+
+    const retryNow = () => {
+      if (!retryTimer.current) return false;
+      clearRetry();
+      failures.current = 0;
+      void enqueue(() => reconcile(userId));
+      return true;
+    };
+
+    const onVisibility = () => {
+      // Téléphone verrouillé ou appli quittée : le délai ne se terminerait pas.
+      if (document.visibilityState === 'hidden') { flush(); return; }
+      if (retryNow() || !readOk.current || inConflict.current) return;
+      if (Date.now() - lastCheck.current < FOCUS_THROTTLE_MS) return;
+      lastCheck.current = Date.now();
+      // Un autre appareil a pu enregistrer pendant que celui-ci dormait.
+      void enqueue(async () => {
+        try {
+          const at = await fetchRemoteUpdatedAt(userId);
+          if (userRef.current !== userId || (at && findMark(readSeen(userId), at))) return;
+        } catch { return; }
+        await reconcile(userId);
+      });
+    };
+    const onOnline = () => { retryNow(); };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('online', onOnline);
     return () => {
       unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('online', onOnline);
       if (pushTimer.current) clearTimeout(pushTimer.current);
+      pushTimer.current = null;
+      clearRetry();
     };
-  }, [user, conflict, readOk]);
+  }, [userId, enqueue, reconcile, pushChanges]);
+
+  // Les deux choix renvoient `false` s'ils n'ont pas pu aller au bout : la
+  // fenêtre reste alors ouverte et rien n'est marqué comme résolu.
+  const resolveUseCloud = useCallback((): Promise<boolean> => enqueue(async () => {
+    const uid = userRef.current;
+    if (!uid) return false;
+    let remote: RemoteRow | null;
+    try { remote = await fetchRemoteData(uid); } catch { return false; }
+    if (userRef.current !== uid) return false;
+
+    const otherAccount = !isSyncResolved(uid) && readResolved() !== null;
+    if (remote || otherAccount) {
+      // Les données de cet appareil vont être remplacées : on en garde une copie.
+      await saveBackup('safety', remote ? 'Avant remplacement par les données du cloud' : 'Avant de repartir de zéro');
+      if (userRef.current !== uid) return false;
+      applyRemoteSnapshot(remote ? remote.data : emptySnapshot());
+    }
+    if (otherAccount) forgetCoachData();
+    if (remote) writeSeen(uid, { at: remote.updated_at, hash: localHash() });
+    markResolved(uid);
+    closeConflict();
+    if (!remote) await reconcile(uid);
+    else succeed();
+    return true;
+  }), [enqueue, reconcile, closeConflict, succeed]);
+
+  const resolveUseDevice = useCallback((): Promise<boolean> => enqueue(async () => {
+    const uid = userRef.current;
+    if (!uid) return false;
+    let remote: RemoteRow | null;
+    try { remote = await fetchRemoteData(uid); } catch { return false; }
+    if (userRef.current !== uid) return false;
+    // Le cloud va être écrasé : on le garde d'abord en copie de secours.
+    if (remote) {
+      await saveBackup('safety', 'Cloud avant remplacement par cet appareil', JSON.stringify({ state: remote.data, version: 0 }));
+      if (userRef.current !== uid) return false;
+    }
+    const result = await send(uid, null);
+    if (userRef.current !== uid || result !== 'ok') return false;
+    markResolved(uid);
+    closeConflict();
+    succeed();
+    return true;
+  }), [enqueue, send, closeConflict, succeed]);
 
   return { status, conflict, resolveUseCloud, resolveUseDevice, lastSyncedAt };
 }

@@ -52,6 +52,12 @@ export const listPhotos = async (): Promise<ProgressPhoto[]> => {
 
 export const deletePhoto = (id: string): Promise<undefined> => run('readwrite', (s) => s.delete(id) as IDBRequest<undefined>);
 
+/** Corrige la date d'une photo (celle d'une photo importée n'est pas toujours la bonne). */
+export const updatePhotoDate = async (id: string, takenAt: number): Promise<void> => {
+  const photo = await run<ProgressPhoto | undefined>('readonly', (s) => s.get(id) as IDBRequest<ProgressPhoto | undefined>);
+  if (photo) await run('readwrite', (s) => s.put({ ...photo, takenAt }));
+};
+
 /** Réduit l'image (côté le plus long : MAX_SIDE px) et la ré-encode en JPEG. */
 const shrinkImage = (file: Blob): Promise<Blob> =>
   new Promise((resolve, reject) => {
