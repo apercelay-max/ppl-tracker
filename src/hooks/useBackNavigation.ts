@@ -30,6 +30,11 @@ export function useBackNavigation(depth: number, onBack: () => void) {
       if (rewinding.current) {
         rewinding.current = false;
         position.current = target;
+      } else if (target > 0 && target === position.current) {
+        // Deux entrées au même niveau (laissées par ce changement d'ancre) :
+        // on saute la deuxième, sinon le premier « retour » ne ferait rien.
+        window.history.back();
+        return;
       } else {
         const wentBack = target < position.current;
         position.current = target;
