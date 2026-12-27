@@ -45,7 +45,7 @@ export const ProgrammesPanel: React.FC = () => {
   const filteredPrograms = useMemo(() => programs.filter((p) => {
     if (q === '') return true;
     const haystack = normalize([p.name, p.focusLabel, p.shortDescription].join(' '));
-    return haystack.includes(q);
+    return q.split(/\s+/).every((word) => haystack.includes(word));
   }), [programs, q]);
 
   const openProgram = programs.find((p) => p.id === openId) ?? null;
@@ -125,6 +125,8 @@ export const ProgrammesPanel: React.FC = () => {
             flash(`« ${openProgram.name} » est maintenant ton programme actif.`);
           }}
           onDelete={openProgram.isCustom ? () => {
+            const active = openProgram.id === activeProgramId ? ' C\'est ton programme actif.' : '';
+            if (!window.confirm(`Supprimer le programme « ${openProgram.name} » ?${active} L'historique déjà enregistré n'est pas touché.`)) return;
             removeCustomProgram(openProgram.id);
             setOpenId(null);
             flash(`« ${openProgram.name} » supprimé.`);
@@ -270,11 +272,19 @@ const GeneratorForm: React.FC<{ onSave: (p: Program) => void; onCancel: () => vo
   const [preview, setPreview] = useState<ReturnType<typeof generateProgram> | null>(null);
   const [name, setName] = useState('');
 
-  const set = <K extends keyof GeneratorPrefs>(key: K, value: GeneratorPrefs[K]) =>
+  // L'aperçu ne vaut que pour les réglages qui l'ont produit : sans ça, on
+  // enregistrait 3 séances après en avoir choisi 6.
+  const set = <K extends keyof GeneratorPrefs>(key: K, value: GeneratorPrefs[K]) => {
     setPrefs((p) => ({ ...p, [key]: value }));
+    setPreview(null);
+  };
 
   const toggleIn = (list: string[], value: string) =>
     list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
+
+  // Même valeur par défaut que le générateur, pour que la case montre ce qu'il fera.
+  const pullupBar = prefs.pullupBar ?? (prefs.equipment.length === 0 ||
+    prefs.equipment.includes('Machine') || prefs.equipment.includes('Poulie'));
 
   // La graine change à chaque génération : "Régénérer" propose d'autres
   // exercices avec exactement les mêmes préférences.
@@ -328,6 +338,7 @@ const GeneratorForm: React.FC<{ onSave: (p: Program) => void; onCancel: () => vo
               onClick={() => set('equipment', toggleIn(prefs.equipment, eq) as Equipment[])}
             />
           ))}
+          <Chip label="Barre de traction" active={pullupBar} onClick={() => set('pullupBar', !pullupBar)} />
         </Row>
         <p style={hint}>
           Le poids du corps reste toujours disponible, même si tu ne le coches pas.
@@ -380,7 +391,7 @@ const GeneratorForm: React.FC<{ onSave: (p: Program) => void; onCancel: () => vo
           <p style={sourceNote}>{preview.program.source}</p>
 
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            <button onClick={() => onSave(preview.program)} style={{ ...actionBtn, ...actionPrimary, flex: 1 }}>
+            <button onClick={() => onSave({ ...preview.program, name: name.trim() || preview.program.name })} style={{ ...actionBtn, ...actionPrimary, flex: 1 }}>
               Enregistrer et activer
             </button>
             <button onClick={onCancel} style={actionBtn}>Annuler</button>

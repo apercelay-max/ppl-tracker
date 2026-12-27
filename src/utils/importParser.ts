@@ -1,5 +1,8 @@
 import { WorkoutDay, Exercise } from '../data/types';
 import { Program } from '../data/programs';
+import { findCatalogExercise } from './catalogMatch';
+import { guessMuscleGroup } from './muscleMap';
+import { splitCsv } from './historyImport';
 
 // ─── Import "intelligent" local — sans appel à une API IA externe ─────────
 // Analyse un fichier de n'importe quel format texte (JSON, CSV, texte
@@ -20,25 +23,8 @@ export interface ImportResult {
 
 const NEUTRAL_ACCENTS = ['#7c6fcd', '#e03030', '#e8a020', '#2563eb', '#16a34a', '#ea580c', '#d946ef', '#0891b2'];
 
-const MUSCLE_KEYWORDS: { pattern: RegExp; group: string }[] = [
-  { pattern: /dos|pull|tirage|rowing|row|traction|pulldown|lat/i, group: 'DOS' },
-  { pattern: /pec|push|d[ée]velopp[ée]|pompe|dip|bench|chest/i, group: 'PECS' },
-  { pattern: /[ée]paule|shoulder|militaire|overhead|[ée]l[ée]vation|press militaire/i, group: 'ÉPAULES' },
-  { pattern: /triceps|extension.*(triceps|corde|poulie haute)/i, group: 'TRICEPS' },
-  { pattern: /biceps|curl/i, group: 'BICEPS' },
-  { pattern: /quad|squat|presse.*cuisse|leg press|fente|lunge/i, group: 'QUADRICEPS' },
-  { pattern: /ischio|soulev[ée]|deadlift|rdl|leg curl|fessier|hip thrust|glute/i, group: 'ISCHIOS & FESSIERS' },
-  { pattern: /mollet|calf/i, group: 'MOLLETS' },
-  { pattern: /abdo|crunch|gainage|planche|plank|core/i, group: 'ABDOS' },
-  { pattern: /avant-?bras|forearm/i, group: 'AVANT-BRAS' },
-];
-
-const guessMuscleGroup = (exerciseName: string): string => {
-  for (const { pattern, group } of MUSCLE_KEYWORDS) {
-    if (pattern.test(exerciseName)) return group;
-  }
-  return 'AUTRE';
-};
+// Le catalogue d'abord, les mots du nom sinon.
+const muscleOf = (name: string): string => findCatalogExercise('', name)?.group ?? guessMuscleGroup(name);
 
 const slugify = (s: string): string =>
   s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -47,7 +33,7 @@ const slugify = (s: string): string =>
 const makeExercise = (idBase: string, index: number, name: string, sets: number, reps: string, restSeconds: number): Exercise => ({
   id: `${idBase}-ex${index}`,
   name: name.trim(),
-  muscleGroup: guessMuscleGroup(name),
+  muscleGroup: muscleOf(name),
   sets, targetReps: reps, restSeconds,
   restMode: 'normal', isSuperset: false,
   notes: 'Importé automatiquement — vérifie les séries/répétitions/temps de repos.',
@@ -57,7 +43,7 @@ const buildProgramFromDays = (
   programId: string,
   programName: string,
   source: string,
-  daysRaw: { name: string; exercises: { name: string; sets?: number; reps?: string; restSeconds?: number }[] }[],
+  daysRaw: RawDay[],
 ): Program => {
   const workouts: WorkoutDay[] = daysRaw.map((d, di) => {
     const dayId = `${programId}-${slugify(d.name)}-${di}`;
@@ -66,7 +52,7 @@ const buildProgramFromDays = (
       dayNumber: di + 1,
       name: d.name || `Jour ${di + 1}`,
       focus: 'Séance importée',
-      muscleGroups: Array.from(new Set(d.exercises.map((e) => guessMuscleGroup(e.name)))).join(' / '),
+      muscleGroups: Array.from(new Set(d.exercises.map((e) => muscleOf(e.name)))).join(' / '),
       estimatedDuration: `≈ ${Math.max(20, d.exercises.length * 8)} min`,
       exercises: d.exercises.map((e, ei) =>
         makeExercise(dayId, ei, e.name, e.sets ?? 3, e.reps ?? '10-12', e.restSeconds ?? 90)
@@ -93,8 +79,18 @@ const buildProgramFromDays = (
 };
 
 // ── Détection de colonnes par en-tête (partagée CSV + Excel) ────────────
+type RawExercise = { name: string; sets?: number; reps?: string; restSeconds?: number };
+type RawDay = { name: string; exercises: RawExercise[] };
+
 const findColInHeader = (header: string[], ...names: string[]): number =>
   header.findIndex((h) => names.some((n) => h.includes(n)));
+
+// « nombre de séries » contient « nom » : on cherche d'abord « exercice », et
+// « nom » seulement s'il forme à lui seul le titre de la colonne.
+const findExerciseCol = (header: string[]): number => {
+  const col = header.findIndex((h) => /exo|exercice|exercise|mouvement/.test(h) && !/s[ée]rie|rep|rép|repos|nombre/.test(h));
+  return col !== -1 ? col : header.findIndex((h) => /^(noms?|names?)$/.test(h.trim()));
+};
 
 // « rep » est aussi le début de « repos » : sans cette exclusion, une colonne
 // « Repos » placée avant « Reps » était lue comme les répétitions (« 90 »).
@@ -102,64 +98,87 @@ const findColInHeader = (header: string[], ...names: string[]): number =>
 const findRepsCol = (header: string[]): number =>
   header.findIndex((h) => (h.includes('rep') || h.includes('rép')) && !h.includes('repos'));
 
+// 0 série (ou négatif) ferait un exercice vide, impossible à valider ; au-delà
+// de 20, c'est une autre colonne qui a été lue.
+const parseSets = (raw: unknown): number | undefined => {
+  const n = parseInt(String(raw ?? ''), 10);
+  return n >= 1 && n <= 20 ? n : undefined;
+};
+
+/** « 90 », « 90s », « 2 min », « 1:30 », « 1'30 », « 1min30 » → secondes (900 au plus). */
+const parseRest = (raw: unknown, header = ''): number | undefined => {
+  const t = String(raw ?? '').trim().toLowerCase()
+    .replace(/,/g, '.')
+    .replace(/[’′]/g, "'")
+    // « 1-2 min » : on garde la première valeur avec son unité.
+    .replace(/^(\d+(?:\.\d+)?)\s*(?:-|–|à)\s*\d+(?:\.\d+)?/, '$1');
+  let sec: number;
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/^(\d+):(\d{2}):(\d{2})/))) {
+    // Excel transforme « 1:30 » en 01:30:00, qui veut dire ici 1 min 30.
+    sec = m[3] === '00' && +m[1] > 0 ? +m[1] * 60 + +m[2] : +m[1] * 3600 + +m[2] * 60 + +m[3];
+  } else if ((m = t.match(/^(\d+)\s*[:']\s*(\d{1,2})/))) {
+    sec = +m[1] * 60 + +m[2];
+  } else if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|mn|m(?![a-z])|')\s*(\d{1,2})?/))) {
+    sec = +m[1] * 60 + +(m[2] ?? 0);
+  } else if ((m = t.match(/^\d+(?:\.\d+)?/))) {
+    const inMinutes = m[0] === t && /\bmin|\bmn\b/.test(header) && !/minimum/.test(header);
+    sec = +m[0] * (inMinutes ? 60 : 1);
+  } else return undefined;
+  // 0 est une valeur de repos valide (pas de pause entre les séries).
+  return Math.min(900, Math.round(sec));
+};
+
 // Transforme un tableau de lignes (en-tête + données) en jours/exercices.
 // Si une colonne "jour/séance" existe dans l'en-tête, on regroupe par
 // cette colonne ; sinon toutes les lignes vont dans `fallbackDayName`
 // (utilisé pour l'Excel : chaque feuille = un jour par défaut).
-const rowsToDays = (
-  header: string[],
-  rows: string[][],
-  fallbackDayName: string,
-): { name: string; exercises: { name: string; sets?: number; reps?: string; restSeconds?: number }[] }[] | null => {
+const rowsToDays = (header: string[], rows: string[][], fallbackDayName: string): RawDay[] | null => {
   const colDay = findColInHeader(header, 'jour', 'séance', 'seance', 'day');
-  const colEx = findColInHeader(header, 'exercice', 'exercise', 'nom');
+  const colEx = findExerciseCol(header);
   const colSets = findColInHeader(header, 'série', 'serie', 'set');
   const colReps = findRepsCol(header);
   const colRest = findColInHeader(header, 'repos', 'rest');
   if (colEx === -1) return null;
 
-  const dayMap = new Map<string, { name: string; exercises: { name: string; sets?: number; reps?: string; restSeconds?: number }[] }>();
+  const dayMap = new Map<string, RawDay>();
+  // Le jour n'est souvent écrit qu'une fois (cellules fusionnées, ligne de
+  // titre) : il vaut jusqu'au suivant.
+  let currentDay = fallbackDayName;
   for (const cells of rows) {
+    if (colDay !== -1 && colDay !== colEx && cells[colDay]) currentDay = cells[colDay];
     const exName = cells[colEx];
     if (!exName) continue;
-    const dayName = colDay !== -1 && cells[colDay] ? cells[colDay] : fallbackDayName;
-    const sets = colSets !== -1 ? parseInt(cells[colSets], 10) : undefined;
-    const reps = colReps !== -1 ? cells[colReps] : undefined;
-    const restRaw = colRest !== -1 ? parseInt(cells[colRest], 10) : undefined;
-    if (!dayMap.has(dayName)) dayMap.set(dayName, { name: dayName, exercises: [] });
-    dayMap.get(dayName)!.exercises.push({
+    if (!dayMap.has(currentDay)) dayMap.set(currentDay, { name: currentDay, exercises: [] });
+    dayMap.get(currentDay)!.exercises.push({
       name: exName,
-      // 0 série (ou négatif) ferait un exercice vide, impossible à valider.
-      sets: sets !== undefined && Number.isFinite(sets) && sets > 0 ? sets : undefined,
-      reps: reps || undefined,
-      // 0 est une valeur de repos valide (pas de pause entre les séries) :
-      // seul un nombre négatif ou absent doit retomber sur le défaut (90 s).
-      restSeconds: restRaw !== undefined && Number.isFinite(restRaw) && restRaw >= 0 ? restRaw : undefined,
+      sets: colSets !== -1 ? parseSets(cells[colSets]) : undefined,
+      reps: (colReps !== -1 && cells[colReps]) || undefined,
+      restSeconds: colRest !== -1 ? parseRest(cells[colRest], header[colRest]) : undefined,
     });
   }
   return Array.from(dayMap.values());
 };
 
 // ── CSV ─────────────────────────────────────────────────────────────────
+const readRows = (content: string): string[][] => splitCsv(content).map((r) => r.map((c) => c.trim()));
+
 const parseCsv = (content: string, programId: string, programName: string): ImportResult => {
-  const lines = content.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length < 2) {
+  const rows = readRows(content);
+  if (rows.length < 2) {
     return { program: null, warnings: ['Le fichier CSV semble vide ou incomplet.'], isBackupFile: false, daysDetected: 0, exercisesDetected: 0 };
   }
-  const splitRow = (line: string) => line.split(/[,;\t]/).map((c) => c.trim());
-  const header = splitRow(lines[0]).map((h) => h.toLowerCase());
-  const colEx = findColInHeader(header, 'exercice', 'exercise', 'nom');
+  const header = rows[0].map((h) => h.toLowerCase());
 
   const warnings: string[] = [];
-  if (colEx === -1) {
+  if (findExerciseCol(header) === -1) {
     warnings.push('Aucune colonne "exercice" reconnue dans l\'en-tête — import annulé.');
     return { program: null, warnings, isBackupFile: false, daysDetected: 0, exercisesDetected: 0 };
   }
 
   const colSets = findColInHeader(header, 'série', 'serie', 'set');
   const colReps = findRepsCol(header);
-  const dataRows = lines.slice(1).map(splitRow);
-  const daysRaw = rowsToDays(header, dataRows, 'Jour 1') ?? [];
+  const daysRaw = rowsToDays(header, rows.slice(1), 'Jour 1') ?? [];
 
   const daysRawNonEmpty = daysRaw.filter((d) => d.exercises.length > 0);
   if (daysRawNonEmpty.length === 0) {
@@ -207,7 +226,7 @@ export const parseExcelWorkbook = async (file: File): Promise<ImportResult> => {
     };
   }
 
-  const allDays: { name: string; exercises: { name: string; sets?: number; reps?: string; restSeconds?: number }[] }[] = [];
+  const allDays: RawDay[] = [];
   let sheetsSkipped = 0;
 
   for (const sheetName of workbook.SheetNames as string[]) {
@@ -246,35 +265,55 @@ export const parseExcelWorkbook = async (file: File): Promise<ImportResult> => {
 };
 
 // ── Texte libre ─────────────────────────────────────────────────────────
-const DAY_HEADER_RE = /^(?:jour|séance|seance|day|semaine)\s*\d*\s*[:\-–]?\s*(.*)$/i;
+const DAY_HEADER_RE = /^(?:jour|séance|seance|day|semaine)s?\b\s*(\d+)?\s*([:\-–])?\s*(.*)$/i;
+// « 8 », « 8-12 », « 45s », « 1 min », « AMRAP ».
+const REPS = '(?:(amrap|max(?:imum)?)\\b|(\\d+(?:\\s*[-–]\\s*\\d+)?)(?:\\s*(secondes?|sec|s|minutes?|min|mn)(?![a-zà-ÿ]))?)';
 // "Nom 4x8 80kg", "Nom: 4x8", "Nom 4 x 8-12", "Nom - 3 séries de 10"
-const EXO_LINE_RE = /^(.+?)[\s:\-–]+(\d+)\s*x\s*([\d\-–]+)(?:\s*[@àa]?\s*([\d.,]+)\s*kg)?/i;
-const EXO_LINE_RE_ALT = /^(.+?)[\s:\-–]+(\d+)\s*s[ée]ries?\s*(?:de|x)?\s*([\d\-–]+)/i;
+const EXO_LINE_RES = [
+  new RegExp(`^(.+?)[\\s:\\-–]+(\\d+)\\s*x\\s*${REPS}`, 'i'),
+  new RegExp(`^(.+?)[\\s:\\-–]+(\\d+)\\s*s[ée]ries?\\s*(?:de|x)?\\s*${REPS}`, 'i'),
+];
+
+// Les puces et numéros d'une liste copiée depuis les Notes ne font pas partie du nom.
+const cleanLine = (line: string): string =>
+  line.trim()
+    .replace(/^(?:[-–—•*·]|\d+[.)])\s+/, '')
+    .replace(/(\d)\s*×\s*/g, '$1x');
+
+const parseExerciseLine = (line: string): RawExercise | null => {
+  for (const re of EXO_LINE_RES) {
+    const m = line.match(re);
+    if (!m) continue;
+    const [, name, sets, amrap, range, unit] = m;
+    let reps = amrap ? 'AMRAP' : range.replace(/\s/g, '');
+    // Même écriture que les programmes intégrés : « 45 s ».
+    if (!amrap && unit) {
+      const factor = unit.toLowerCase().startsWith('m') ? 60 : 1;
+      reps = `${reps.split(/[-–]/).map((n) => +n * factor).join('-')} s`;
+    }
+    return { name, sets: parseSets(sets), reps };
+  }
+  return null;
+};
 
 const parsePlainText = (content: string, programId: string, programName: string): ImportResult => {
-  const lines = content.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const days: { name: string; exercises: { name: string; sets?: number; reps?: string }[] }[] = [];
+  const lines = content.split(/\r?\n/).map(cleanLine).filter(Boolean);
+  const days: RawDay[] = [];
   const warnings: string[] = [];
   let skipped = 0;
 
   for (const line of lines) {
+    const exercise = parseExerciseLine(line);
+    if (exercise) {
+      if (days.length === 0) days.push({ name: 'Jour 1', exercises: [] });
+      days[days.length - 1].exercises.push(exercise);
+      continue;
+    }
     const dayMatch = line.match(DAY_HEADER_RE);
-    const looksLikeExercise = EXO_LINE_RE.test(line) || EXO_LINE_RE_ALT.test(line);
-    if (dayMatch && !looksLikeExercise) {
-      const label = dayMatch[1]?.trim();
+    if (dayMatch) {
+      // Sans numéro ni « : », le mot fait partie du titre (« Séances du lundi »).
+      const label = dayMatch[1] || dayMatch[2] ? dayMatch[3].trim() : line;
       days.push({ name: label || `Jour ${days.length + 1}`, exercises: [] });
-      continue;
-    }
-    let m = line.match(EXO_LINE_RE);
-    if (m) {
-      if (days.length === 0) days.push({ name: 'Jour 1', exercises: [] });
-      days[days.length - 1].exercises.push({ name: m[1], sets: parseInt(m[2], 10), reps: m[3] });
-      continue;
-    }
-    m = line.match(EXO_LINE_RE_ALT);
-    if (m) {
-      if (days.length === 0) days.push({ name: 'Jour 1', exercises: [] });
-      days[days.length - 1].exercises.push({ name: m[1], sets: parseInt(m[2], 10), reps: m[3] });
       continue;
     }
     // Ligne sans motif reconnu et pas un titre de jour probable (trop
@@ -314,25 +353,38 @@ const parsePlainText = (content: string, programId: string, programName: string)
 };
 
 // ── JSON générique (pas une sauvegarde PPL Tracker) ─────────────────────
+const parseJsonExercise = (e: any): RawExercise | null => {
+  if (typeof e === 'string') {
+    const line = cleanLine(e);
+    return line ? parseExerciseLine(line) ?? { name: line } : null;
+  }
+  const name = String(e?.name ?? e?.nom ?? e?.exercise ?? e?.exercice ?? '').trim();
+  if (!name) return null;
+  const reps = e.reps ?? e.repetitions ?? e.targetReps;
+  const rest = e.restSeconds ?? e.rest ?? e.repos;
+  return {
+    name,
+    sets: parseSets(e.sets ?? e.series ?? e.séries),
+    // Forcé en texte : un JSON {"reps": 10} donnait un targetReps numérique,
+    // et tout ce qui fait targetReps.match(...) plantait ensuite.
+    reps: reps === undefined || reps === null || reps === '' ? undefined : String(reps),
+    restSeconds: parseRest(rest),
+  };
+};
+
 const parseGenericJson = (parsed: unknown, programId: string, programName: string): ImportResult => {
   const warnings: string[] = [];
-  let daysRaw: { name: string; exercises: { name: string; sets?: number; reps?: string }[] }[] = [];
+  let daysRaw: RawDay[] = [];
 
-  // name/reps forcés en texte : un JSON {"reps": 10} donnait un targetReps
-  // numérique, et tout ce qui fait targetReps.match(...) plantait ensuite.
-  const asDaysArray = (arr: unknown[]) => arr.map((d: any, i: number) => ({
-    name: String(d?.name ?? d?.day ?? d?.jour ?? `Jour ${i + 1}`),
-    exercises: Array.isArray(d?.exercises ?? d?.exercices)
-      ? (d.exercises ?? d.exercices).map((e: any) => {
-          const reps = e?.reps ?? e?.repetitions ?? e?.targetReps;
-          return {
-            name: String(e?.name ?? e?.nom ?? e?.exercise ?? 'Exercice'),
-            sets: Number(e?.sets ?? e?.series ?? e?.séries) || undefined,
-            reps: reps === undefined || reps === null || reps === '' ? undefined : String(reps),
-          };
-        })
-      : [],
-  }));
+  const asDaysArray = (arr: unknown[]): RawDay[] => arr.map((d: any, i: number) => {
+    const list = d?.exercises ?? d?.exercices;
+    return {
+      name: String(d?.name ?? d?.day ?? d?.jour ?? `Jour ${i + 1}`),
+      exercises: Array.isArray(list)
+        ? list.map(parseJsonExercise).filter((e): e is RawExercise => e !== null)
+        : [],
+    };
+  });
 
   if (Array.isArray(parsed)) {
     daysRaw = asDaysArray(parsed);
@@ -340,6 +392,8 @@ const parseGenericJson = (parsed: unknown, programId: string, programName: strin
     const obj = parsed as any;
     const arr = obj.days ?? obj.jours ?? obj.workouts ?? obj.seances ?? obj.séances;
     if (Array.isArray(arr)) daysRaw = asDaysArray(arr);
+    // Fichier d'une seule séance.
+    else if (obj.exercises || obj.exercices) daysRaw = asDaysArray([obj]);
   }
 
   daysRaw = daysRaw.filter((d) => d.exercises.length > 0);
@@ -379,7 +433,13 @@ export const parseImportedFile = (filename: string, content: string): ImportResu
     // Pas du JSON valide → CSV ou texte libre
   }
 
-  const isCsv = filename.toLowerCase().endsWith('.csv') || /^[^\n]*,[^\n]*,[^\n]*/.test(content.split(/\r?\n/)[0] ?? '');
-  if (isCsv) return parseCsv(content, programId, baseName);
-  return parsePlainText(content, programId, baseName);
+  // Hors .csv/.tsv, deux virgules ne suffisent pas (« Push (pecs, épaules,
+  // triceps) ») : il faut une vraie ligne d'en-tête.
+  const header = (readRows(content)[0] ?? []).map((h) => h.toLowerCase());
+  const isCsv = /\.(csv|tsv)$/i.test(filename) || (header.length > 1 && findExerciseCol(header) !== -1);
+  if (!isCsv) return parsePlainText(content, programId, baseName);
+  const csv = parseCsv(content, programId, baseName);
+  if (csv.program) return csv;
+  const text = parsePlainText(content, programId, baseName);
+  return text.program ? text : csv;
 };

@@ -1,29 +1,45 @@
 import React from 'react';
+import { useWorkoutStore } from '../store/workoutStore';
+import { WORKOUTS, EXTRA_BUILT_IN_WORKOUTS, CUSTOM_WORKOUTS, getSessionWorkoutOverride } from '../data/workouts';
+import { normalize } from '../utils/catalogMatch';
 
-export const EXERCISE_ANIM_MAP: Record<string, string> = {
-  // ── Strict V2.2 (19/08/2026) ──
-  'pull-a-1': 'reardelt', 'pull-a-2': 'lateral', 'pull-a-3': 'pullup',
-  'pull-a-4': 'curl',     'pull-a-5': 'row',     'pull-a-7': 'squat',
-  'pull-a-8': 'crunch',
-  'push-a-1': 'lateral',  'push-a-2': 'lateral', 'push-a-3': 'inclinepress',
-  'push-a-4': 'fly',      'push-a-5': 'pushdown', 'push-a-6': 'hipthrust',
-  'push-a-7': 'calf',     'push-a-8': 'crunch',
-  'pull-b-1': 'reardelt', 'pull-b-2': 'reardelt', 'pull-b-3': 'curl',
-  'pull-b-4': 'pullup',   'pull-b-5': 'curl',    'pull-b-6': 'hipthrust',
-  'pull-b-7': 'calf',     'pull-b-8': 'plank',
-  'push-b-1': 'lateral',  'push-b-2': 'lateral', 'push-b-3': 'inclinepress',
-  'push-b-4': 'fly',      'push-b-5': 'pushdown', 'push-b-6': 'dip',
-  'push-b-7': 'backext',  'push-b-8': 'lunge',   'push-b-9': 'hollow',
-  // ── Anciennes journees Legs, gardees pour l'historique ──
-  'legs-a-1': 'squat',
-  'legs-a-2': 'lunge',    'legs-b-1': 'lunge',
-  'legs-a-3': 'calf',     'legs-b-3': 'calf',
-  'legs-a-4': 'backext',
-  'legs-a-5': 'hollow',
-  'legs-b-2': 'hipthrust',
-  'legs-b-4': 'crunch',
-  'legs-b-5': 'plank',
+// L'animation se déduit du NOM affiché, jamais de l'identifiant : les identifiants
+// resservent d'une version de programme à l'autre et après un remplacement.
+// Première règle qui correspond (noms sans accents) ; null = aucun dessin ne
+// montre ce mouvement, et mieux vaut rien qu'un mouvement faux.
+const ANIM_RULES: [RegExp, string | null][] = [
+  [/mobilisation|etirement|echauffement|pompes en equilibre|rowing menton|curl poignet|leg curl|nordique|leg extension|terminal knee|presse/, null],
+  [/mollet/, 'calf'],
+  [/face pull|oiseau|a l'elastique \(band|band pull|pec-?deck inverse/, 'reardelt'],
+  [/pull-?over/, 'pullover'],
+  [/traction|tirage vertical|tirage.*(poulie haute|prise large)/, 'pullup'],
+  [/rowing|tirage horizontal/, 'row'],
+  [/pompe/, 'pushup'],
+  [/elevations? laterales?/, 'lateral'],
+  [/ecarte|pec-?deck|butterfly/, 'fly'],
+  [/developpe.*inclin/, 'inclinepress'],
+  [/curl/, 'curl'],
+  [/extension triceps.*(poulie|corde|barre v)/, 'pushdown'],
+  [/\bdips\b/, 'dip'],
+  [/extensions? lombaires|hyperextension(?! inversee)/, 'backext'],
+  [/fente|split squat/, 'lunge'],
+  [/squat/, 'squat'],
+  [/hip thrust|pont fessier|pont sur une jambe/, 'hipthrust'],
+  [/crunch/, 'crunch'],
+  [/hollow/, 'hollow'],
+  [/gainage|planche/, 'plank'],
+];
+
+export const animationForName = (name: string): string | null => {
+  const n = normalize(name);
+  return ANIM_RULES.find(([re]) => re.test(n))?.[1] ?? null;
 };
+
+/** Nom actuellement affiché pour cet identifiant : remplacement en séance d'abord. */
+const findName = (id: string): string =>
+  [getSessionWorkoutOverride(), ...WORKOUTS, ...EXTRA_BUILT_IN_WORKOUTS, ...CUSTOM_WORKOUTS]
+    .flatMap((w) => w?.exercises ?? [])
+    .find((ex) => ex.id === id)?.name ?? '';
 
 const C = 'var(--brand-1)';
 const G = '#7a7a90';
@@ -675,7 +691,8 @@ const ANIM_COMPONENTS: Record<string, React.FC> = {
 interface Props { exerciseId: string; size?: number; }
 
 export const ExerciseAnimation: React.FC<Props> = ({ exerciseId, size = 60 }) => {
-  const type = EXERCISE_ANIM_MAP[exerciseId];
+  const replaced = useWorkoutStore((st) => st.session?.exerciseNameOverrides?.[exerciseId]);
+  const type = animationForName(replaced ?? findName(exerciseId));
   const Comp = type ? ANIM_COMPONENTS[type] : null;
   if (!Comp) return null;
   return (

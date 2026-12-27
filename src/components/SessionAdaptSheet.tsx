@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { WorkoutDay } from '../data/types';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
 import {
@@ -30,6 +30,11 @@ const ZONES: SoreZone[] = ['epaule', 'coude-poignet', 'lombaires', 'genou'];
 
 export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }) => {
   const { closing, close } = useSheetExit(onClose);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [close]);
   const history = useWorkoutStore((s) => s.history);
   const gyms = useWorkoutStore((s) => s.gyms);
   const activeGym = useActiveGym();
@@ -91,10 +96,13 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
   const active = isAdaptationActive(adaptation);
   const adapted = applyAdaptation(workout, adaptation);
   const baseMin = estimateWorkoutMinutes(workout.exercises);
+  // Une séance sans aucun exercice ne pourrait qu'être arrêtée : on ne la démarre pas.
+  const empty = adapted.exercises.length === 0;
 
   return (
     <div className={`m-backdrop${closing ? ' is-closing' : ''}`} style={backdrop} onClick={close}>
-      <div className={`m-sheet${closing ? ' is-closing' : ''}`} style={sheet} onClick={(e) => e.stopPropagation()}>
+      <div className={`m-sheet${closing ? ' is-closing' : ''}`} style={sheet} onClick={(e) => e.stopPropagation()}
+        role="dialog" aria-modal="true" aria-label="Adapter la séance">
         <div style={handle} />
         <h2 style={title}>Adapter la séance</h2>
         <p style={subtitle}>
@@ -110,6 +118,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
                 key={String(t)}
                 onClick={() => patch({ timeBudgetMin: t })}
                 style={chip(options.timeBudgetMin === t)}
+                aria-pressed={options.timeBudgetMin === t}
               >
                 {t === null ? 'Pas de limite' : `${t} min`}
               </button>
@@ -118,7 +127,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
 
           {/* ── Forme du jour ────────────────────────────────────────────── */}
           <p style={sectionLabel}>LA FORME DU JOUR</p>
-          <button onClick={() => patch({ tired: !options.tired })} style={toggleRow(options.tired)}>
+          <button onClick={() => patch({ tired: !options.tired })} style={toggleRow(options.tired)} role="switch" aria-checked={options.tired}>
             <span style={{ flex: 1, textAlign: 'left' }}>
               <span style={toggleTitle}>Pas en forme</span>
               <span style={toggleHint}>Charges cibles -10 %, repos +20 %</span>
@@ -129,7 +138,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
           <p style={{ ...sectionLabel, marginTop: 14 }}>UNE ARTICULATION SENSIBLE ?</p>
           <div style={chipRow}>
             {ZONES.map((z) => (
-              <button key={z} onClick={() => toggleZone(z)} style={chip(options.soreZones.includes(z))}>
+              <button key={z} onClick={() => toggleZone(z)} style={chip(options.soreZones.includes(z))} aria-pressed={options.soreZones.includes(z)}>
                 {ZONE_LABELS[z]}
               </button>
             ))}
@@ -142,11 +151,11 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
           <p style={{ ...sectionLabel, marginTop: 14 }}>DANS QUELLE SALLE ?</p>
           <div style={chipRow}>
             {gyms.map((g) => (
-              <button key={g.id} onClick={() => setGymId(g.id)} style={chip(g.id === gymId)}>
+              <button key={g.id} onClick={() => setGymId(g.id)} style={chip(g.id === gymId)} aria-pressed={g.id === gymId}>
                 {g.name}
               </button>
             ))}
-            <button onClick={() => setGymId(PASSAGE_GYM_ID)} style={chip(isPassage)}>
+            <button onClick={() => setGymId(PASSAGE_GYM_ID)} style={chip(isPassage)} aria-pressed={isPassage}>
               Salle de passage
             </button>
           </div>
@@ -159,7 +168,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
               </p>
               <div style={chipRow}>
                 {PASSAGE_PRESETS.map((p) => (
-                  <button key={p.id} onClick={() => choosePreset(p)} style={chip(p.id === passageId)}>
+                  <button key={p.id} onClick={() => choosePreset(p)} style={chip(p.id === passageId)} aria-pressed={p.id === passageId}>
                     {p.label}
                   </button>
                 ))}
@@ -169,11 +178,11 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
               <p style={sectionLabel}>CE QU'IL Y A VRAIMENT SUR PLACE</p>
               <div style={{ ...chipRow, marginBottom: 0 }}>
                 {CATALOG_EQUIPMENT.filter((eq) => eq !== 'Autre').map((eq) => (
-                  <button key={eq} onClick={() => toggleEquip(eq)} style={chip(passageEquip.includes(eq))}>
+                  <button key={eq} onClick={() => toggleEquip(eq)} style={chip(passageEquip.includes(eq))} aria-pressed={passageEquip.includes(eq)}>
                     {eq}
                   </button>
                 ))}
-                <button onClick={() => setPassageBar((b) => !b)} style={chip(passageBar)}>
+                <button onClick={() => setPassageBar((b) => !b)} style={chip(passageBar)} aria-pressed={passageBar}>
                   Barre de traction
                 </button>
               </div>
@@ -197,6 +206,12 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
                     <li key={i} style={previewLine}>· {line}</li>
                   ))}
                 </ul>
+                {empty && (
+                  <p role="alert" style={{ ...previewLine, color: '#f5a623', fontWeight: 700, marginTop: 8 }}>
+                    Aucun exercice de cette séance n'est faisable avec ces réglages. Coche le matériel
+                    que tu as vraiment (barre de traction, haltères…) ou choisis une autre séance.
+                  </p>
+                )}
                 <p style={previewFooter}>
                   {adapted.exercises.length} exercices ·{' '}
                   {adapted.exercises.reduce((n, e) => n + e.sets, 0)} séries
@@ -212,7 +227,8 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
           <button onClick={close} style={ghostBtn}>Annuler</button>
           <button
             onClick={() => onStart(active ? adaptation : null, gym.id, isPassage ? passageProfile : null)}
-            style={primaryBtn}
+            disabled={empty}
+            style={empty ? { ...primaryBtn, opacity: 0.4, cursor: 'default' } : primaryBtn}
           >
             {active ? 'Démarrer adaptée' : 'Démarrer'}
           </button>
@@ -230,7 +246,7 @@ const backdrop: React.CSSProperties = {
 };
 const sheet: React.CSSProperties = {
   width: '100%', maxWidth: 480, maxHeight: '92vh', display: 'flex', flexDirection: 'column',
-  background: 'var(--bg-card)', borderTopLeftRadius: 24, borderTopRightRadius: 24,
+  background: 'var(--bg-card-solid, var(--bg-card))', borderTopLeftRadius: 24, borderTopRightRadius: 24,
   border: '1px solid var(--border-mid)', borderBottom: 'none',
   padding: '10px 18px max(16px, env(safe-area-inset-bottom))',
 };
@@ -247,7 +263,7 @@ const sectionLabel: React.CSSProperties = {
 };
 const chipRow: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 };
 const chip = (on: boolean): React.CSSProperties => ({
-  padding: '8px 12px', borderRadius: 12, fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
+  padding: '8px 12px', minHeight: 40, borderRadius: 12, fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
   background: on ? 'rgba(var(--brand-1-rgb),0.16)' : 'var(--bg-elevated)',
   border: `1px solid ${on ? 'rgba(var(--brand-1-rgb),0.45)' : 'var(--border-strong)'}`,
   color: on ? 'var(--brand-1)' : 'var(--text-muted)',

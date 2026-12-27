@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { WorkoutDay } from '../data/types';
 import { useWorkoutStore } from '../store/workoutStore';
 import {
@@ -25,6 +25,11 @@ interface Props {
 
 export const GymPickerSheet: React.FC<Props> = ({ workout, onClose, onStart }) => {
   const { closing, close } = useSheetExit(onClose);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [close]);
   const gyms = useWorkoutStore((s) => s.gyms);
   const activeGymId = useWorkoutStore((s) => s.activeGymId);
   const history = useWorkoutStore((s) => s.history);
@@ -41,11 +46,15 @@ export const GymPickerSheet: React.FC<Props> = ({ workout, onClose, onStart }) =
   const aDesChangements = isAdaptationActive(adaptation);
   const adapted = adaptation ? applyAdaptation(workout, adaptation) : workout;
 
+  // Tout serait retiré : on ne propose pas de démarrer une séance vide.
+  const empty = adapted.exercises.length === 0;
+
   if (!gym) return null;
 
   return (
     <div className={`m-backdrop${closing ? ' is-closing' : ''}`} style={backdrop} onClick={close}>
-      <div className={`m-sheet${closing ? ' is-closing' : ''}`} style={sheet} onClick={(e) => e.stopPropagation()}>
+      <div className={`m-sheet${closing ? ' is-closing' : ''}`} style={sheet} onClick={(e) => e.stopPropagation()}
+        role="dialog" aria-modal="true" aria-label="Choix de la salle">
         <div style={handle} />
         <h2 style={title}>Tu es dans quelle salle ?</h2>
         <p style={subtitle}>{workout.name} · {workout.exercises.length} exercices</p>
@@ -55,7 +64,7 @@ export const GymPickerSheet: React.FC<Props> = ({ workout, onClose, onStart }) =
             {gyms.map((g) => {
               const on = g.id === selectedId;
               return (
-                <button key={g.id} onClick={() => setSelectedId(g.id)} style={gymRow(on)}>
+                <button key={g.id} onClick={() => setSelectedId(g.id)} style={gymRow(on)} aria-pressed={on}>
                   <span style={radio(on)}>{on && <span style={radioDot} />}</span>
                   <span style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
                     <span style={gymName(on)}>{g.name}</span>
@@ -97,9 +106,15 @@ export const GymPickerSheet: React.FC<Props> = ({ workout, onClose, onStart }) =
           <button onClick={close} style={ghostBtn}>Annuler</button>
           {aDesChangements ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-              <button onClick={() => onStart(adaptation, gym.id)} style={primaryBtn}>
-                Démarrer avec ces remplacements
-              </button>
+              {empty ? (
+                <p role="alert" style={{ ...warnLine, color: '#f5a623', fontWeight: 700 }}>
+                  Aucun exercice de cette séance n'est faisable dans cette salle.
+                </p>
+              ) : (
+                <button onClick={() => onStart(adaptation, gym.id)} style={primaryBtn}>
+                  Démarrer avec ces remplacements
+                </button>
+              )}
               <button onClick={() => onStart(null, gym.id)} style={secondaryBtn}>
                 Non, garder la séance telle quelle
               </button>
@@ -121,7 +136,7 @@ const backdrop: React.CSSProperties = {
 };
 const sheet: React.CSSProperties = {
   width: '100%', maxWidth: 480, maxHeight: '90vh', display: 'flex', flexDirection: 'column',
-  background: 'var(--bg-card)', borderTopLeftRadius: 24, borderTopRightRadius: 24,
+  background: 'var(--bg-card-solid, var(--bg-card))', borderTopLeftRadius: 24, borderTopRightRadius: 24,
   border: '1px solid var(--border-mid)', borderBottom: 'none',
   padding: '10px 18px max(16px, env(safe-area-inset-bottom))',
 };

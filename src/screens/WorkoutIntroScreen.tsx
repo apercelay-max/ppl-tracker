@@ -3,11 +3,14 @@ import { IconClose, IconVolume, IconVolumeOff } from '../components/Icons';
 import { isVoiceSupported, primeVoice, speak, stopVoice } from '../utils/voiceCoach';
 import { getWorkout } from '../data/workouts';
 import { getDayMeta } from '../data/programs';
-import { Exercise, SetEntry } from '../data/types';
-import { getMuscleRecoveryStatus } from '../utils/training';
+import { Exercise } from '../data/types';
+import { getMuscleRecoveryStatus, getLastExerciseSets } from '../utils/training';
+import { getProgressionWeek } from '../data/workouts';
+import { formatWeightForDisplay, weightUnitLabel } from '../utils/weight';
+import { findCatalogExercise } from '../utils/catalogMatch';
+import { getGuide } from '../data/exercisesCatalog';
+import { ExerciseAnimation } from '../components/ExerciseAnimation';
 import { useWorkoutStore } from '../store/workoutStore';
-import { ExerciseCard } from '../components/ExerciseCard';
-import { ExerciseCardClassic } from '../components/ExerciseCardClassic';
 import { SessionAdaptSheet } from '../components/SessionAdaptSheet';
 import { GymPickerSheet } from '../components/GymPickerSheet';
 import type { GymProfile, SessionAdaptation } from '../utils/gymAdapt';
@@ -21,34 +24,34 @@ onBack: () => void;
 onStart: (adaptation?: SessionAdaptation | null, gymId?: string, passageGym?: GymProfile | null) => void;
 }
 
+const restLabel = (seconds: number): string => {
+const m = Math.floor(seconds / 60);
+return m === 0 ? `${seconds} s` : seconds % 60 ? `${m} min ${seconds % 60}` : `${m} min`;
+};
+
 const CLOSE_DRAG_THRESHOLD = 90; // px glissés vers le bas pour fermer la fiche
 const SHEET_TRANSITION = 'transform 260ms cubic-bezier(0.32, 0.72, 0, 1)';
-
-const emptySetEntries = (count: number): SetEntry[] =>
-Array.from({ length: count }, () => ({ weight: '', reps: '', completed: false }));
 
 // Écran d'aperçu affiché avant de démarrer une séance (style "Forme" /
 // Apple Fitness+) : on voit le programme du jour et on ne rentre dans le
 // minuteur/les séries qu'après avoir appuyé sur Démarrer. Un tap sur un
-// exercice ouvre une fiche détaillée (bottom sheet, glisse depuis le bas) —
-// elle réutilise le vrai <ExerciseCard/> (celui affiché pendant la séance)
-// en mode "aperçu" : les séries cochées ici restent locales à la fiche et
-// ne touchent jamais l'historique/le store réel. On ferme en tapant le
-// fond, la croix, ou en glissant la petite barre du haut vers le bas.
+// exercice ouvre une fiche détaillée (bottom sheet, glisse depuis le bas),
+// en lecture seule : y reprendre la carte de séance faisait croire qu'on
+// pouvait déjà valider des séries, qui n'étaient enregistrées nulle part.
+// On ferme en tapant le fond, la croix, Échap, ou en glissant la barre du haut.
 export const WorkoutIntroScreen: React.FC<WorkoutIntroScreenProps> = ({ dayId, onBack, onStart }) => {
 const screenClass = useScreenClass();
 const history = useWorkoutStore((s) => s.history);
 const customPrograms = useWorkoutStore((s) => s.customPrograms);
 const currentWeek = useWorkoutStore((s) => s.currentWeek);
 const uiStyle = useWorkoutStore((s) => s.uiStyle);
-const PreviewCard = uiStyle === 'classique' ? ExerciseCardClassic : ExerciseCard;
+const weightUnit = useWorkoutStore((s) => s.weightUnit);
 // Objectif du coach : replié par défaut dans le nouveau style (c'est un
 // paragraphe de plusieurs lignes, pas une accroche).
 const [focusOpen, setFocusOpen] = useState(false);
 const workout = getWorkout(dayId);
 const [detailExercise, setDetailExercise] = useState<Exercise | null>(null);
-const [previewEntries, setPreviewEntries] = useState<SetEntry[]>([]);
-const [previewIndex, setPreviewIndex] = useState(0);
+const [howOpen, setHowOpen] = useState(false);
 const [sheetVisible, setSheetVisible] = useState(false);
 const [adaptOpen, setAdaptOpen] = useState(false);
 const voiceCoachEnabled = useWorkoutStore((s) => s.voiceCoachEnabled);
@@ -79,14 +82,12 @@ const dragYRef = useRef(0);
 
 // Anime l'ouverture : on monte le sheet hors écran (translateY 100%) puis,
 // une fois monté dans le DOM, on bascule sur place au frame suivant pour
-// que la transition CSS ait quelque chose à animer. On réinitialise aussi
-// l'aperçu des séries (indépendant de la vraie séance).
+// que la transition CSS ait quelque chose à animer.
 useEffect(() => {
 if (detailExercise) {
 setDragY(0);
 dragYRef.current = 0;
-setPreviewEntries(emptySetEntries(detailExercise.sets));
-setPreviewIndex(0);
+setHowOpen(false);
 const id = requestAnimationFrame(() => setSheetVisible(true));
 return () => cancelAnimationFrame(id);
 }
@@ -97,6 +98,13 @@ const closeSheet = () => {
 setSheetVisible(false);
 setTimeout(() => setDetailExercise(null), 240);
 };
+
+useEffect(() => {
+if (!detailExercise) return;
+const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeSheet(); };
+window.addEventListener('keydown', onKey);
+return () => window.removeEventListener('keydown', onKey);
+}, [detailExercise]);
 
 // Écoute le déplacement du doigt/souris au niveau de la fenêtre (pas
 // seulement sur la poignée) le temps du glissement — plus fiable que la
@@ -149,20 +157,6 @@ setIsDragging(true);
 const onHandlePointerDown = (e: React.PointerEvent) => startDrag(e.clientY);
 const onHandleTouchStart = (e: React.TouchEvent) => {
 if (e.touches[0]) startDrag(e.touches[0].clientY);
-};
-
-// ── Handlers de l'aperçu de séries (locaux à la fiche, n'écrivent rien
-// dans le store ni l'historique — juste pour voir la vraie mise en page) ──
-const handleSetComplete = (idx: number, entry: SetEntry) => {
-setPreviewEntries((arr) => arr.map((e, i) => (i === idx ? entry : e)));
-setPreviewIndex(idx + 1);
-};
-const handleSkipSet = () => {
-setPreviewEntries((arr) => arr.map((e, i) => (i === previewIndex ? { weight: '', reps: '—', completed: true } : e)));
-setPreviewIndex((i) => i + 1);
-};
-const handleAddSet = () => {
-setPreviewEntries((arr) => [...arr, { weight: '', reps: '', completed: false }]);
 };
 
 if (!workout) return null;
@@ -223,7 +217,9 @@ return (
 <div className="intro-stat"><b>{totalSets}</b><span>Séries</span></div>
 <div className="intro-stat"><b>{workout.estimatedDuration.replace('≈ ', '')}</b><span>Durée</span></div>
 </div>
-{workout.focus && (
+{/* Deux mots ne méritent pas un bouton « déplier » : on les montre tels quels. */}
+{workout.focus && workout.focus.length < 25 && <p className="intro-focus">{workout.focus}</p>}
+{workout.focus && workout.focus.length >= 25 && (
 <>
 <button onClick={() => setFocusOpen((v) => !v)} className="intro-focus-btn" aria-expanded={focusOpen}>
 {focusOpen ? "Masquer l'objectif" : 'Objectif de la séance'}
@@ -284,6 +280,9 @@ transform: sheetVisible ? `translateY(${dragY}px)` : 'translateY(100%)',
 transition: isDragging ? 'none' : SHEET_TRANSITION,
 }}
 onClick={(e) => e.stopPropagation()}
+role="dialog"
+aria-modal="true"
+aria-label={detailExercise.name}
 >
 <div
 style={sheetHandleZone}
@@ -291,21 +290,63 @@ onPointerDown={onHandlePointerDown}
 onTouchStart={onHandleTouchStart}
 >
 <div style={sheetHandle} />
-<button onClick={closeSheet} style={closeBtn}><IconClose size={14} /></button>
+<button onClick={closeSheet} style={closeBtn} aria-label="Fermer"><IconClose size={16} /></button>
 </div>
 
 <div className={uiStyle === 'classique' ? undefined : uiStyle === 'sport' ? 'sv2-tokens ui-sport' : uiStyle === 'epure' ? 'sv2-tokens ui-epure' : 'sv2-tokens'}>
-<PreviewCard
-exercise={detailExercise}
-setEntries={previewEntries}
-currentSetIndex={previewIndex}
-isActive
-currentWeek={currentWeek}
-onSetComplete={handleSetComplete}
-onSkipSet={handleSkipSet}
-onSkipExercise={closeSheet}
-onAddSet={handleAddSet}
-/>
+{(() => {
+const ex = detailExercise;
+const catalog = findCatalogExercise(ex.id, ex.name);
+const guide = catalog ? getGuide(catalog) : undefined;
+const last = getLastExerciseSets(history, ex.id)?.filter((s) => s.completed && s.reps !== '—') ?? [];
+const rest = ex.restMode === 'superset' && ex.supersetOrder === 1
+? 'Enchaîné avec le suivant'
+: ex.restMode === 'bilateral'
+? `Repos ${restLabel(ex.bilateralRestSeconds ?? 45)} entre les côtés, puis ${restLabel(ex.restSeconds)}`
+: `Repos ${restLabel(ex.restSeconds)}`;
+return (
+<div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 4 }}>
+<p style={previewTag}>Aperçu · {ex.muscleGroup.toLowerCase()}</p>
+<div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+<ExerciseAnimation exerciseId={ex.id} size={64} />
+<h2 style={previewName}>{ex.name}</h2>
+</div>
+<div style={previewPills}>
+<span style={previewPill}>{ex.sets} × {ex.targetReps}</span>
+<span style={previewPill}>{rest}</span>
+<span style={previewPill}>{getProgressionWeek(currentWeek).rir}</span>
+</div>
+{last.length > 0 && (
+<p style={previewText}>
+La dernière fois : {last.map((s) => (
+Number.isFinite(parseFloat(s.weight))
+? `${formatWeightForDisplay(s.weight, weightUnit)} ${weightUnitLabel(weightUnit)} × ${s.reps}`
+: `${s.reps} reps`
+)).join(', ')}
+</p>
+)}
+{ex.notes && <p style={previewText}>Note du coach : {ex.notes}</p>}
+{guide && (
+<>
+<button onClick={() => setHowOpen((v) => !v)} style={howBtn} aria-expanded={howOpen}>
+{howOpen ? 'Masquer les explications' : 'Comment faire ?'}
+</button>
+{howOpen && (
+<ol style={{ ...previewText, paddingLeft: 18 }}>
+{guide.steps.map((step) => <li key={step} style={{ marginBottom: 4 }}>{step}</li>)}
+</ol>
+)}
+</>
+)}
+<button
+onClick={() => { closeSheet(); handleStartClick(); }}
+style={{ ...startBtn, flex: 'none', background: `linear-gradient(135deg, ${accent}, var(--brand-2))` }}
+>
+Démarrer la séance
+</button>
+</div>
+);
+})()}
 </div>
 </div>
 </div>
@@ -446,7 +487,7 @@ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)',
 display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 50,
 };
 const sheetCard: React.CSSProperties = {
-width: '100%', maxWidth: 480, background: 'var(--bg-card)',
+width: '100%', maxWidth: 480, background: 'var(--bg-card-solid, var(--bg-card))',
 borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: '0 20px max(20px, env(safe-area-inset-bottom))',
 border: '1px solid var(--border-mid)', borderBottom: 'none',
 maxHeight: '85vh', overflowY: 'auto', willChange: 'transform',
@@ -459,8 +500,29 @@ const sheetHandle: React.CSSProperties = {
 width: 36, height: 4, borderRadius: 2, background: 'var(--border-strong)',
 };
 const closeBtn: React.CSSProperties = {
-position: 'absolute', right: 20, top: 6,
-width: 30, height: 30, borderRadius: 15, background: 'var(--bg-elevated)',
+position: 'absolute', right: 14, top: 0,
+width: 44, height: 44, borderRadius: 22, background: 'var(--bg-elevated)',
 color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer', flexShrink: 0,
 border: '1px solid var(--border-strong)',
+};
+// Les variables --h-* n'existent que dans les styles récents, d'où le repli.
+const previewTag: React.CSSProperties = {
+fontSize: 11, fontWeight: 700, letterSpacing: 1.2, textTransform: 'uppercase',
+color: 'var(--h-muted, var(--text-dim))', margin: 0,
+};
+const previewName: React.CSSProperties = {
+margin: 0, fontSize: 22, fontWeight: 800, lineHeight: 1.15, minWidth: 0, overflowWrap: 'anywhere',
+color: 'var(--h-text, var(--text-primary))',
+};
+const previewPills: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6 };
+const previewPill: React.CSSProperties = {
+fontSize: 12, fontWeight: 600, padding: '6px 12px', borderRadius: 999,
+border: '1px solid var(--h-line, var(--border-mid))', color: 'var(--h-text2, var(--text-secondary))',
+};
+const previewText: React.CSSProperties = {
+margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--h-text2, var(--text-secondary))',
+};
+const howBtn: React.CSSProperties = {
+alignSelf: 'flex-start', minHeight: 40, fontSize: 13, fontWeight: 700, cursor: 'pointer',
+color: 'var(--h-text2, var(--text-secondary))', textDecoration: 'underline',
 };

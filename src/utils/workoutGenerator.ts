@@ -3,6 +3,7 @@ import type { Exercise, WorkoutDay } from '../data/types';
 import type { Program } from '../data/programs';
 import { useWorkoutStore } from '../store/workoutStore';
 import { setCustomWorkouts } from '../data/workouts';
+import { needsPullupBar } from './gymAdapt';
 
 /**
  * Générateur de programme : construit un programme complet (plusieurs séances)
@@ -35,6 +36,8 @@ export interface GeneratorPrefs {
   priorityGroups: string[];
   /** Exercices du catalogue à ne jamais proposer (ids du catalogue). */
   excludedIds: string[];
+  /** Barre de traction disponible. Absent : oui seulement si on a l'air d'être en salle. */
+  pullupBar?: boolean;
   /** Graine aléatoire — change à chaque "Régénérer" pour varier les choix. */
   seed: number;
 }
@@ -77,6 +80,8 @@ const SCHEMES: Record<Goal, { compound: Scheme; isolation: Scheme }> = {
 /** Un exercice de gainage se compte en secondes, pas en répétitions. */
 const HOLD_SCHEME: Scheme = { sets: 3, reps: '30-45 s', rest: 60 };
 
+/** Au-delà, une séance s'étire sans rien apporter. */
+const MAX_EXERCISES = 8;
 /** Secondes de travail estimées pour une série (hors repos). */
 const SECONDS_PER_SET = 45;
 /** Échauffement forfaitaire retiré du temps disponible. */
@@ -118,6 +123,15 @@ const LOWER: DayTemplate = {
 const FULL: DayTemplate = {
   name: 'Full body', focus: 'Corps entier', typeLabel: 'FULL', accent: '#ea580c',
   groups: ['QUADRICEPS', 'PECS', 'DOS', 'ÉPAULES', 'ISCHIO-JAMBIERS', 'ABDOS'],
+};
+
+/** Groupes prioritaires qu'on peut ajouter à un jour qui ne les prévoit pas (FULL : tous). */
+const EXTRA_GROUPS: Record<string, string[]> = {
+  PUSH: ['ABDOS'],
+  PULL: ['TRAPÈZES', 'LOMBAIRES', 'AVANT-BRAS'],
+  LEGS: ['ABDOS', 'LOMBAIRES'],
+  UPPER: ['TRAPÈZES', 'DELTOÏDE POSTÉRIEUR', 'AVANT-BRAS'],
+  LOWER: ['LOMBAIRES'],
 };
 
 /** Quel découpage pour combien de séances par semaine. */
@@ -176,27 +190,34 @@ const makeRandom = (seed: number) => {
  * - si aucun exercice n'existe au niveau demandé pour ce groupe, on élargit d'un
  *   cran plutôt que de laisser le groupe sans rien.
  */
+const hasPullupBar = (prefs: GeneratorPrefs): boolean =>
+  prefs.pullupBar ?? (prefs.equipment.length === 0 ||
+    prefs.equipment.includes('Machine') || prefs.equipment.includes('Poulie'));
+
 const eligibleFor = (group: string, prefs: GeneratorPrefs): CatalogExercise[] => {
   const equipOk = (ex: CatalogExercise) =>
-    prefs.equipment.length === 0 ||
-    prefs.equipment.includes(ex.equipment) ||
-    ex.equipment === 'Poids du corps';
+    (prefs.equipment.length === 0 ||
+      prefs.equipment.includes(ex.equipment) ||
+      ex.equipment === 'Poids du corps') &&
+    (hasPullupBar(prefs) || !needsPullupBar(ex.name));
 
   // Mouvements trop techniques ou traumatisants pour quelqu'un qui n'a jamais
   // fait de muscu, quel que soit le niveau inscrit dans le catalogue.
   const tooHardForBeginner = (ex: CatalogExercise) =>
     prefs.level === 'Débutant' &&
-    /dips\s*\(?\s*version|dips aux barres|buste penché|\blest|pull through|larry scott|fente bulgare|soulevé de terre|squat (bulgare|sauté)|pistol/i.test(`${ex.name} ${ex.id}`);
+    /dips\s*\(?\s*version|dips aux barres|buste penché|\blest|pull through|larry scott|fente bulgare|soulevé de terre|squat (bulgare|sauté)|pistol|nordique|power clean|[ée]paul[ée] \(|good morning|[ée]quilibre|\btractions\b/i.test(`${ex.name} ${ex.id}`);
 
   const base = EXERCISE_CATALOG.filter((ex) =>
     ex.group === group && !prefs.excludedIds.includes(ex.id) && equipOk(ex) && !tooHardForBeginner(ex)
   );
 
-  for (let rank = LEVEL_RANK[prefs.level]; rank <= 3; rank++) {
+  // Un débutant n'est jamais élargi jusqu'aux mouvements « Avancé ».
+  const maxRank = prefs.level === 'Débutant' ? 2 : 3;
+  for (let rank = LEVEL_RANK[prefs.level]; rank <= maxRank; rank++) {
     const atLevel = base.filter((ex) => LEVEL_RANK[ex.level] <= rank);
     if (atLevel.length > 0) return atLevel;
   }
-  return base;
+  return [];
 };
 
 /**
@@ -219,7 +240,13 @@ const pickExercise = (
   // programme "élastique uniquement" sortait deux fois le même exercice.
   const sameDayOk = all.filter((ex) => !usedToday.has(ex.id));
   const fresh = sameDayOk.filter((ex) => !used.has(ex.id));
-  const pool = fresh.length > 0 ? fresh : sameDayOk;
+  let pool = fresh.length > 0 ? fresh : sameDayOk;
+  // Débutant : machines, poulies, haltères ou poids du corps avant la barre libre.
+  if (prefs.level === 'Débutant') {
+    const guided = sameDayOk.filter((ex) => ex.equipment !== 'Barre' && ex.equipment !== 'Barre EZ');
+    const freshGuided = guided.filter((ex) => !used.has(ex.id));
+    if (guided.length > 0) pool = freshGuided.length > 0 ? freshGuided : guided;
+  }
   if (pool.length === 0) return null;
 
   // L'ordre compte : un exercice "essentiel" du bon type d'abord, puis n'importe
@@ -242,10 +269,26 @@ const pickExercise = (
 const exerciseSeconds = (ex: Exercise) => ex.sets * (SECONDS_PER_SET + ex.restSeconds);
 
 /** Convertit un exercice du catalogue en exercice de séance. */
-const toSessionExercise = (cat: CatalogExercise, goal: Goal, setsOverride?: number): Exercise => {
-  const base = cat.pattern === 'Gainage'
+const toSessionExercise = (cat: CatalogExercise, goal: Goal, setsOverride?: number, beginner = false): Exercise => {
+  let base = cat.pattern === 'Gainage'
     ? HOLD_SCHEME
     : cat.type === 'Polyarticulaire' ? SCHEMES[goal].compound : SCHEMES[goal].isolation;
+  if (beginner && goal === 'force' && cat.pattern !== 'Gainage') {
+    base = cat.type === 'Polyarticulaire'
+      ? { sets: 3, reps: '8-12', rest: 150 }
+      : SCHEMES.hypertrophie.isolation;
+  }
+  // Des abdos classés « polyarticulaires » ne se travaillent pas pour autant comme un squat lourd.
+  if (cat.group === 'ABDOS' && cat.pattern !== 'Gainage') base = SCHEMES[goal].isolation;
+  // Sans charge réglable, une série lourde de 5 n'existe pas (« squat au poids du corps 4 × 5 »).
+  if ((cat.equipment === 'Poids du corps' || cat.equipment === 'Élastique') && cat.pattern !== 'Gainage') {
+    if (goal === 'force') {
+      const compound = cat.type === 'Polyarticulaire' && cat.group !== 'ABDOS';
+      base = { sets: compound ? Math.min(base.sets, 4) : 3, reps: '8-15', rest: 90 };
+    } else if (parseInt(base.reps, 10) < 8) {
+      base = { ...base, reps: '8-12' };
+    }
+  }
   // Un plafond de séries ne peut que RÉDUIRE : un exercice prévu à 3 séries ne passe pas à 4.
   const scheme = setsOverride ? { ...base, sets: Math.min(base.sets, Math.max(2, setsOverride)) } : base;
   return {
@@ -271,6 +314,8 @@ export interface GeneratedProgram {
   program: Program;
   /** Problèmes rencontrés, à afficher honnêtement plutôt que de les cacher. */
   warnings: string[];
+  /** Ceux de `warnings` qui sont une simple information : à montrer sans ton d'alerte. */
+  infos: string[];
 }
 
 export const generateProgram = (prefs: GeneratorPrefs, name?: string): GeneratedProgram => {
@@ -278,9 +323,11 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
   const templates = buildDayTemplates(prefs);
   const used = new Set<string>();
   const warnings: string[] = [];
+  const infos: string[] = [];
   const missingGroups = new Set<string>();
   const tightDays = new Set<string>();   // séries réduites pour tenir dans le temps
   const shortDays = new Set<string>();   // groupes retirés faute de temps
+  const underfilled: string[] = [];      // bien plus courtes que demandé
 
   const budgetSeconds = Math.max(0, prefs.sessionMinutes - WARMUP_MINUTES) * 60;
   const workouts: WorkoutDay[] = [];
@@ -297,8 +344,20 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     // ni les abdos. Plutôt que de sacrifier des groupes entiers, on réduit le
     // nombre de séries — c'est ce que ferait un vrai programme.
     const picked: CatalogExercise[] = [];
-    for (const group of tpl.groups) {
-      const cat = pickExercise(group, true, prefs, used, usedToday, rand);
+    // Priorités absentes du découpage (biceps en full body, abdos en PPL…) : on les
+    // greffe sur les jours qui s'y prêtent, deux au plus, à tour de rôle.
+    const absent = prefs.priorityGroups.filter((g) =>
+      !tpl.groups.includes(g) && (EXTRA_GROUPS[tpl.typeLabel]?.includes(g) ?? true));
+    const extras = absent.length > 2
+      ? [absent[(index * 2) % absent.length], absent[(index * 2 + 1) % absent.length]]
+      : absent;
+    const dayGroups = [...tpl.groups, ...extras];
+    for (const group of dayGroups) {
+      let cat = pickExercise(group, !extras.includes(group), prefs, used, usedToday, rand);
+      // Débutant sans machine : pas d'ischios faisables, le pont fessier prend le relais.
+      if (!cat && group === 'ISCHIO-JAMBIERS' && prefs.level === 'Débutant') {
+        cat = pickExercise('FESSIERS', false, prefs, used, usedToday, rand);
+      }
       if (!cat) { missingGroups.add(group); continue; }
       picked.push(cat);
       usedToday.add(cat.id);
@@ -306,7 +365,7 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     }
 
     const buildAt = (setsOverride?: number) =>
-      picked.map((cat) => toSessionExercise(cat, prefs.goal, setsOverride));
+      picked.map((cat) => toSessionExercise(cat, prefs.goal, setsOverride, prefs.level === 'Débutant'));
     const costOf = (list: Exercise[]) => list.reduce((sum, e) => sum + exerciseSeconds(e), 0);
 
     let exercises = buildAt();
@@ -323,7 +382,11 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     // en gardant l'ordre (donc les gros groupes, placés en premier).
     let droppedGroups = 0;
     while (exercises.length > 1 && costOf(exercises) > budgetSeconds) {
-      exercises = exercises.slice(0, -1);
+      // Les groupes prioritaires partent en dernier.
+      let drop = exercises.length - 1;
+      while (drop > 0 && prefs.priorityGroups.includes(exercises[drop].muscleGroup)) drop--;
+      if (drop === 0) drop = exercises.length - 1;
+      exercises = exercises.filter((_, i) => i !== drop);
       droppedGroups++;
     }
     if (trimmedSets) tightDays.add(tpl.name);
@@ -333,27 +396,36 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     // prioritaires d'abord.
     let spent = costOf(exercises);
     const priorityFirst = [
-      ...tpl.groups.filter((g) => prefs.priorityGroups.includes(g)),
+      ...dayGroups.filter((g) => prefs.priorityGroups.includes(g)),
       ...tpl.groups.filter((g) => !prefs.priorityGroups.includes(g)),
     ];
-    for (const group of priorityFirst) {
-      const cat = pickExercise(group, false, prefs, used, usedToday, rand);
-      if (!cat) continue;
-      const exercise = toSessionExercise(cat, prefs.goal, setsCap);
-      if (spent + exerciseSeconds(exercise) > budgetSeconds) continue;
-      exercises.push(exercise);
-      usedToday.add(cat.id);
-      used.add(cat.id);
-      spent += exerciseSeconds(exercise);
+    // Plusieurs tours : un seul laissait une séance de 90 min s'arrêter vers 50.
+    let added = true;
+    for (let round = 0; added; round++) {
+      added = false;
+      for (const group of priorityFirst) {
+        // Le premier tour passe partout ; ensuite on plafonne pour rester faisable.
+        if (round > 0 && exercises.length >= MAX_EXERCISES) break;
+        const cat = pickExercise(group, false, prefs, used, usedToday, rand);
+        if (!cat) continue;
+        const exercise = toSessionExercise(cat, prefs.goal, setsCap, prefs.level === 'Débutant');
+        if (spent + exerciseSeconds(exercise) > budgetSeconds) continue;
+        exercises.push(exercise);
+        usedToday.add(cat.id);
+        used.add(cat.id);
+        spent += exerciseSeconds(exercise);
+        added = true;
+      }
     }
 
     const minutes = Math.round(spent / 60) + WARMUP_MINUTES;
+    if (minutes < prefs.sessionMinutes * 0.75) underfilled.push(`${tpl.name} (environ ${minutes} min)`);
     workouts.push({
       id: dayId,
       dayNumber: index + 1,
       name: tpl.name,
       focus: tpl.focus,
-      muscleGroups: tpl.groups.join(' / '),
+      muscleGroups: [...tpl.groups, ...extras.filter((g) => exercises.some((e) => e.muscleGroup === g))].join(' / '),
       estimatedDuration: `≈ ${minutes} min`,
       exercises,
     });
@@ -361,16 +433,39 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     dayTypeLabels[dayId] = tpl.typeLabel;
   });
 
+  const unplaced = prefs.priorityGroups.filter((g) =>
+    !workouts.some((wk) => wk.exercises.some((e) => e.muscleGroup === g)));
+  if (unplaced.length > 0) {
+    warnings.push(
+      `Priorité non placée : ${unplaced.join(', ')}. Allonge la séance, ajoute une séance ` +
+      `ou élargis le matériel.`
+    );
+  }
+  if (prefs.level === 'Débutant' && prefs.goal === 'force') {
+    warnings.push('Pour débuter : des séries de 8 à 12 plutôt que des séries lourdes de 5, le temps d\'apprendre les gestes.');
+  }
   if (missingGroups.size > 0) {
     warnings.push(
       `Aucun exercice trouvé pour : ${[...missingGroups].join(', ')}. ` +
-      `Élargis le matériel disponible ou monte le niveau pour couvrir ces groupes.`
+      `Élargis le matériel disponible ou monte le niveau pour couvrir ces groupes.` +
+      (hasPullupBar(prefs) ? '' : ' Sans barre de traction, le dos et les biceps sont difficiles à travailler.')
     );
   }
   if (tightDays.size > 0) {
+    const info = `Séances ajustées pour tenir en ${prefs.sessionMinutes} min.`;
+    infos.push(info);
+    warnings.push(info);
+  }
+  if (underfilled.length > 0) {
     warnings.push(
-      `Séries réduites sur ${[...tightDays].join(', ')} pour tenir en ${prefs.sessionMinutes} min ` +
-      `tout en travaillant tous les groupes prévus.`
+      `${underfilled.join(', ')} : plus court que les ${prefs.sessionMinutes} min demandées, ` +
+      `faute d'autres exercices adaptés à tes réglages.`
+    );
+  }
+  const split = resolveSplit(prefs);
+  if (split === 'ppl' && prefs.daysPerWeek < 3) {
+    warnings.push(
+      'Avec 2 séances, Push/Pull/Legs laisse les jambes de côté : choisis 3 séances ou le Full body.'
     );
   }
   if (shortDays.size > 0) {
@@ -381,8 +476,8 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     );
   }
 
-  const splitLabel = resolveSplit(prefs) === 'fullbody' ? 'Full body'
-    : resolveSplit(prefs) === 'upper-lower' ? 'Upper / Lower' : 'Push / Pull / Legs';
+  const splitLabel = split === 'fullbody' ? 'Full body'
+    : split === 'upper-lower' ? 'Upper / Lower' : 'Push / Pull / Legs';
 
   const program: Program = {
     id: `genere-${prefs.seed}`,
@@ -401,7 +496,7 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     dayTypeLabels,
   };
 
-  return { program, warnings };
+  return { program, warnings, infos };
 };
 
 const goalLabel = (goal: Goal): string =>
@@ -466,10 +561,11 @@ export const weeklySetsByGroup = (program: Program): { group: string; sets: numb
  * créerait un cycle de modules.
  */
 export const replaceCustomProgram = (updated: Program) => {
-  const { customPrograms } = useWorkoutStore.getState();
+  const { customPrograms, archivedPrograms } = useWorkoutStore.getState();
   const next = customPrograms.map((p) => (p.id === updated.id ? updated : p));
   useWorkoutStore.setState({ customPrograms: next });
   // Indispensable : c'est ce registre que getWorkout() interroge pour retrouver
   // une séance importée. Sans ça, la séance modifiée resterait introuvable.
-  setCustomWorkouts(next.flatMap((p) => p.workouts));
+  // Les programmes archivés restent dans le registre, sinon leurs anciennes séances n'ont plus de nom.
+  setCustomWorkouts([...next, ...(archivedPrograms ?? [])].flatMap((p) => p.workouts));
 };

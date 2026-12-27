@@ -111,13 +111,25 @@ const isIsolation = (ex: Exercise): boolean => {
 
 /** Temps d'exécution d'UNE série, hors repos. */
 const setWorkSeconds = (targetReps: string): number => {
-  const secondes = targetReps.match(/(\d+)\s*s/i);
-  if (secondes) return parseInt(secondes[1]) + 10;
-  if (/amrap|max/i.test(targetReps)) return 60;
+  // « 10 x (1 min rapide / 1 min lente) » : une série contient tous les intervalles.
+  const bloc = targetReps.match(/(\d+)\s*[x×]\s*\(([^)]*)\)/i);
+  if (bloc) {
+    const tour = [...bloc[2].matchAll(/(\d+)\s*(min|s(?:ec)?\b)/gi)]
+      .reduce((sum, m) => sum + Number(m[1]) * (m[2].toLowerCase() === 'min' ? 60 : 1), 0);
+    if (tour > 0) return Number(bloc[1]) * tour;
+  }
+  // « /jambe », « par côté » : la cible est à faire deux fois.
+  const cotes = /\/\s*(jambe|c[oô]t[ée]|bras)|(par|chaque) (jambe|c[oô]t[ée]|bras)/i.test(targetReps) ? 2 : 1;
+  const minutes = targetReps.match(/(\d+)\s*min/i);
+  if (minutes) return Number(minutes[1]) * 60 * cotes;
+  // Le « s » doit finir le mot, sinon « 4 sens » se lit 4 secondes.
+  const secondes = targetReps.match(/(\d+)\s*s(?:ec|econdes?)?\b/i);
+  if (secondes) return Number(secondes[1]) * cotes + 10;
+  if (/amrap|max/i.test(targetReps)) return 60 * cotes;
   const range = targetReps.match(/(\d+)\s*-\s*(\d+)/);
   const reps = range ? (parseInt(range[1]) + parseInt(range[2])) / 2 : parseInt(targetReps) || 10;
   // ~3,5 s par rep (tempo contrôlé) + mise en place de la série.
-  return Math.round(reps * 3.5) + 12;
+  return Math.round(reps * 3.5 * cotes) + 12;
 };
 
 /** Temps de mise en place/déplacement entre deux exercices. */
@@ -132,7 +144,8 @@ export const estimateExerciseSeconds = (ex: Exercise): number => {
   // transition vers l'exercice suivant, il est bien pris.
   const rest = ex.restMode === 'superset' && ex.supersetOrder === 1 ? 0 : ex.restSeconds * ex.sets;
   const bilateral = ex.restMode === 'bilateral' ? (ex.bilateralRestSeconds ?? 45) * ex.sets : 0;
-  const warmup = isIsolation(ex) ? 0 : WARMUP_SECONDS;
+  // Pas de séries d'échauffement avant un bloc qui se compte en minutes (vélo, cardio).
+  const warmup = isIsolation(ex) || /\d\s*min/i.test(ex.targetReps) ? 0 : WARMUP_SECONDS;
   return work + rest + bilateral + warmup;
 };
 
@@ -145,21 +158,34 @@ export const estimateWorkoutMinutes = (exercises: Exercise[]): number => {
 // ─── Matériel : ce qu'un exercice demande ──────────────────────────────────
 
 const EQUIPMENT_KEYWORDS: [RegExp, Equipment][] = [
-  [/poulie|c[aâ]ble|tirage vertical|tirage horizontal/i, 'Poulie'],
+  // Le leg curl nordique se fait sans machine, contrairement aux autres leg curls.
+  [/nordique/i, 'Poids du corps'],
+  [/poulie|c[aâ]ble|tirage vertical|tirage horizontal|barre v\b|crunch [àa] la corde/i, 'Poulie'],
   [/haltere|halt[eè]re|dumbbell/i, 'Haltères'],
-  [/machine|presse|leg curl|leg extension|pec deck|convergent|guid[ée]/i, 'Machine'],
-  [/barre ez|ez/i, 'Barre EZ'],
+  [/machine|presse|hack squat|leg curl|leg extension|pec deck|convergent|guid[ée]/i, 'Machine'],
+  [/barre ez|ez|skull ?crusher/i, 'Barre EZ'],
+  // Avant la règle « Barre » : « Squat au poids du corps » ou « Tractions (barre) »
+  // ne se chargent pas avec des disques.
+  [/poids du corps|\btraction|rowing invers|australien|pont fessier(?!.*barre)|squat profond assist|barres parall|^squats$/i, 'Poids du corps'],
   [/barre|soulev[ée] de terre|squat|d[ée]velopp[ée] couch[ée]|rowing/i, 'Barre'],
   [/traction|dips|pompe|gainage|planche|poids du corps|pdc|crunch|l-sit/i, 'Poids du corps'],
   [/elastique|[ée]lastique/i, 'Élastique'],
   [/kettlebell/i, 'Kettlebell'],
 ];
 
+const CATALOG_BY_NAME = new Map(EXERCISE_CATALOG.map((c) => [normalize(c.name), c] as const));
+
 /**
  * Matériel nécessaire pour un exercice de programme. On passe d'abord par la
  * fiche catalogue (fiable quand elle est trouvée), sinon par mots-clés du nom.
  */
 export const inferEquipment = (ex: Pick<Exercise, 'id' | 'name'>): Equipment => {
+  if (/barre ez/i.test(ex.name)) return 'Barre EZ';
+  if (/goblet/i.test(ex.name)) return 'Haltères';
+  // Nom exact du catalogue : sa fiche fait foi. Par le nom et pas l'identifiant,
+  // qui reste celui de l'exercice d'origine après un remplacement.
+  const exact = CATALOG_BY_NAME.get(normalize(ex.name));
+  if (exact && exact.equipment !== 'Autre') return exact.equipment;
   // Les noms de programme sont écrits à la main et disent explicitement le
   // matériel (« ... haltères », « ... poulie ») : quand c'est le cas, ils sont
   // plus fiables que le rapprochement catalogue, qui peut renvoyer la version
@@ -207,12 +233,15 @@ export const gymHasMachineFor = (exerciseName: string, gym: GymProfile): boolean
  * dans « machine », et aurait fait de tout exercice à la machine un exercice
  * suspendu. Et « dips sur banc » n'est pas concerné : un banc suffit.
  */
-const HANGING = /\btraction|rowing invers|australien|suspendu|muscle-up/i;
+const HANGING = /\btraction|rowing invers|australien|suspendu|muscle-up|barres parall/i;
 export const needsPullupBar = (name: string): boolean =>
   HANGING.test(name) || (/\bdips\b/i.test(name) && !/banc/i.test(name));
 
 /** Vrai si l'exercice se charge sur une barre (donc calcul de disques utile). */
 export const usesBarbell = (ex: Pick<Exercise, 'id' | 'name'>): 'Barre' | 'Barre EZ' | null => {
+  // Fentes et mollets sans « barre » dans le nom se font au poids du corps ou aux
+  // haltères : pas de calcul de disques.
+  if (/fente|mollet/i.test(ex.name) && !/barre/i.test(ex.name)) return null;
   const eq = inferEquipment(ex);
   return eq === 'Barre' || eq === 'Barre EZ' ? eq : null;
 };
@@ -230,22 +259,23 @@ interface ZoneRule {
 const ZONE_RULES: Record<SoreZone, ZoneRule> = {
   epaule: {
     label: 'épaule',
-    risky: /d[ée]velopp[ée] (militaire|nuque|[ée]paules?|vertical)|dips|[ée]cart[ée]|arnold|pull-?over|tirage nuque|rowing menton|[ée]l[ée]vations? lat[ée]rales? barre/i,
+    risky: /d[ée]velopp[ée] (militaire|nuque|[ée]paules?|vertical)|pompes en [ée]quilibre|avec impulsion|push press|dips|[ée]cart[ée]s? (couch|inclin|d[ée]clin|halt|[àa] la poulie)|arnold|pull-?over|tirage nuque|rowing menton|[ée]l[ée]vations? lat[ée]rales? barre/i,
     prefer: ['Machine', 'Poulie'],
   },
   'coude-poignet': {
     label: 'coude / poignet',
-    risky: /barre (droite|ez)?|extension (nuque|triceps) barre|curl barre|dips|skull ?crusher|prise pronation/i,
+    // Les mains ne font que tenir la barre au hip thrust et au pont fessier.
+    risky: /^(?!.*(hip thrust|pont fessier)).*\bbarre\b(?! de traction)|pompes en [ée]quilibre|dips|skull ?crusher|prise pronation/i,
     prefer: ['Poulie', 'Haltères', 'Machine'],
   },
   lombaires: {
     label: 'lombaires',
-    risky: /soulev[ée] de terre|rowing barre|good ?morning|squat (barre|arri[eè]re)|fente barre|buste pench[ée]|hyperextension/i,
+    risky: /soulev[ée] de terre|rowing barre|good ?morning|squat (barre|\(barre|arri[eè]re|complet|pieds)|box squat|front squat|zercher|rack pull|[ée]paul[ée] \(|power clean|fente barre|buste pench[ée]|hyperextension/i,
     prefer: ['Machine', 'Poulie'],
   },
   genou: {
     label: 'genou',
-    risky: /squat|fente|leg extension|presse|step-?up|sissy/i,
+    risky: /^(?!.*mollet).*(squat|fente|leg extension|presse|step-?up|sissy|mont[ée]es? (sur banc|avec))/i,
     prefer: ['Machine', 'Poulie'],
   },
 };
@@ -255,8 +285,10 @@ const ZONE_RULES: Record<SoreZone, ZoneRule> = {
 interface SubstituteQuery {
   exercise: Exercise;
   allowedEquipment: Equipment[] | null;
-  /** Regex des mouvements à éviter (articulation sensible). */
-  avoid?: RegExp;
+  /** Mouvements à éviter (toutes les articulations sensibles à la fois). */
+  avoid?: RegExp[];
+  /** Noms (normalisés) déjà présents dans la séance : pas deux fois le même. */
+  usedNames?: Set<string>;
   preferEquipment?: Equipment[];
   /**
    * Salle où l'exercice sera fait : sert à ne pas proposer une machine qui
@@ -272,7 +304,7 @@ interface SubstituteQuery {
  * l'exercice que proposer n'importe quoi.
  */
 export const findSubstitute = ({
-  exercise, allowedEquipment, avoid, preferEquipment, gym,
+  exercise, allowedEquipment, avoid, usedNames, preferEquipment, gym,
 }: SubstituteQuery): CatalogExercise | null => {
   const original = findCatalogExercise(exercise.id, exercise.name);
   const group = original?.group ?? exercise.muscleGroup;
@@ -282,7 +314,12 @@ export const findSubstitute = ({
     if (c.group !== group) return false;
     if (normalize(c.name) === originalName) return false;
     if (allowedEquipment && !allowedEquipment.includes(c.equipment)) return false;
-    if (avoid && avoid.test(c.name)) return false;
+    if (avoid?.some((re) => re.test(c.name))) return false;
+    if (usedNames?.has(normalize(c.name))) return false;
+    // Classée en quadriceps, la machine à adducteurs ne remplace pourtant pas un squat.
+    if (/adducteurs/i.test(c.name) && !/adducteurs/i.test(exercise.name)) return false;
+    // On ne remplace pas un mouvement courant par un mouvement réservé aux avancés.
+    if (c.level === 'Avancé' && original?.level !== 'Avancé') return false;
     if (c.equipment === 'Machine' && gym && !gymHasMachineFor(c.name, gym)) return false;
     // Sans ce filtre, « tractions lestées » était remplacé par… « tractions ».
     if (gym?.pullupBar === false && needsPullupBar(c.name)) return false;
@@ -365,6 +402,26 @@ export const buildAdaptation = (
     overrides[id] = { ...overrides[id], ...patch };
   };
 
+  const avoid = options.soreZones.map((z) => ZONE_RULES[z].risky);
+  /** Noms des autres exercices de la séance, sous leur nom écrit et celui du catalogue. */
+  const namesExcept = (current: Exercise): Set<string> => {
+    const names = new Set<string>();
+    for (const e of working) {
+      if (e === current || removedIds.includes(e.id)) continue;
+      names.add(normalize(e.name));
+      const cat = findCatalogExercise(e.id, e.name);
+      // Après un remplacement, l'id « cat- » désigne encore l'ancien exercice.
+      if (cat && !overrides[e.id]?.name) names.add(normalize(cat.name));
+    }
+    return names;
+  };
+  const replace = (ex: Exercise, sub: CatalogExercise) => {
+    ex.name = sub.name;
+    // La charge de l'ancien mouvement n'a aucun sens pour le nouveau (26 kg à l'élastique).
+    ex.defaultWeight = sub.equipment === 'Poids du corps' ? 'PDC' : '';
+    setOverride(ex.id, { name: sub.name, defaultWeight: ex.defaultWeight });
+  };
+
   // ── 1. Salle inconnue : remplacer ce qui n'est pas faisable ──────────────
   if (options.awayGym && gym.availableEquipment.length > 0) {
     for (const ex of working) {
@@ -381,11 +438,12 @@ export const buildAdaptation = (
       const raison = !barreOk
         ? 'pas de barre de traction'
         : !equipementOk ? `${needed} indisponible` : 'machine absente de cette salle';
-      const sub = findSubstitute({ exercise: ex, allowedEquipment: gym.availableEquipment, gym });
+      const sub = findSubstitute({
+        exercise: ex, allowedEquipment: gym.availableEquipment, gym, avoid, usedNames: namesExcept(ex),
+      });
       if (sub) {
         const before = ex.name;
-        ex.name = sub.name;
-        setOverride(ex.id, { name: sub.name });
+        replace(ex, sub);
         summary.push(`${before} → ${sub.name} (${raison})`);
       } else {
         removedIds.push(ex.id);
@@ -404,14 +462,14 @@ export const buildAdaptation = (
       const sub = findSubstitute({
         exercise: ex,
         allowedEquipment: options.awayGym ? gym.availableEquipment : null,
-        avoid: rule.risky,
+        avoid,
+        usedNames: namesExcept(ex),
         preferEquipment: rule.prefer,
         gym: options.awayGym ? gym : undefined,
       });
       if (sub) {
         const before = ex.name;
-        ex.name = sub.name;
-        setOverride(ex.id, { name: sub.name });
+        replace(ex, sub);
         summary.push(`${before} → ${sub.name} (${rule.label} sensible)`);
       } else {
         removedIds.push(ex.id);
@@ -427,7 +485,8 @@ export const buildAdaptation = (
     const REST_FACTOR = 1.2;
     let adjusted = 0;
     for (const ex of working) {
-      const last = lastWorkingWeight(history, ex.id);
+      // Exercice remplacé : l'historique de cet id parle d'un autre mouvement.
+      const last = overrides[ex.id]?.name ? null : lastWorkingWeight(history, ex.id);
       if (last !== null) {
         const target = last * LOAD_FACTOR;
         const bar = usesBarbell(ex);
@@ -512,15 +571,23 @@ export const buildAdaptation = (
       if (dropped.length > 0) summary.push(`Retiré : ${dropped.join(', ')}`);
     }
 
-    // 4d. Dernier recours : une série en moins sur les polyarticulaires.
+    // 4d. Dernier recours : des séries en moins sur les gros exercices, une par
+    // exercice et par tour pour répartir, jusqu'à 3 puis 2.
     if (!fits()) {
       let cut = 0;
-      for (let i = working.length - 1; i >= 0 && !fits(); i--) {
-        const ex = working[i];
-        if (ex.sets <= 2) continue;
-        ex.sets -= 1;
-        setOverride(ex.id, { sets: ex.sets });
-        cut++;
+      for (const floor of [3, 2]) {
+        let progress = true;
+        while (!fits() && progress) {
+          progress = false;
+          for (let i = working.length - 1; i >= 0 && !fits(); i--) {
+            const ex = working[i];
+            if (ex.sets <= floor) continue;
+            ex.sets -= 1;
+            setOverride(ex.id, { sets: ex.sets });
+            cut++;
+            progress = true;
+          }
+        }
       }
       if (cut > 0) summary.push(`${cut} série${cut > 1 ? 's' : ''} en moins sur les gros exercices`);
     }

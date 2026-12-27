@@ -3,7 +3,7 @@ import { IconClose, IconDumbbell, IconHeart, IconSearch } from './Icons';
 import { createPortal } from 'react-dom';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getAllPrograms, type Program } from '../data/programs';
-import { addCatalogExerciseToWorkout, replaceCustomProgram } from '../utils/workoutGenerator';
+import { addCatalogExerciseToWorkout } from '../utils/workoutGenerator';
 import {
   EXERCISE_CATALOG, EXERCISE_IMG_BASE, CATALOG_GROUPS, CATALOG_EQUIPMENT,
   getGuide, type CatalogExercise, type Equipment,
@@ -74,9 +74,10 @@ export const ExerciseCatalog: React.FC = () => {
     if (essentialsOnly && !ex.essential) return false;
     if (favsOnly && !favs.includes(ex.id)) return false;
     if (q === '') return true;
-    // On cherche dans le nom FR, le nom EN et les muscles ciblés
-    const haystack = normalize([ex.name, ex.nameEn, ...ex.primary, ...ex.secondary].join(' '));
-    return haystack.includes(q);
+    // Nom FR et EN, muscles, groupe (« pecs ») et matériel (« kettlebell ») ;
+    // chaque mot tapé doit s'y trouver, dans n'importe quel ordre.
+    const haystack = normalize([ex.name, ex.nameEn, ex.group, ex.equipment, ...ex.primary, ...ex.secondary].join(' '));
+    return q.split(/\s+/).every((word) => haystack.includes(word));
   }), [group, equipment, type, level, essentialsOnly, favsOnly, favs, q]);
 
   const byGroup = useMemo(() => CATALOG_GROUPS
@@ -343,6 +344,7 @@ const AddToWorkout: React.FC<{ ex: CatalogExercise; onDone: () => void }> = ({ e
   const customPrograms = useWorkoutStore((s) => s.customPrograms);
   const activeProgramId = useWorkoutStore((s) => s.activeProgramId);
   const addCustomProgram = useWorkoutStore((s) => s.addCustomProgram);
+  const upsertCustomProgram = useWorkoutStore((s) => s.upsertCustomProgram);
   const setActiveProgram = useWorkoutStore((s) => s.setActiveProgram);
   const [programId, setProgramId] = useState(activeProgramId);
   const [done, setDone] = useState<string | null>(null);
@@ -374,8 +376,13 @@ const AddToWorkout: React.FC<{ ex: CatalogExercise; onDone: () => void }> = ({ e
   };
 
   const handleAdd = (dayId: string, dayName: string) => {
+    // Sinon « Ajouté » alors que rien ne change, et une copie inutile d'un programme intégré.
+    if (program.workouts.find((w) => w.id === dayId)?.exercises.some((e) => e.id === `cat-${ex.id}`)) {
+      setDone(`« ${ex.name} » est déjà dans « ${dayName} ».`);
+      return;
+    }
     if (editable) {
-      replaceCustomProgram(addCatalogExerciseToWorkout(program, dayId, ex));
+      upsertCustomProgram(addCatalogExerciseToWorkout(program, dayId, ex));
       setDone(`Ajouté à « ${dayName} ».`);
       return;
     }
