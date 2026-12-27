@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import type { ChangelogEntry } from '../data/changelog';
 import { useSheetExit } from '../hooks/useSheetExit';
+import { useDialog } from '../hooks/useDialog';
 
 interface WhatsNewSheetProps {
   entries: ChangelogEntry[];
@@ -11,8 +12,10 @@ interface WhatsNewSheetProps {
 // l'écran d'accueil. Voir data/changelog.ts pour le contenu.
 export const WhatsNewSheet: React.FC<WhatsNewSheetProps> = ({ entries, onClose }) => {
   const { closing, close } = useSheetExit(onClose);
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(ref, close);
   return (
-  <div className={`m-backdrop${closing ? ' is-closing' : ''}`} style={overlay} role="dialog" aria-modal="true" aria-label="Nouveautés">
+  <div ref={ref} onClick={(e) => { if (e.target === e.currentTarget) close(); }} className={`m-backdrop${closing ? ' is-closing' : ''}`} style={overlay} role="dialog" aria-modal="true" aria-label="Nouveautés">
     <div className={`m-modal${closing ? ' is-closing' : ''}`} style={card}>
       <h2 style={heading}>Nouveautés</h2>
       <div style={list}>

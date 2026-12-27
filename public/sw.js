@@ -92,12 +92,17 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const url = event.notification.data && event.notification.data.url;
+  const targetUrl = url || '/';
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
-          client.navigate(targetUrl);
+          // Recharger la page fait repartir l'appli de zéro (en pleine séance, par
+          // exemple) : seulement si la notification mène vraiment ailleurs.
+          if (url && url !== '/' && new URL(url, self.location.origin).href !== client.url) {
+            client.navigate(url);
+          }
           return client.focus();
         }
       }

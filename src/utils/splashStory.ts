@@ -102,7 +102,7 @@ const TIPS: { title: string; text: string }[] = [
   { title: 'Échauffe-toi avant la première grosse série.', text: "Une ou deux séries légères du premier exercice préparent les articulations et te permettent de vérifier ta technique avant de charger." },
   { title: 'Sur les gros exercices, repose-toi assez.', text: "Pour le squat, le développé ou le soulevé de terre, 2 à 3 minutes de repos aident à refaire autant de répétitions à la série suivante." },
   { title: 'Le muscle se construit aussi en dormant.', text: "Les adultes ont besoin d'environ 7 à 9 heures de sommeil. Une mauvaise nuit se sent souvent sur les charges du lendemain." },
-  { title: 'Pense aux protéines sur la journée.', text: "Pour prendre du muscle, on recommande souvent autour de 1,6 g de protéines par kilo de poids de corps et par jour, réparties sur plusieurs repas." },
+  { title: 'Garde le même ordre d\'exercices.', text: "Un exercice fait en début ou en fin de séance ne donne pas les mêmes charges. Garder le même ordre d'une fois sur l'autre permet de comparer tes progrès." },
   { title: 'La technique avant la charge.', text: "Un mouvement propre sur toute l'amplitude fait mieux travailler le muscle visé et limite les blessures. Si la forme se dégrade, baisse un peu le poids." },
   { title: 'La régularité bat l\'intensité.', text: "Trois séances par semaine pendant des mois apportent plus qu'une semaine parfaite suivie d'une pause. Ton objectif de la semaine est là pour ça." },
   { title: 'Note chaque série, même les mauvaises.', text: "Un jour sans est normal. Le noter montre la vraie tendance sur plusieurs semaines, et c'est elle qui compte." },

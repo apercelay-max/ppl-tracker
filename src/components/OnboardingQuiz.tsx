@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import { CATALOG_EQUIPMENT, CATALOG_GROUPS, type Equipment } from '../data/exercisesCatalog';
 import { ZONE_LABELS, type SoreZone } from '../utils/gymAdapt';
 import {
   DEFAULT_PROFILE, PLACE_EQUIPMENT, buildProgramFromProfile, deriveDefaultRest,
-  programName, resolvedSplitLabel, sideEffectLines, whyLines,
+  programName, formatRest, resolvedSplitLabel, sideEffectLines, whyLines, QUIZ_DRAFT_KEY,
   ACTIVITY_LABELS, BREATH_LABELS, EXPERIENCE_LABELS, GOAL_LABELS, PLACE_LABELS,
   type QuizActivity, type QuizBreath, type QuizExperience, type QuizGoal,
   type QuizPlace, type QuizSex, type TrainingProfile,
@@ -12,17 +12,18 @@ import {
 import type { SplitKind } from '../utils/workoutGenerator';
 import {
   IconActivity, IconAlert, IconArrowLeft, IconBattery, IconBiceps, IconCalendar,
-  IconCheck, IconClock, IconClose, IconDumbbell, IconFlame, IconHandWave, IconHeart,
+  IconCheck, IconClock, IconClose, IconDumbbell, IconHandWave, IconHeart,
   IconHome, IconPalette, IconScale, IconSparkles, IconTarget, IconTrendingUp,
   IconTrophy, IconUser, IconWalk, IconWind, IconZap,
 } from './Icons';
+import { useDialog } from '../hooks/useDialog';
 
 /**
  * Quiz de démarrage — l'écran du tout premier lancement (voir App.tsx).
  *
  * Il remplace l'ancien mini-choix "personnalisation ou simplicité" (qui est
  * devenu l'avant-dernière question) : au lieu de lâcher l'utilisateur sur le
- * programme par défaut de Léo, on lui pose les questions d'un vrai entretien
+ * programme par défaut de l'utilisateur, on lui pose les questions d'un vrai entretien
  * de coach — objectif, expérience, condition physique, temps disponible,
  * matériel, blessures — puis on construit un programme réel avec le
  * générateur existant (utils/workoutGenerator.ts), en montrant l'aperçu
@@ -35,8 +36,8 @@ import {
  *    dernier écran, y compris le fait qu'aucun programme existant n'est
  *    supprimé.
  *
- * Le quiz est aussi rejouable à tout moment (Réglages → Séance → « Refaire le
- * quiz »), auquel cas il repart des réponses précédentes.
+ * Le quiz est aussi rejouable à tout moment (Réglages → Données & compte →
+ * « Refaire le quiz de démarrage »), auquel cas il repart des réponses précédentes.
  */
 
 interface OnboardingQuizProps {
@@ -45,6 +46,8 @@ interface OnboardingQuizProps {
   /** Vrai quand le quiz est relancé depuis les Réglages : on peut en sortir. */
   canDismiss?: boolean;
   onClose: () => void;
+  /** Premier lancement : rejoindre son compte sans répondre au quiz. */
+  onHaveAccount?: () => void;
 }
 
 // ─── Brouillon (les questions "identité" démarrent sans réponse) ─────────────
@@ -61,6 +64,7 @@ interface Draft {
   breath: QuizBreath | null;
   place: QuizPlace | null;
   equipment: Equipment[];
+  pullupBar: boolean;
   priorityGroups: string[];
   soreZones: SoreZone[];
   daysPerWeek: number;
@@ -85,6 +89,7 @@ const emptyDraft = (p?: TrainingProfile | null): Draft => ({
   breath: p?.breath ?? null,
   place: p?.place ?? null,
   equipment: p?.equipment ?? [],
+  pullupBar: p?.pullupBar ?? false,
   priorityGroups: p?.priorityGroups ?? [],
   soreZones: p?.soreZones ?? [],
   daysPerWeek: p?.daysPerWeek ?? DEFAULT_PROFILE.daysPerWeek,
@@ -110,11 +115,28 @@ const toProfile = (d: Draft): TrainingProfile => ({
   sessionMinutes: d.sessionMinutes,
   place: d.place ?? DEFAULT_PROFILE.place,
   equipment: d.equipment,
+  pullupBar: d.pullupBar,
   priorityGroups: d.priorityGroups,
   soreZones: d.soreZones,
   split: d.split,
   wantsCardio: d.wantsCardio,
 });
+
+// Brouillon du premier lancement, gardé hors du store : ce ne sont pas encore des réponses validées.
+const readSavedQuiz = (): { draft: Draft; stepIndex: number; quick: boolean } | null => {
+  try {
+    const s = JSON.parse(localStorage.getItem(QUIZ_DRAFT_KEY) ?? 'null');
+    const d = s?.draft;
+    if (!d || typeof d.firstName !== 'string'
+      || ![d.equipment, d.priorityGroups, d.soreZones].every(Array.isArray)) return null;
+    const quick = s.quick === true;
+    const length = (quick ? QUICK_STEPS : STEPS).length;
+    const stepIndex = Number.isInteger(s.stepIndex) && s.stepIndex >= 0 && s.stepIndex < length ? s.stepIndex : 0;
+    return { draft: { ...emptyDraft(null), ...d }, stepIndex, quick };
+  } catch {
+    return null;
+  }
+};
 
 // ─── Étapes ──────────────────────────────────────────────────────────────────
 
@@ -128,7 +150,7 @@ const QUICK_STEPS: readonly StepId[] = ['intro', 'objectif', 'experience', 'freq
 
 const SORE_ZONES: SoreZone[] = ['epaule', 'coude-poignet', 'lombaires', 'genou'];
 
-export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, canDismiss, onClose }) => {
+export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, canDismiss, onClose, onHaveAccount }) => {
   const addCustomProgram = useWorkoutStore((s) => s.addCustomProgram);
   const setActiveProgram = useWorkoutStore((s) => s.setActiveProgram);
   const setWeeklySessionGoal = useWorkoutStore((s) => s.setWeeklySessionGoal);
@@ -137,14 +159,32 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
   const saveTrainingProfile = useWorkoutStore((s) => s.saveTrainingProfile);
   const completeOnboarding = useWorkoutStore((s) => s.completeOnboarding);
   const bodyWeightHistory = useWorkoutStore((s) => s.bodyWeightHistory);
+  const simplicityMode = useWorkoutStore((s) => s.simplicityMode);
+  // Au premier lancement, Échap ne doit pas faire disparaître le quiz.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialog(dialogRef, canDismiss ? onClose : undefined);
 
-  const [stepIndex, setStepIndex] = useState(0);
-  const [quick, setQuick] = useState(false);
-  const [draft, setDraft] = useState<Draft>(() => emptyDraft(initialProfile));
+  // Au premier lancement, une appli fermée en plein quiz faisait tout recommencer.
+  const [saved] = useState(() => (canDismiss ? null : readSavedQuiz()));
+  const [stepIndex, setStepIndex] = useState(saved?.stepIndex ?? 0);
+  const [quick, setQuick] = useState(saved?.quick ?? false);
+  // Quiz relancé : le réglage actuel est pré-coché, sinon « Démarrer vite » (qui
+  // saute la question) désactivait le mode simplifié sans le dire.
+  const [draft, setDraft] = useState<Draft>(() => saved?.draft ?? {
+    ...emptyDraft(initialProfile),
+    simplicity: canDismiss ? (simplicityMode ? 'simple' : 'perso') : null,
+  });
   // La graine change à chaque « Proposer d'autres exercices » : mêmes réponses,
   // autre tirage dans le catalogue.
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1_000_000) + 1);
   const [activate, setActivate] = useState(true);
+
+  useEffect(() => {
+    if (canDismiss) return;
+    try {
+      localStorage.setItem(QUIZ_DRAFT_KEY, JSON.stringify({ draft, stepIndex, quick }));
+    } catch { /* stockage plein ou bloqué : le quiz marche sans brouillon */ }
+  }, [canDismiss, draft, stepIndex, quick]);
 
   const steps: readonly StepId[] = quick ? QUICK_STEPS : STEPS;
   const step: StepId = steps[stepIndex];
@@ -183,8 +223,22 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
   const toggle = <T extends string>(list: T[], value: T): T[] =>
     list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
 
-  /** Sortie sans rien construire : l'appli garde le programme par défaut. */
+  /**
+   * Passer le quiz : le programme par défaut est celui d'un pratiquant confirmé,
+   * charges comprises. On en construit un de débutant, sans charges imposées.
+   */
   const skipQuiz = () => {
+    const starter: TrainingProfile = {
+      ...DEFAULT_PROFILE, firstName: draft.firstName.trim(), completedAt: Date.now(),
+      experience: 'debut', daysPerWeek: 3,
+    };
+    const { program } = buildProgramFromProfile(starter, seed);
+    addCustomProgram(program);
+    setActiveProgram(program.id);
+    setWeeklySessionGoal(starter.daysPerWeek);
+    setDefaultRestSeconds(deriveDefaultRest(starter));
+    // Le profil n'est gardé que pour le prénom tapé.
+    if (starter.firstName) saveTrainingProfile(starter);
     completeOnboarding('perso');
     onClose();
   };
@@ -211,7 +265,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
   const hello = draft.firstName.trim() !== '' ? `, ${draft.firstName.trim()}` : '';
 
   return (
-    <div style={overlay}>
+    <div ref={dialogRef} style={overlay} role="dialog" aria-modal="true" aria-label="Quiz de démarrage">
       <div style={panel} className="fade-in">
         {/* ── En-tête : progression + sortie ───────────────────────────── */}
         <div style={header}>
@@ -219,7 +273,8 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
             <div style={{ ...progressFill, width: `${progress}%` }} />
           </div>
           <div style={headerRow}>
-            <span style={stepCounter}>Étape {stepIndex + 1} / {steps.length}</span>
+            {/* Pas de compteur à l'accueil : le total dépend du parcours choisi ensuite. */}
+            <span style={stepCounter}>{step === 'intro' ? '' : `Étape ${stepIndex + 1} / ${steps.length}`}</span>
             {canDismiss && (
               <button onClick={onClose} style={dismissBtn} aria-label="Fermer le quiz">
                 <IconClose size={14} />
@@ -241,7 +296,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                 type="text"
                 value={draft.firstName}
                 onChange={(e) => set('firstName', e.target.value)}
-                placeholder="ex : Léo"
+                placeholder="ex : Alex"
                 style={textInput}
               />
               <div style={introList}>
@@ -258,8 +313,11 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
               <button onClick={() => { setQuick(false); goNext(); }} style={secondaryBtn}>Personnaliser à fond</button>
               {!canDismiss && (
                 <button onClick={skipQuiz} style={skipBtn}>
-                  Passer le quiz et garder le programme par défaut
+                  Passer : programme débutant tout prêt
                 </button>
+              )}
+              {!canDismiss && onHaveAccount && (
+                <button onClick={onHaveAccount} style={skipBtn}>J'ai déjà un compte : me connecter</button>
               )}
             </Step>
           )}
@@ -276,8 +334,8 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                 active={draft.goal === 'muscle'} onClick={() => set('goal', 'muscle')}
               />
               <OptionCard
-                icon={<IconFlame size={20} />} label={GOAL_LABELS.seche}
-                desc="Garder le muscle pendant la perte de gras. Le cardio et l'alimentation font le reste."
+                icon={<IconWind size={20} />} label={GOAL_LABELS.seche}
+                desc="Se muscler et gagner en souffle : séries de 6 à 15 reps, avec du cardio à côté."
                 active={draft.goal === 'seche'} onClick={() => set('goal', 'seche')}
               />
               <OptionCard
@@ -377,7 +435,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                 <span style={switchLabel}>Je veux aussi faire du cardio à côté (vélo, marche, course)</span>
               </label>
               <p style={honestNote}>
-                Le cardio ne rentre pas dans le programme de muscu : il se note dans l'onglet Cardio,
+                Le cardio ne rentre pas dans le programme de muscu : il se note dans Accueil → Cardio,
                 qui compte les calories et la durée à part.
               </p>
             </Step>
@@ -394,6 +452,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                   <button
                     key={d}
                     onClick={() => set('daysPerWeek', d)}
+                    aria-pressed={draft.daysPerWeek === d}
                     style={{ ...bigChoice, ...(draft.daysPerWeek === d ? bigChoiceActive : {}) }}
                   >
                     {d}
@@ -401,11 +460,12 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                 ))}
               </div>
               <p style={helperText}>
-                {draft.daysPerWeek <= 3
+                {/* D'après le découpage réel : l'objectif force, par exemple, ne suit pas le seul nombre de séances. */}
+                {resolvedSplitLabel(profile) === 'Full body'
                   ? 'Chaque séance travaillera tout le corps.'
-                  : draft.daysPerWeek === 4
-                  ? 'Deux séances haut du corps, deux séances bas du corps.'
-                  : 'Découpage Push / Pull / Legs, chaque muscle revient environ 2 fois par semaine.'}
+                  : resolvedSplitLabel(profile) === 'Upper / Lower'
+                  ? 'Séances haut du corps et bas du corps en alternance.'
+                  : 'Découpage Push / Pull / Legs : poussée, tirage et jambes à tour de rôle.'}
               </p>
               <p style={honestNote}>
                 Cette valeur devient aussi ton objectif hebdomadaire sur l'accueil.
@@ -424,6 +484,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                   <button
                     key={m}
                     onClick={() => set('sessionMinutes', m)}
+                    aria-pressed={draft.sessionMinutes === m}
                     style={{ ...bigChoice, ...(draft.sessionMinutes === m ? bigChoiceActive : {}), fontSize: 15 }}
                   >
                     {m}
@@ -474,7 +535,10 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
             <Step
               icon={<IconHome size={26} />}
               title="Tu t'entraînes où ?"
-              subtitle="Ça pré-remplit le matériel disponible — tu ajustes juste après."
+              // En parcours rapide, l'écran du matériel est sauté : ne pas l'annoncer.
+              subtitle={quick
+                ? 'Ça décide du matériel utilisé. Tu pourras l\'ajuster avec « Affiner mes réponses ».'
+                : 'Ça pré-remplit le matériel disponible — tu ajustes juste après.'}
             >
               {(['salle', 'maison-equipee', 'maison-mini', 'exterieur'] as QuizPlace[]).map((v) => (
                 <OptionCard
@@ -491,6 +555,17 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                   onClick={() => choosePlace(v)}
                 />
               ))}
+              {draft.place !== null && draft.place !== 'salle' && (
+                <label style={switchRow}>
+                  <input
+                    type="checkbox"
+                    checked={draft.pullupBar}
+                    onChange={(e) => set('pullupBar', e.target.checked)}
+                    style={checkbox}
+                  />
+                  <span style={switchLabel}>Barre de traction (j'en ai une sous la main)</span>
+                </label>
+              )}
             </Step>
           )}
 
@@ -583,7 +658,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
               <div style={fieldRow}>
                 <NumberField label="Âge" value={draft.age} onChange={(v) => set('age', v)} placeholder="ans" min={10} max={99} />
                 <NumberField label="Taille" value={draft.heightCm} onChange={(v) => set('heightCm', v)} placeholder="cm" min={100} max={230} />
-                <NumberField label="Poids" value={draft.weightKg} onChange={(v) => set('weightKg', v)} placeholder="kg" min={25} max={250} />
+                <NumberField label="Poids" value={draft.weightKg} onChange={(v) => set('weightKg', v)} placeholder="kg" min={25} max={250} decimal />
               </div>
               <p style={fieldLabel}>Sexe</p>
               <div style={chipWrap}>
@@ -593,7 +668,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
               </div>
               <p style={honestNote}>
                 Ces chiffres ne changent pas le programme : l'appli ne calcule ni tes calories ni tes
-                charges à ta place. Le poids, lui, apparaîtra dans l'onglet Poids.
+                charges à ta place. Le poids, lui, apparaîtra dans Progrès → Poids.
               </p>
             </Step>
           )}
@@ -626,12 +701,13 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
               title={`Voilà ton programme${hello}`}
               subtitle={`${programName(profile)} · ${resolvedSplitLabel(profile)} · ${profile.daysPerWeek} séances/semaine · ~${profile.sessionMinutes} min`}
             >
-              {result.warnings.length > 0 && (
+              {result.warnings.some((w) => !result.infos.includes(w)) && (
                 <div style={warnBox}>
                   <p style={warnTitle}><IconAlert size={13} /> À savoir</p>
-                  {result.warnings.map((w, i) => <p key={i} style={warnLine}>{w}</p>)}
+                  {result.warnings.filter((w) => !result.infos.includes(w)).map((w, i) => <p key={i} style={warnLine}>{w}</p>)}
                 </div>
               )}
+              {result.infos.map((info) => <p key={info} style={helperText}>{info}</p>)}
 
               <p style={blockLabel}>LES SÉANCES</p>
               {result.program.workouts.map((w) => (
@@ -644,7 +720,7 @@ export const OnboardingQuiz: React.FC<OnboardingQuizProps> = ({ initialProfile, 
                     <p key={ex.id} style={exLine}>
                       <span style={{ color: 'var(--text-secondary)' }}>{ex.name}</span>
                       {' — '}{ex.sets} × {ex.targetReps}
-                      <span style={{ color: 'var(--text-micro)' }}> · {ex.restSeconds}s</span>
+                      <span style={{ color: 'var(--text-micro)' }}> · {formatRest(ex.restSeconds)}</span>
                     </p>
                   ))}
                 </div>
@@ -762,7 +838,7 @@ const OptionCard: React.FC<{
   icon: React.ReactNode; label: string; desc: string;
   active: boolean; onClick: () => void; multi?: boolean;
 }> = ({ icon, label, desc, active, onClick, multi }) => (
-  <button onClick={onClick} className="quiz-opt" data-active={active} style={{ ...optionCard, ...(active ? optionCardActive : {}) }}>
+  <button onClick={onClick} className="quiz-opt" data-active={active} aria-pressed={active} style={{ ...optionCard, ...(active ? optionCardActive : {}) }}>
     <span style={{ ...optionIcon, ...(active ? optionIconActive : {}) }}>{icon}</span>
     <span style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
       <span style={optionLabel}>{label}</span>
@@ -775,7 +851,7 @@ const OptionCard: React.FC<{
 );
 
 const Chip: React.FC<{ label: string; active: boolean; onClick: () => void }> = ({ label, active, onClick }) => (
-  <button onClick={onClick} style={{ ...chip, ...(active ? chipActive : {}) }}>{label}</button>
+  <button onClick={onClick} aria-pressed={active} style={{ ...chip, ...(active ? chipActive : {}) }}>{label}</button>
 );
 
 const IntroLine: React.FC<{ icon: React.ReactNode; text: string }> = ({ icon, text }) => (
@@ -785,25 +861,26 @@ const IntroLine: React.FC<{ icon: React.ReactNode; text: string }> = ({ icon, te
   </div>
 );
 
+// Le poids passe en champ texte (`decimal`) : le pavé « numeric » de l'iPhone n'a pas de virgule.
 const NumberField: React.FC<{
   label: string; value: number | null; onChange: (v: number | null) => void;
-  placeholder: string; min: number; max: number;
-}> = ({ label, value, onChange, placeholder, min, max }) => {
+  placeholder: string; min: number; max: number; decimal?: boolean;
+}> = ({ label, value, onChange, placeholder, min, max, decimal }) => {
   // Le texte tapé est gardé à part : sinon « 1 » (< min de la taille, du poids,
   // de l'âge) était aussitôt effacé et on ne pouvait jamais saisir « 170 ».
-  const [text, setText] = useState(value == null ? '' : String(value));
+  const [text, setText] = useState(value == null ? '' : String(value).replace('.', ','));
   return (
     <div style={{ flex: 1, minWidth: 0 }}>
       <p style={fieldLabel}>{label}</p>
       <input
-        type="number"
-        inputMode="numeric"
+        type={decimal ? 'text' : 'number'}
+        inputMode={decimal ? 'decimal' : 'numeric'}
         value={text}
         min={min}
         max={max}
         onChange={(e) => {
           setText(e.target.value);
-          const n = parseFloat(e.target.value);
+          const n = parseFloat(e.target.value.replace(',', '.'));
           // Une saisie vide efface la valeur au lieu d'enregistrer NaN, et on
           // ne retient rien d'aberrant (doigt qui glisse sur le pavé).
           onChange(Number.isFinite(n) && n >= min && n <= max ? n : null);
@@ -824,7 +901,7 @@ const overlay: React.CSSProperties = {
   display: 'flex', justifyContent: 'center',
 };
 const panel: React.CSSProperties = {
-  width: '100%', maxWidth: 480, height: '100dvh',
+  width: '100%', maxWidth: 480, height: '100%',
   display: 'flex', flexDirection: 'column', position: 'relative',
 };
 const header: React.CSSProperties = {

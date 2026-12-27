@@ -38,8 +38,10 @@ export const TopNav: React.FC<TopNavProps> = ({ variant, active, onNavigate, onS
   // rallumer les autres onglets. Ici tout tient dans la liste, donc pas de notion d'épinglé.
   // (Ne sert plus qu'au ruban : le sommaire a ses 5 onglets fixes.)
   const tabs = useMemo(
-    () => TABS.filter((t) => t.id === 'settings' || navBarTabsEnabled[t.id]),
-    [navBarTabsEnabled],
+    // L'écran ouvert reste listé même si son onglet est masqué (ouvert depuis l'accueil) :
+    // sinon la barre annonçait « Accueil » et la pastille n'avait nulle part où se poser.
+    () => TABS.filter((t) => t.id === 'settings' || t.id === active || navBarTabsEnabled[t.id]),
+    [navBarTabsEnabled, active],
   );
   const current = tabs.find((t) => t.id === active) ?? tabs[0];
   // Sommaire : l'onglet qui contient l'écran ouvert (le Catalogue allume « Coach »).

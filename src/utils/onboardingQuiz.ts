@@ -45,6 +45,8 @@ export interface TrainingProfile {
   sessionMinutes: number;
   place: QuizPlace;
   equipment: Equipment[];
+  /** Hors salle : une barre de traction à disposition ? Absent des anciennes réponses = non. */
+  pullupBar?: boolean;
   priorityGroups: string[];
   soreZones: SoreZone[];
   /** Découpage imposé par l'utilisateur, 'auto' = on déduit du reste. */
@@ -52,6 +54,9 @@ export interface TrainingProfile {
   /** Vrai si l'utilisateur veut du cardio en plus de la muscu. */
   wantsCardio: boolean;
 }
+
+/** Clé du brouillon du quiz (localStorage), effacée par App.tsx une fois le démarrage terminé. */
+export const QUIZ_DRAFT_KEY = 'ppl-quiz-draft';
 
 export const DEFAULT_PROFILE: TrainingProfile = {
   version: 1,
@@ -79,7 +84,8 @@ export const DEFAULT_PROFILE: TrainingProfile = {
 
 export const GOAL_LABELS: Record<QuizGoal, string> = {
   muscle: 'Prendre du muscle',
-  seche: 'Perdre du gras / sécher',
+  // La clé reste « seche » (profils déjà enregistrés), mais on ne parle ni de poids ni de sèche : public jeune.
+  seche: 'Avoir plus de souffle',
   force: 'Devenir plus fort',
   endurance: 'Endurance musculaire',
   forme: 'Me remettre en forme',
@@ -146,9 +152,9 @@ export const deriveLevel = (p: TrainingProfile): Level => {
 
 /**
  * Objectif du générateur (= schéma séries/reps/repos).
- * "Sèche" tape dans le même schéma qu'une prise de muscle : ce qui fait perdre
- * du gras c'est l'alimentation et le cardio, pas des séries de 20 — la muscu
- * sert à garder le muscle. On le dit tel quel dans `whyLines()`.
+ * « Plus de souffle » (clé `seche`) garde le schéma d'une prise de muscle : le
+ * souffle se travaille avec le cardio, pas avec des séries de 20. On le dit tel
+ * quel dans `whyLines()`.
  */
 export const deriveGoal = (p: TrainingProfile): Goal => {
   if (p.goal === 'force') return 'force';
@@ -185,6 +191,8 @@ export const profileToPrefs = (p: TrainingProfile, seed: number): GeneratorPrefs
   daysPerWeek: p.daysPerWeek,
   split: deriveSplit(p),
   equipment: p.equipment,
+  // En salle, le générateur la suppose présente.
+  pullupBar: p.place === 'salle' ? undefined : !!p.pullupBar,
   sessionMinutes: p.sessionMinutes,
   level: deriveLevel(p),
   goal: deriveGoal(p),
@@ -200,13 +208,15 @@ export const programName = (p: TrainingProfile): string =>
 export interface QuizProgramResult {
   program: Program;
   warnings: string[];
+  /** Ceux de `warnings` qui sont une simple information. */
+  infos: string[];
   /** Volume hebdo par groupe musculaire, pour l'aperçu. */
   volume: { group: string; sets: number }[];
 }
 
 export const buildProgramFromProfile = (p: TrainingProfile, seed: number): QuizProgramResult => {
-  const { program, warnings } = generateProgram(profileToPrefs(p, seed), programName(p));
-  return { program, warnings, volume: weeklySetsByGroup(program) };
+  const { program, warnings, infos } = generateProgram(profileToPrefs(p, seed), programName(p));
+  return { program, warnings, infos, volume: weeklySetsByGroup(program) };
 };
 
 // ─── Explication du programme ────────────────────────────────────────────────
@@ -245,7 +255,9 @@ export const whyLines = (p: TrainingProfile): WhyLine[] => {
 
   lines.push({
     title: `${resolvedSplitLabel(p)}, ${p.daysPerWeek} séances par semaine`,
-    detail: p.split === 'auto'
+    detail: p.split === 'auto' && p.goal === 'force'
+      ? 'Pour la force, les gros mouvements doivent revenir souvent : on évite de les éclater en Push / Pull / Legs.'
+      : p.split === 'auto'
       ? `Découpage choisi pour ${p.daysPerWeek} séances : c'est ce qui répartit le mieux le volume sur la semaine.`
       : 'Découpage que tu as choisi toi-même à la question sur l\'organisation.',
   });
@@ -255,7 +267,7 @@ export const whyLines = (p: TrainingProfile): WhyLine[] => {
       : goal === 'endurance' ? 'Séries longues, 15-20 reps, repos courts'
       : 'Séries de 6 à 15 reps, 1 min 30 à 2 min 30 de repos',
     detail: p.goal === 'seche'
-      ? 'Objectif sèche : la muscu sert surtout à garder le muscle pendant la perte de gras, donc on garde un schéma de prise de muscle. C\'est l\'alimentation et le cardio qui font la sèche.'
+      ? 'La muscu construit les muscles avec un schéma classique ; le souffle, lui, se travaille avec le cardio (vélo, marche, course).'
       : p.goal === 'forme' && goal === 'endurance'
       ? 'Remise en forme sans passé de muscu : charges légères et séries longues le temps que les articulations et les tendons s\'habituent.'
       : `Schéma classique pour l'objectif « ${GOAL_LABELS[p.goal].toLowerCase()} ».`,
@@ -269,7 +281,7 @@ export const whyLines = (p: TrainingProfile): WhyLine[] => {
   });
 
   lines.push({
-    title: `Séances calées sur ${p.sessionMinutes} min`,
+    title: `Séances de ${p.sessionMinutes} min au maximum`,
     detail: 'Le nombre d\'exercices et de séries est calculé pour tenir dans ce temps, échauffement compris (6 min).',
   });
 
@@ -313,16 +325,16 @@ export const whyLines = (p: TrainingProfile): WhyLine[] => {
   return lines;
 };
 
-/**
- * Ce que le quiz va modifier dans l'appli, listé avant validation — pas de
- * réglage changé en douce derrière le dos de l'utilisateur.
- */
-const formatRest = (seconds: number): string => {
+export const formatRest = (seconds: number): string => {
   const min = Math.floor(seconds / 60);
   const rest = seconds % 60;
   return rest === 0 ? `${min} min` : `${min} min ${rest}`;
 };
 
+/**
+ * Ce que le quiz va modifier dans l'appli, listé avant validation — pas de
+ * réglage changé en douce derrière le dos de l'utilisateur.
+ */
 export const sideEffectLines = (p: TrainingProfile, activate: boolean): string[] => {
   const lines = [
     `Le programme « ${programName(p)} » est ajouté à tes programmes.`,

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from '../utils/motion';
+import { useDialog } from '../hooks/useDialog';
 
 /**
  * Intro du tout premier lancement (et, une seule fois, des anciens
@@ -108,7 +109,7 @@ const SLIDES: Slide[] = [
 // Dernier écran pour qui a déjà passé le quiz : pas de quiz à enchaîner.
 const REPLAY_LAST: Slide = {
   ...SLIDES[SLIDES.length - 1],
-  detail: 'Tu peux refaire le quiz à tout moment : Réglages → Séance → « Refaire le quiz ».',
+  detail: 'Tu peux refaire le quiz à tout moment : Réglages → Données & compte → « Refaire le quiz de démarrage ».',
 };
 
 // ─── Réglages de l'animation ─────────────────────────────────────────────────
@@ -137,14 +138,14 @@ const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t 
  * que le plus long mot tienne dans la largeur : sans ça, « Partout avec toi »
  * déborderait de l'écran d'un petit téléphone.
  */
-const buildTitle = (text: string, width: number, fontFamily: string): { dots: { x: number; y: number }[]; height: number } => {
+const buildTitle = (text: string, width: number, fontFamily: string, maxHeight: number): { dots: { x: number; y: number }[]; height: number } => {
   const probe = document.createElement('canvas');
   const ctx = probe.getContext('2d');
   if (!ctx) return { dots: [], height: 0 };
 
   let size = 58;
   let lines: string[] = [];
-  for (; size >= 30; size -= 2) {
+  for (; size >= 24; size -= 2) {
     ctx.font = `800 ${size}px ${fontFamily}`;
     lines = [];
     let current = '';
@@ -156,8 +157,9 @@ const buildTitle = (text: string, width: number, fontFamily: string): { dots: { 
       else current = attempt;
     }
     if (current) lines.push(current);
-    if (!tooWide && lines.length <= 3) break;
+    if (!tooWide && lines.length <= 3 && lines.length * Math.round(size * 1.12) + GRID * 2 <= maxHeight) break;
   }
+  size = Math.max(size, 24);
 
   const lineH = Math.round(size * 1.12);
   const w = Math.ceil(width);
@@ -211,10 +213,16 @@ const buildTimeline = (slides: Slide[], W: number, H: number, reduced: boolean, 
   // Mouvement réduit : tout se pose d'un coup, seul le temps de lecture reste.
   const K = reduced ? 0.001 : 1;
   const dur = (ms: number) => Math.max(1, ms * K);
-  const lineY = Math.round(H * 0.5);
-  const titleTop = lineY + 30;
-  const scale = Math.min(1, W / 375);
+  // Petit téléphone ou paysage : la ligne remonte et le dessin rétrécit pour que
+  // le titre, la phrase et le bouton tiennent encore au-dessus des points.
+  const compact = H < 640;
+  const lineY = Math.round(H * (compact ? 0.4 : 0.5));
+  const titleTop = lineY + (compact ? 14 : 30);
+  const scale = Math.max(0.3, Math.min(1, W / 375, (lineY - 26 - (compact ? 60 : 90)) / 172));
   const stageW = Math.min(W, 440) - 44;
+  // Place à laisser sous le titre : phrase, bouton et points de progression.
+  const below = stageW > 340 ? 160 : 182;
+  const titleMax = compact ? H - titleTop - below : Infinity;
   const X = (i: number) => W / 2 + i * STEP;
 
   const segs: Seg[] = [];
@@ -268,7 +276,7 @@ const buildTimeline = (slides: Slide[], W: number, H: number, reduced: boolean, 
     });
 
     // Le titre, en dessous : le point le balaie de gauche à droite.
-    const built = buildTitle(slide.title, stageW, font);
+    const built = buildTitle(slide.title, stageW, font, titleMax);
     const left = cx - stageW / 2;
     const dots: Dot[] = built.dots.map((d) => ({ x: left + d.x, y: titleTop + d.y, f: 0 }));
     const xs = dots.map((d) => d.x);
@@ -318,6 +326,36 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
   const detailRef = useRef<HTMLDivElement>(null);
   // Toucher l'écran : saute à la fin de l'écriture du titre, puis à la fin de la pause.
   const skipRef = useRef<() => void>(() => {});
+  // Étape affichée et taille de l'écran : une rotation relance la mise en page là où on en était.
+  const indexRef = useRef(0);
+  indexRef.current = index;
+  const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  useEffect(() => {
+    let t = 0;
+    const onResize = () => {
+      window.clearTimeout(t);
+      t = window.setTimeout(() => setSize((prev) => {
+        const w = window.innerWidth, h = window.innerHeight;
+        // La barre d'adresse qui se replie ne doit pas relancer l'animation.
+        return w === prev.w && Math.abs(h - prev.h) < 90 ? prev : { w, h };
+      }), 150);
+    };
+    window.addEventListener('resize', onResize);
+    return () => { window.clearTimeout(t); window.removeEventListener('resize', onResize); };
+  }, []);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useDialog(overlayRef, onDone);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Sur un bouton, Entrée appuie déjà dessus.
+      if (e.key === 'ArrowRight' || (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement))) {
+        e.preventDefault();
+        skipRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (!start) return;
@@ -329,8 +367,7 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
 
     const reduced = prefersReducedMotion();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const W = window.innerWidth;
-    const H = window.innerHeight;
+    const { w: W, h: H } = size;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -342,18 +379,25 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
     const { segs, stations, lineY, titleTop, scale, X } =
       buildTimeline(SLIDES, W, H, reduced, getComputedStyle(document.body).fontFamily);
 
-    chapterEl.style.top = `${Math.max(64, lineY - 26 - 172 * scale - 34)}px`;
-    const placeDetail = (i: number) => { detailEl.style.top = `${titleTop + stations[i].titleH + 14}px`; };
-    placeDetail(0);
+    chapterEl.style.top = `${Math.max(H < 640 ? 22 : 64, lineY - 26 - 172 * scale - 34)}px`;
+    // Jamais plus bas que les points de progression, bouton compris.
+    let detailTop = -1;
+    const placeDetail = (i: number) => {
+      const top = Math.min(titleTop + stations[i].titleH + 14, H - 46 - detailEl.offsetHeight);
+      if (top !== detailTop) { detailTop = top; detailEl.style.top = `${top}px`; }
+    };
 
     // Les moments où un toucher fait sauter l'animation.
     const markers = stations.flatMap((s) => [s.tDone, s.tHoldEnd]).filter(Number.isFinite);
 
     const t0 = performance.now();
-    let shift = 0;      // avance rapide quand on touche l'écran
+    const from = indexRef.current;
+    // Avance rapide quand on touche l'écran ; après une rotation, repart de l'étape en cours.
+    let shift = from > 0 ? stations[from].tArrive : 0;
     let last = t0;
-    let cam = 0;        // position de la caméra dans le monde
-    let shown = 0;      // étape dont le texte est affiché
+    let cam = from > 0 ? X(from) - W / 2 : 0; // position de la caméra dans le monde
+    let shown = from;   // étape dont le texte est affiché
+    placeDetail(from);
     let lastSeg = -1;
     let writeY = lineY;
     let raf = 0;
@@ -403,7 +447,8 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
       // Textes : ceux de l'étape qu'on vient d'atteindre.
       let ci = 0;
       while (ci + 1 < stations.length && stations[ci + 1].tArrive <= e) ci++;
-      if (ci !== shown) { shown = ci; placeDetail(ci); setIndex(ci); }
+      if (ci !== shown) { shown = ci; setIndex(ci); }
+      placeDetail(ci);
       const s = stations[ci];
       const out = 1 - clamp01((e - s.tHoldEnd) / 300);
       chapterEl.style.opacity = String(clamp01((e - s.tArrive) / 400) * out);
@@ -485,10 +530,10 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
       cancelAnimationFrame(raf);
       skipRef.current = () => {};
     };
-  }, [start]);
+  }, [start, size]);
 
   return (
-    <div style={overlay} onClick={() => skipRef.current()}>
+    <div ref={overlayRef} style={overlay} onClick={() => skipRef.current()} role="dialog" aria-modal="true" aria-label="Présentation de l'appli">
       <canvas ref={canvasRef} aria-hidden="true" style={canvasStyle} />
       <button
         onClick={(ev) => { ev.stopPropagation(); onDone(); }}
@@ -506,7 +551,7 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
           {isLast && (
             <button
               onClick={(ev) => { ev.stopPropagation(); onDone(); }}
-              style={startBtn}
+              style={size.h < 640 ? { ...startBtn, marginTop: 12, padding: '12px 16px' } : startBtn}
             >
               {replay ? 'Fermer' : 'Commencer'}
             </button>

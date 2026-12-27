@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { HomeScreen } from './screens/HomeScreen';
 import { HomeScreenClassic } from './screens/HomeScreenClassic';
 import { SessionScreen } from './screens/SessionScreen';
@@ -20,17 +20,23 @@ import { WhatsNewSheet } from './components/WhatsNewSheet';
 import { CHANGELOG, type ChangelogEntry } from './data/changelog';
 import { useWorkoutStore } from './store/workoutStore';
 import { useCloudSync } from './hooks/useCloudSync';
+import { isSupabaseConfigured } from './lib/supabaseClient';
 import { useVoiceCoach } from './hooks/useVoiceCoach';
 import { setPendingInvite, useBinomeSync } from './hooks/useBinome';
 import { clearInviteCodeFromUrl, readInviteCodeFromUrl } from './lib/binome';
 import type { GymProfile } from './utils/gymAdapt';
 import { getAccent, hexToRgbTriplet } from './data/accents';
 import { getProgram } from './data/programs';
+import { getWorkout } from './data/workouts';
 import { ICON_SHAPE_RADIUS } from './data/iconPrefs';
 import { revealTheme } from './utils/themeReveal';
 import { transitionTo } from './utils/viewTransition';
 import { DotEngine } from './components/DotEngine';
 import { buildSplashStory } from './utils/splashStory';
+import { QUIZ_DRAFT_KEY } from './utils/onboardingQuiz';
+import { useBackNavigation } from './hooks/useBackNavigation';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { StorageBanner } from './components/StorageBanner';
 
 // Écrans chargés à la demande : l'accueil et la séance (ce qu'on ouvre à la
 // salle) restent dans le fichier principal, le reste n'est téléchargé et lu
@@ -79,6 +85,8 @@ const INTRO_SEEN_KEY = 'ppl-intro-seen';
 const SPLASH_VISIBLE_MS = 2900;
 const SPLASH_WITH_STORY_MS = 5600;
 const SPLASH_FADE_MS = 450;
+// Séance en cours : on ne fait pas attendre entre deux séries.
+const SPLASH_RESUME_MS = 600;
 
 // Lien « mot de passe oublié » reçu par e-mail : Supabase y ajoute type=recovery.
 // Lu ici, à l'évaluation du module, avant que la librairie ne nettoie l'adresse :
@@ -86,12 +94,32 @@ const SPLASH_FADE_MS = 450;
 // celui-ci ne pouvait jamais proposer de choisir le nouveau mot de passe.
 const OPENED_FROM_RECOVERY_LINK = typeof window !== 'undefined'
   && /[#&?]type=recovery(&|$)/.test(window.location.search + window.location.hash);
+// Lien d'e-mail trop ancien ou déjà utilisé : Supabase renvoie vers l'appli avec
+// l'erreur dans l'adresse. Lu au même moment, pour la même raison.
+const OPENED_FROM_EXPIRED_LINK = typeof window !== 'undefined' && isSupabaseConfigured
+  && /[#&?]error_code=/.test(window.location.search + window.location.hash);
+
+// Séance restée ouverte (le téléphone a fermé l'appli en arrière-plan) : on y
+// retourne directement. Un lien reçu (compte, invitation binôme) passe avant.
+const resumableDayId = (): string | null => {
+  if (OPENED_FROM_RECOVERY_LINK || OPENED_FROM_EXPIRED_LINK || readInviteCodeFromUrl()) return null;
+  const { session, hasCompletedOnboarding } = useWorkoutStore.getState();
+  if (!hasCompletedOnboarding || !session || session.isComplete) return null;
+  return getWorkout(session.dayId) ? session.dayId : null;
+};
 
 export default function App() {
-const [view, setView] = useState<View>(OPENED_FROM_RECOVERY_LINK ? 'auth' : 'home');
+const [resumedDayId] = useState(resumableDayId);
+const [view, setView] = useState<View>(
+OPENED_FROM_RECOVERY_LINK || OPENED_FROM_EXPIRED_LINK ? 'auth' : resumedDayId ? 'session' : 'home');
+const [expiredLink, setExpiredLink] = useState(OPENED_FROM_EXPIRED_LINK);
+// L'erreur est lue : on la retire de l'adresse pour qu'un rechargement ne la rejoue pas.
+useEffect(() => {
+if (OPENED_FROM_EXPIRED_LINK) window.history.replaceState(window.history.state, '', window.location.pathname);
+}, []);
 // Vrai tant que l'écran Compte doit s'ouvrir sur « nouveau mot de passe ».
 const [recoveryPending, setRecoveryPending] = useState(OPENED_FROM_RECOVERY_LINK);
-const [selectedDayId, setSelectedDayId] = useState<string | null>(null);
+const [selectedDayId, setSelectedDayId] = useState<string | null>(resumedDayId);
 // Quelle activité l'écran cardio en direct doit afficher (vélo, marche, course).
 const [activityMode, setActivityMode] = useState<CardioActivityType>('velo');
 // D'où on est venu quand on ouvre les Réglages, pour y retourner sans
@@ -105,7 +133,6 @@ const theme = useWorkoutStore((s) => s.theme);
 // Pour l'étiquette du bouton rouge de la barre (« Commencer » vs « Reprendre »).
 const session = useWorkoutStore((s) => s.session);
 const themeMode = useWorkoutStore((s) => s.themeMode);
-const setThemeMode = useWorkoutStore((s) => s.setThemeMode);
 const accentTheme = useWorkoutStore((s) => s.accentTheme);
 const reduceMotion = useWorkoutStore((s) => s.reduceMotion);
 const customAccentColor = useWorkoutStore((s) => s.customAccentColor);
@@ -185,12 +212,18 @@ setView('settings');
 // ── Splash de démarrage ("PPL" en grand + icône) ────────────────────────
 const [splashVisible, setSplashVisible] = useState(true);
 const [splashFading, setSplashFading] = useState(false);
+// Le brouillon du quiz (prénom, âge, poids) ne sert plus une fois le démarrage terminé,
+// y compris quand on l'a sauté en se connectant à son compte.
+useEffect(() => {
+if (hasCompletedOnboarding) localStorage.removeItem(QUIZ_DRAFT_KEY);
+}, [hasCompletedOnboarding]);
+
 const dailyBrief = useDailyBrief(hasCompletedOnboarding);
 // Carte du démarrage, tirée une seule fois à l'ouverture (pas à chaque rendu).
 // Pas de carte pour un tout nouvel utilisateur : le quiz l'attend.
 const [splashStory] = useState(() => {
 const st = useWorkoutStore.getState();
-return st.hasCompletedOnboarding ? buildSplashStory(st.history, st.weightUnit) : null;
+return st.hasCompletedOnboarding && !resumedDayId ? buildSplashStory(st.history, st.weightUnit) : null;
 });
 const splashTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 const clearSplashTimers = () => { splashTimers.current.forEach(clearTimeout); splashTimers.current = []; };
@@ -202,16 +235,17 @@ setTimeout(() => setSplashVisible(false), delay + SPLASH_FADE_MS),
 );
 }, []);
 useEffect(() => {
-dismissSplash(splashStory ? SPLASH_WITH_STORY_MS : SPLASH_VISIBLE_MS);
+dismissSplash(resumedDayId ? SPLASH_RESUME_MS : splashStory ? SPLASH_WITH_STORY_MS : SPLASH_VISIBLE_MS);
 return clearSplashTimers;
-}, [dismissSplash, splashStory]);
+}, [dismissSplash, splashStory, resumedDayId]);
 
 // Nouveautés : après le splash, une seule fois par mise à jour. Un tout
 // nouvel utilisateur (quiz pas encore fait) n'a rien à « rattraper » : on
 // note simplement que tout est vu.
 const [news, setNews] = useState<ChangelogEntry[]>([]);
 useEffect(() => {
-if (splashVisible || !CHANGELOG.length) return;
+// Pas de fenêtre par-dessus une séance reprise : ce sera pour la prochaine ouverture.
+if (splashVisible || resumedDayId || !CHANGELOG.length) return;
 try {
 if (!hasCompletedOnboarding) {
 localStorage.setItem(NEWS_SEEN_KEY, CHANGELOG[0].id);
@@ -224,7 +258,7 @@ const unseen = idx === -1 ? CHANGELOG.slice(0, 3) : CHANGELOG.slice(0, idx);
 if (seen === null && unseen.length === 0) return;
 setNews(unseen.slice(0, 3));
 } catch { /* stockage indisponible : pas de nouveautés, tant pis */ }
-}, [splashVisible, hasCompletedOnboarding]);
+}, [splashVisible, hasCompletedOnboarding, resumedDayId]);
 const closeNews = () => {
 try { localStorage.setItem(NEWS_SEEN_KEY, CHANGELOG[0].id); } catch { /* ignoré */ }
 setNews([]);
@@ -241,18 +275,25 @@ revealTheme(apply);
 
 // Mode "Système" (Réglages → Apparence) : on suit en direct les
 // changements de thème clair/sombre du téléphone tant que themeMode reste
-// 'system'. Si Léo a choisi 'light'/'dark' explicitement, ce listener ne
+// 'system'. Si l'utilisateur a choisi 'light'/'dark' explicitement, ce listener ne
 // touche à rien (setThemeMode a déjà fixé `theme` en dur dans ce cas).
 useEffect(() => {
 if (themeMode !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
 const mq = window.matchMedia('(prefers-color-scheme: dark)');
 const onChange = () => {
 // Recalcule et réapplique le thème résolu sans changer themeMode.
-useWorkoutStore.setState({ theme: mq.matches ? 'dark' : 'light' });
+const next = mq.matches ? 'dark' : 'light';
+if (useWorkoutStore.getState().theme !== next) useWorkoutStore.setState({ theme: next });
 };
+// Tout de suite aussi : un chargement du cloud peut apporter le thème d'un autre appareil.
+onChange();
 mq.addEventListener('change', onChange);
-return () => mq.removeEventListener('change', onChange);
-}, [themeMode, setThemeMode]);
+document.addEventListener('visibilitychange', onChange);
+return () => {
+mq.removeEventListener('change', onChange);
+document.removeEventListener('visibilitychange', onChange);
+};
+}, [themeMode, theme]);
 
 useEffect(() => {
 const accent = getAccent(accentTheme, customAccentColor);
@@ -324,8 +365,42 @@ useWorkoutStore.getState().startSession(selectedDayId, adaptation, gymId, passag
 setView('session');
 };
 
+// ── Position de défilement ──────────────────────────────────────────────
+// Chaque écran est recréé à chaque visite (key={view}) : on retient où on en
+// était, et on y retourne quand on revient en arrière.
+const screenRef = useRef<HTMLDivElement>(null);
+const scrollPositions = useRef<Partial<Record<View, number>>>({});
+const restoreScroll = useRef(false);
+const rememberScroll = (e: React.UIEvent) => {
+const el = e.target as HTMLElement;
+// Seulement le défilement principal, pas les petites listes à l'intérieur.
+if (el.clientHeight > window.innerHeight * 0.6) scrollPositions.current[view] = el.scrollTop;
+};
+useLayoutEffect(() => {
+const top = restoreScroll.current ? scrollPositions.current[view] : 0;
+restoreScroll.current = false;
+if (!top) return;
+let frame = 0;
+let tries = 0;
+const apply = () => {
+const el = Array.from(screenRef.current?.querySelectorAll<HTMLElement>('div') ?? []).find((d) =>
+d.clientHeight > window.innerHeight * 0.6 && d.scrollHeight > d.clientHeight
+&& /auto|scroll/.test(getComputedStyle(d).overflowY));
+if (el) el.scrollTop = top;
+// Un écran chargé à la demande (ou encore en train de se remplir) arrive un peu plus tard.
+if ((!el || el.scrollTop < top - 1) && tries++ < 30) frame = requestAnimationFrame(apply);
+};
+apply();
+return () => cancelAnimationFrame(frame);
+}, [view]);
+
+const goBackTo = (v: View) => {
+restoreScroll.current = true;
+setView(v);
+};
+
 const handleBack = () => {
-setView('home');
+goBackTo('home');
 };
 
 // Bouton rouge de la barre du bas : reprend la séance en cours s'il y en a
@@ -353,7 +428,7 @@ setView('settings');
 };
 
 const handleBackFromSettings = () => {
-setView(settingsReturnView);
+goBackTo(settingsReturnView);
 };
 
 // Écran Compte (connexion/inscription) — toujours ouvert depuis les
@@ -365,7 +440,11 @@ setView('auth');
 
 const handleBackFromAccount = () => {
 setRecoveryPending(false);
-setView('settings');
+setExpiredLink(false);
+// Sinon les Réglages se rouvraient sur « Séance » : on n'y voyait ni le compte ni la synchro.
+setSettingsInitialCategory('donnees');
+// Pas encore d'accueil (venu du quiz ou d'un lien reçu par e-mail) : on revient au début.
+goBackTo(useWorkoutStore.getState().hasCompletedOnboarding ? 'settings' : 'home');
 };
 
 // Navigation depuis la barre du bas (liquid glass, activable dans les
@@ -377,6 +456,31 @@ const handleNavigate = (v: NavView) => {
 if (v === 'settings') { if (view !== 'settings') handleOpenSettings(); return; }
 setView(v);
 };
+
+// ── Bouton / geste « retour » du téléphone ──────────────────────────────
+const depthOf = (v: View): number => {
+if (v === 'home') return 0;
+if (v === 'settings') return depthOf(settingsReturnView === 'settings' ? 'home' : settingsReturnView) + 1;
+if (v === 'auth') return depthOf('settings') + 1;
+return v === 'activite' ? 2 : 1;
+};
+const backDepth = depthOf(view) + (summaryOpen ? 1 : 0) + (quizOpen ? 1 : 0) + (news.length > 0 ? 1 : 0);
+useBackNavigation(backDepth, () => {
+if (news.length > 0) closeNews();
+else if (quizOpen) setQuizOpen(false);
+else if (summaryOpen) setSummaryOpen(false);
+else if (view === 'settings') handleBackFromSettings();
+else if (view === 'auth') handleBackFromAccount();
+else if (view === 'activite') {
+if (window.confirm('Quitter cette activité ? Une sortie non enregistrée sera perdue.')) goBackTo('cardio');
+}
+else handleBack();
+});
+
+// L'intro et le quiz ne doivent cacher ni l'écran Compte (« j'ai déjà un
+// compte », nouveau mot de passe), ni la lecture des données après connexion.
+const onboardingHeldBack = !quizOpen && !hasCompletedOnboarding
+&& (view === 'auth' || sync.status === 'checking' || !!sync.conflict);
 
 let screen;
 if (view === 'intro' && selectedDayId) {
@@ -394,7 +498,7 @@ screen = <CardioScreen onBack={handleBack} onStartActivity={(m) => { setActivity
 } else if (view === 'activite') {
 // Une activité cardio se comporte comme une séance : pas de barre de
 // navigation, on en sort par « Terminer » ou par la flèche.
-screen = <ActivityScreen mode={activityMode} onBack={() => setView('cardio')} />;
+screen = <ActivityScreen mode={activityMode} onBack={() => goBackTo('cardio')} />;
 } else if (view === 'catalogue') {
 screen = <CatalogueScreen onBack={handleBack} />;
 } else if (view === 'exercices') {
@@ -406,7 +510,7 @@ screen = <CoachScreen onBack={handleBack} />;
 } else if (view === 'profil') {
 screen = <ProfilScreen onBack={handleBack} />;
 } else if (view === 'auth') {
-screen = <AuthScreen onBack={handleBackFromAccount} initialMode={recoveryPending ? 'reset' : undefined} />;
+screen = <AuthScreen onBack={handleBackFromAccount} initialMode={recoveryPending ? 'reset' : expiredLink ? 'forgot' : undefined} />;
 } else if (view === 'settings') {
 screen = (
 <SettingsScreen
@@ -451,8 +555,10 @@ const transitionClass = !ultraAnimationsEnabled
 return (
 <>
 <DotEngine />
-<div key={view} className={transitionClass} style={{ height: '100%', paddingTop: topNavVariant ? 58 : undefined }}>
-<Suspense fallback={null}>{screen}</Suspense>
+<div key={view} ref={screenRef} onScrollCapture={rememberScroll} className={transitionClass} style={{ height: '100%', paddingTop: topNavVariant ? 58 : undefined }}>
+<ErrorBoundary onHome={view === 'home' ? undefined : () => setView('home')}>
+<Suspense fallback={<div className="screen-loading" role="status" aria-label="Chargement" />}>{screen}</Suspense>
+</ErrorBoundary>
 </div>
 {topNavVariant && (
 <TopNav
@@ -483,18 +589,25 @@ onExpand={clearSplashTimers}
 onSkip={() => dismissSplash(0)}
 />
 )}
-{!splashVisible && !quizOpen && !introSeen && (
+{!splashVisible && !quizOpen && !introSeen && !resumedDayId && view !== 'auth' && (
 <OnboardingIntro start={!splashVisible} replay={hasCompletedOnboarding} onDone={closeIntro} />
 )}
-{(!hasCompletedOnboarding || quizOpen) && (
+{(!hasCompletedOnboarding || quizOpen) && !onboardingHeldBack && (
 <OnboardingQuiz
 initialProfile={trainingProfile}
 canDismiss={quizOpen}
 onClose={() => setQuizOpen(false)}
+onHaveAccount={isSupabaseConfigured ? () => setView('auth') : undefined}
 />
 )}
 {news.length > 0 && <WhatsNewSheet entries={news} onClose={closeNews} />}
-{sync.status === 'conflict' && sync.conflict && (
+<StorageBanner />
+{expiredLink && view === 'auth' && (
+<div role="alert" style={linkBanner}>
+Ce lien a expiré ou a déjà servi. Redemandes-en un.
+</div>
+)}
+{sync.conflict && (
 <SyncConflictModal
 remoteUpdatedAt={sync.conflict.remoteUpdatedAt}
 onUseCloud={sync.resolveUseCloud}
@@ -504,3 +617,9 @@ onUseDevice={sync.resolveUseDevice}
 </>
 );
 }
+
+const linkBanner: React.CSSProperties = {
+position: 'fixed', left: 10, right: 10, bottom: 'max(16px, env(safe-area-inset-bottom))', zIndex: 900,
+maxWidth: 460, margin: '0 auto', padding: '12px 14px', borderRadius: 14, textAlign: 'center',
+background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid #e03030', fontSize: 13,
+};

@@ -377,8 +377,9 @@ aria-hidden="true"
 const Icon = GROUP_ICONS[group.id];
 return (
 <span key={group.id} style={lensTab}>
-<span style={{ ...iconWrap, color: 'var(--brand-1)' }}><Icon size={22} filled /></span>
-<span style={{ ...tabLabel, color: 'var(--brand-1)', fontWeight: 700 }}>{group.label}</span>
+{/* Blanc (ou foncé en thème clair) : la couleur d'accent sur la bulle était illisible. */}
+<span style={{ ...iconWrap, color: 'var(--text-primary)' }}><Icon size={22} filled /></span>
+<span style={{ ...tabLabel, color: 'var(--text-primary)', fontWeight: 700 }}>{group.label}</span>
 {/* La bulle cache l'onglet d'origine : c'est donc cette copie qu'on voit,
 et c'est elle qui doit montrer le chevron retourné quand la liste est ouverte. */}
 <span style={{ color: 'var(--brand-1)', display: 'flex' }}><ChevronMark shown open={idx === activeSlot && menuOpen} /></span>
@@ -409,10 +410,10 @@ pastille colorée, pas d'agrandissement — juste l'icône qui passe
 d'outline à filled et se teinte en couleur d'accent, le libellé
 toujours visible sous chaque icône (jamais masqué), comme dans
 Réglages, Musique ou l'App Store sur iPhone. */}
-<span style={{ ...iconWrap, color: isActive ? 'var(--brand-1)' : 'var(--text-secondary)' }}>
+<span style={{ ...iconWrap, color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
 <Icon size={22} filled={isActive} />
 </span>
-<span style={{ ...tabLabel, color: isActive ? 'var(--brand-1)' : 'var(--text-secondary)', fontWeight: isActive ? 700 : 600 }}>
+<span style={{ ...tabLabel, color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)', fontWeight: isActive ? 700 : 600 }}>
 {group.label}
 </span>
 <span style={{ color: 'var(--brand-1)', display: 'flex' }}><ChevronMark shown={isActive} open={isActive && menuOpen} /></span>
@@ -581,7 +582,7 @@ transition: 'color 0.15s ease, transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1)'
 const tabLabel: React.CSSProperties = {
 fontSize: 10,
 letterSpacing: 0.1,
-lineHeight: 1,
+lineHeight: 1.3, // à 1, le bas des « g » était rogné par overflow hidden
 maxWidth: '100%',
 overflow: 'hidden',
 textOverflow: 'ellipsis',
