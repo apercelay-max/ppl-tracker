@@ -27,6 +27,7 @@ import { formatWithUnit, isPerformedSet, isTimedTarget } from './weight';
 import type { HistoryEntry, SetEntry, WorkoutDay } from '../data/types';
 import { computeTonnage, parseRepRange, detectPlateaus, getDirectSetsByHead, getEffectiveWeeklySets, suggestNextLoad } from './training';
 import { calendarDaysSince } from './streak';
+import { DELETED_SESSION_NAME } from './homeProgram';
 
 export const COACH_LIMITS = {
   /** Séries effectives / muscle / semaine — sous ce seuil, c'est trop peu pour progresser. (NSCA, Lloyd 2014) */
@@ -283,7 +284,7 @@ export const getCoachBrief = (
   if (!last) return null;
 
   const workout = resolveWorkout(last.dayId);
-  const name = workout?.name ?? last.dayId;
+  const name = workout?.name ?? DELETED_SESSION_NAME;
   const sets = countCompletedSets(last);
   const tonnage = tonnageOf(last);
 

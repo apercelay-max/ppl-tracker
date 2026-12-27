@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { WorkoutDay } from '../data/types';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
 import {
-  buildAdaptation, applyAdaptation, isAdaptationActive, estimateWorkoutMinutes,
+  buildAdaptation, applyAdaptation, isAdaptationActive, plannedMinutes,
   ZONE_LABELS, EMPTY_OPTIONS, PASSAGE_PRESETS, PASSAGE_GYM_ID, PASSAGE_FALLBACK_PLATES, passageAsGym,
   type AdaptOptions, type GymProfile, type PassagePreset, type PassagePresetId,
   type SessionAdaptation, type SoreZone,
@@ -95,7 +95,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
   );
   const active = isAdaptationActive(adaptation);
   const adapted = applyAdaptation(workout, adaptation);
-  const baseMin = estimateWorkoutMinutes(workout.exercises);
+  const baseMin = plannedMinutes(workout);
   // Une séance sans aucun exercice ne pourrait qu'être arrêtée : on ne la démarre pas.
   const empty = adapted.exercises.length === 0;
 
@@ -106,7 +106,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
         <div style={handle} />
         <h2 style={title}>Adapter la séance</h2>
         <p style={subtitle}>
-          {workout.name} · {workout.exercises.length} exercices · ≈ {baseMin} min · {gym.name}
+          {workout.name} · {workout.exercises.length} exercices · ≈ {baseMin} min · {gym.name.trim() || 'Salle sans nom'}
         </p>
 
         <div style={scroll}>
@@ -152,7 +152,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
           <div style={chipRow}>
             {gyms.map((g) => (
               <button key={g.id} onClick={() => setGymId(g.id)} style={chip(g.id === gymId)} aria-pressed={g.id === gymId}>
-                {g.name}
+                {g.name.trim() || 'Salle sans nom'}
               </button>
             ))}
             <button onClick={() => setGymId(PASSAGE_GYM_ID)} style={chip(isPassage)} aria-pressed={isPassage}>

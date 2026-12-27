@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from './useAuth';
-import { useWorkoutStore } from '../store/workoutStore';
+import { useStorageStatus, useWorkoutStore } from '../store/workoutStore';
 import { saveBackup } from '../lib/localBackups';
 import {
   RESOLVED_KEY, isSyncResolved, fetchRemoteData, fetchRemoteUpdatedAt, pushRemoteData,
@@ -34,7 +34,12 @@ const FOCUS_THROTTLE_MS = 30_000;
 interface Mark { at: string; hash?: string }
 interface Seen extends Mark { pending?: Mark[] }
 
+// Stockage plein : la marque reste en mémoire. L'écrire ferait croire à la
+// relance que les données (restées anciennes) sont plus neuves que le cloud.
+let unsavedSeen: { userId: string; seen: Seen } | null = null;
+
 const readSeen = (userId: string): Seen | null => {
+  if (unsavedSeen?.userId === userId) return unsavedSeen.seen;
   try {
     const raw = localStorage.getItem(SEEN_KEY);
     if (!raw) return null;
@@ -45,7 +50,12 @@ const readSeen = (userId: string): Seen | null => {
 };
 
 const writeSeen = (userId: string, seen: Seen) => {
-  try { localStorage.setItem(SEEN_KEY, JSON.stringify({ userId, ...seen })); } catch { /* stockage indisponible */ }
+  unsavedSeen = { userId, seen };
+  if (useStorageStatus.getState().full) return;
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify({ userId, ...seen }));
+    unsavedSeen = null;
+  } catch { /* stockage indisponible */ }
 };
 
 /** Retrouve la date du cloud parmi celles que cet appareil connaît. On compare les
@@ -150,6 +160,8 @@ export function useCloudSync() {
 
   /** Envoie l'état actuel. `expected` : voir pushRemoteData. */
   const send = useCallback(async (uid: string, expected: string[] | null): Promise<PushResult['status']> => {
+    // Sauvegarde illisible : l'appli tourne à vide, ne pas l'envoyer par-dessus le cloud.
+    if (useStorageStatus.getState().unreadable) return 'error';
     const data = getLocalSnapshot();
     const hash = hashSnapshot(data);
     const at = new Date().toISOString();
@@ -210,6 +222,13 @@ export function useCloudSync() {
       writeSeen(uid, { at: remote.updated_at, hash: mine });
       readOk.current = true;
       succeed();
+      return;
+    }
+    // Plus aucune séance ici alors que le cloud en a : sans doute des données
+    // perdues sur ce téléphone plutôt que du neuf, on demande avant d'envoyer.
+    if (resolved && known && !summarizeHistory(useWorkoutStore.getState().history).sessions
+      && summarizeHistory(remote.data?.history).sessions) {
+      openConflict(remote, false);
       return;
     }
     // Le cloud n'a pas bougé : seul cet appareil a du neuf.

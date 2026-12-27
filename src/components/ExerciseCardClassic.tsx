@@ -28,7 +28,6 @@ interface ExerciseCardProps {
   onSkipExercise?: () => void;
   onSwitchTo?: () => void;
   onAddSet?: () => void;
-  onWeightStart?: (setIndex: number) => void;
   restBar?: React.ReactNode;
   restBarIndex?: number;
   // Vrai si cet exercice fait partie d'un superset/tri-set dont un AUTRE

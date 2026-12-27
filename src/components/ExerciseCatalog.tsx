@@ -529,6 +529,8 @@ const rowSub: React.CSSProperties = {
 };
 const favBtn: React.CSSProperties = {
   fontSize: 17, background: 'none', border: 'none', cursor: 'pointer', padding: '10px 12px', flexShrink: 0,
+  // 44 px : assez grand pour viser le cœur au doigt sans ouvrir la fiche.
+  minWidth: 44, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center',
 };
 const sheetOverlay: React.CSSProperties = {
   // z-index au-dessus de la NavBar flottante (z 50), sinon la barre du bas

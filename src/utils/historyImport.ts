@@ -371,7 +371,8 @@ const toSetEntry = (s: RawSet): SetEntry | null => {
   if (!reps && !seconds) return null; // série vide ou cardio pur : rien à afficher
   const w = s.weightKg;
   return {
-    weight: w && w > 0 ? String(w) : 'PDC',
+    // Vide = poids du corps, comme les séances saisies dans l'appli.
+    weight: w && w > 0 ? String(w) : '',
     reps: reps ?? (seconds as string),
     completed: true,
   };

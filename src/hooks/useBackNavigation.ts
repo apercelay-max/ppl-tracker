@@ -19,7 +19,14 @@ export function useBackNavigation(depth: number, onBack: () => void) {
     window.history.replaceState({ ppl: 0 }, '');
     position.current = 0;
     const onPop = (e: PopStateEvent) => {
-      const target: number = e.state?.ppl ?? 0;
+      // Entrée sans niveau : ce n'est pas un retour mais un changement d'ancre
+      // (Supabase vide l'adresse après le lien « mot de passe oublié »).
+      // La prendre pour un retour fermait l'écran avant la saisie.
+      if (e.state === null) {
+        window.history.replaceState({ ppl: position.current }, '');
+        return;
+      }
+      const target: number = e.state.ppl ?? 0;
       if (rewinding.current) {
         rewinding.current = false;
         position.current = target;

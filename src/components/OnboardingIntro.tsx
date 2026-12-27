@@ -548,6 +548,8 @@ export const OnboardingIntro: React.FC<OnboardingIntroProps> = ({ start, replay,
         <h2 style={srOnly}>{slide.title}</h2>
         <div ref={detailRef} style={detailWrap}>
           <p style={detailStyle}>{slide.detail}</p>
+          {/* Sans cette ligne, rien ne dit que toucher l'écran fait avancer. */}
+          {index === 0 && <p style={tapHint}>Touche pour continuer</p>}
           {isLast && (
             <button
               onClick={(ev) => { ev.stopPropagation(); onDone(); }}
@@ -593,6 +595,9 @@ const chapterStyle: React.CSSProperties = {
 const detailWrap: React.CSSProperties = { position: 'absolute', left: 22, right: 22, opacity: 0 };
 const detailStyle: React.CSSProperties = {
   color: 'rgba(255,255,255,0.78)', fontSize: 15, lineHeight: '22px', margin: 0,
+};
+const tapHint: React.CSSProperties = {
+  color: 'rgba(255,255,255,0.5)', fontSize: 13, fontWeight: 600, margin: '14px 0 0',
 };
 const startBtn: React.CSSProperties = {
   marginTop: 22, width: '100%', padding: '15px 16px', borderRadius: 14, cursor: 'pointer',

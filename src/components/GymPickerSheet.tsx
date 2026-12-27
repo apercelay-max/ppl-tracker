@@ -9,7 +9,7 @@ import { useSheetExit } from '../hooks/useSheetExit';
 
 // ─── « Tu es dans quelle salle ? » ─────────────────────────────────────────
 // S'ouvre au démarrage d'une séance, uniquement à partir de deux salles
-// enregistrées (choix de Léo : tant qu'il n'y en a qu'une, on ne lui demande
+// enregistrées (choix de l'utilisateur : tant qu'il n'y en a qu'une, on ne lui demande
 // rien). La salle utilisée la dernière fois est présélectionnée, donc dans le
 // cas courant c'est un simple appui sur « Démarrer ».
 //
@@ -67,7 +67,7 @@ export const GymPickerSheet: React.FC<Props> = ({ workout, onClose, onStart }) =
                 <button key={g.id} onClick={() => setSelectedId(g.id)} style={gymRow(on)} aria-pressed={on}>
                   <span style={radio(on)}>{on && <span style={radioDot} />}</span>
                   <span style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
-                    <span style={gymName(on)}>{g.name}</span>
+                    <span style={gymName(on)}>{g.name.trim() || 'Salle sans nom'}</span>
                     <span style={gymHint}>
                       {g.plates.length > 0
                         ? `barre ${g.barKg} kg · ${g.plates.length} tailles de disques`

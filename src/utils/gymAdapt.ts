@@ -24,7 +24,7 @@ import { roundToAchievable, roundToIncrement } from './plates';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
-/** Articulations que Léo peut signaler comme sensibles avant une séance. */
+/** Articulations que l'utilisateur peut signaler comme sensibles avant une séance. */
 export type SoreZone = 'epaule' | 'coude-poignet' | 'lombaires' | 'genou';
 
 export interface GymProfile {
@@ -41,7 +41,7 @@ export interface GymProfile {
   /**
    * Vrai quand la liste ci-dessus est exhaustive. Tant que c'est faux, la
    * liste est purement indicative : on ne va pas déclarer un exercice
-   * infaisable juste parce que Léo n'a pas fini de saisir ses machines.
+   * infaisable juste parce que l'utilisateur n'a pas fini de saisir ses machines.
    */
   machinesListComplete?: boolean;
   /**
@@ -154,6 +154,22 @@ export const estimateWorkoutMinutes = (exercises: Exercise[]): number => {
     + TRANSITION_SECONDS * exercises.length;
   return Math.round(seconds / 60);
 };
+
+/**
+ * Écart entre la durée annoncée par le programme et notre calcul. On l'ajoute à
+ * nos estimations pour que « Adapter » parte du même chiffre que l'écran d'avant.
+ * Ignoré au-delà de 25 % : la durée annoncée ne suit pas les exercices ajoutés
+ * ou retirés à la main.
+ */
+const durationOffset = (workout: WorkoutDay): number => {
+  const announced = parseInt(/(\d+)\s*min/.exec(workout.estimatedDuration ?? '')?.[1] ?? '', 10);
+  const computed = estimateWorkoutMinutes(workout.exercises);
+  return Math.abs(announced - computed) <= computed * 0.25 ? announced - computed : 0;
+};
+
+/** Durée d'une séance, la même partout avant de démarrer. */
+export const plannedMinutes = (workout: WorkoutDay): number =>
+  estimateWorkoutMinutes(workout.exercises) + durationOffset(workout);
 
 // ─── Matériel : ce qu'un exercice demande ──────────────────────────────────
 
@@ -393,7 +409,9 @@ export const buildAdaptation = (
   const summary: string[] = [];
   const removedIds: string[] = [];
   const overrides: Record<string, ExerciseOverride> = {};
-  const baseMin = estimateWorkoutMinutes(workout.exercises);
+  const offset = durationOffset(workout);
+  const minutes = (list: Exercise[]) => estimateWorkoutMinutes(list) + offset;
+  const baseMin = minutes(workout.exercises);
 
   // Copie de travail : c'est elle qu'on modifie et qu'on ré-estime.
   let working: Exercise[] = workout.exercises.map((ex) => ({ ...ex }));
@@ -511,7 +529,7 @@ export const buildAdaptation = (
   // ── 4. Budget temps : rogner jusqu'à ce que ça rentre ────────────────────
   if (options.timeBudgetMin && options.timeBudgetMin > 0) {
     const budget = options.timeBudgetMin;
-    const fits = () => estimateWorkoutMinutes(working) <= budget;
+    const fits = () => minutes(working) <= budget;
 
     // 4a. Repos raccourcis (planchers : 45 s isolation, 90 s polyarticulaire).
     if (!fits()) {
@@ -592,7 +610,7 @@ export const buildAdaptation = (
       if (cut > 0) summary.push(`${cut} série${cut > 1 ? 's' : ''} en moins sur les gros exercices`);
     }
 
-    const finalMin = estimateWorkoutMinutes(working);
+    const finalMin = minutes(working);
     if (finalMin > budget) {
       summary.push(`Impossible de descendre sous ${finalMin} min sans casser la séance`);
     }
@@ -604,7 +622,7 @@ export const buildAdaptation = (
     removedIds,
     overrides,
     summary,
-    estimatedMin: estimateWorkoutMinutes(working),
+    estimatedMin: minutes(working),
     baseMin,
     createdAt: Date.now(),
   };

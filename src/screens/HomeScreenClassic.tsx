@@ -1020,7 +1020,7 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
                   }}
                 >PPL Tracker</h1>
               </div>
-              <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeProgram.focusLabel}</p>
+              <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2, overflow: 'hidden', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2 }}>{activeProgram.focusLabel}</p>
             </div>
             {/* Téléphone : logo et titre ne tiennent pas à côté de 5 boutons, qui passent sur leur ligne. */}
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, justifyContent: 'flex-end', ...(isWide || homeEditMode ? {} : { flexBasis: '100%' }) }}>

@@ -17,6 +17,13 @@ export interface SplashStory {
   text?: string;
 }
 
+// Une très longue note ferait déborder la carte de démarrage.
+const NOTE_MAX = 280;
+const shorten = (s: string) => {
+  const chars = Array.from(s); // pour ne pas couper un emoji en deux
+  return chars.length > NOTE_MAX ? `${chars.slice(0, NOTE_MAX).join('').trimEnd()}…` : s;
+};
+
 const nf = (n: number, digits = 0) =>
   n.toLocaleString('fr-FR', { maximumFractionDigits: digits });
 
@@ -126,7 +133,7 @@ export const buildSplashStory = (history: HistoryEntry[], unit: WeightUnit, rand
   if (last.note?.trim()) {
     options.push({
       kind: 'note', label: 'Ta note', title: `Après ${name}, ${when}, tu avais noté :`,
-      text: `« ${last.note.trim()} »`, details: d,
+      text: `« ${shorten(last.note.trim())} »`, details: d,
     });
   }
   options.push({

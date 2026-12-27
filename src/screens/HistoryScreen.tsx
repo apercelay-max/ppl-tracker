@@ -6,8 +6,9 @@ import type { Program } from '../data/programs';
 import { lookupExercise } from '../utils/muscleMap';
 import { computeTonnage } from '../utils/training';
 import { isPerformedSet } from '../utils/weight';
-import { formatWeightForDisplay, formatWithUnit, weightUnitLabel } from '../utils/weight';
-import type { HistoryEntry } from '../data/types';
+import { formatWithUnit } from '../utils/weight';
+import { formatLoad, emptyLoadLabel, loadKind } from '../components/SetRow';
+import type { Exercise, HistoryEntry, SetEntry } from '../data/types';
 import { EmptyState } from '../components/EmptyState';
 import { IconArrowLeft, IconCalendar, IconClose, IconDumbbell, IconSearch, IconZap } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
@@ -194,13 +195,6 @@ const screenClass = useScreenClass();
   const presentTypes = new Set([...dayInfo.values()].flatMap((d) => d.types));
   const filters = DAY_TYPE_FILTERS.filter((f) => f.id === 'all' || f.id === dayFilter || presentTypes.has(f.id));
 
-  // Le poids du corps (vide, « PDC ») ou une charge en texte libre ne prend pas d'unité.
-  const formatSetLoad = (w: string): string => {
-    if (!w) return 'PDC';
-    if (isNaN(parseFloat(w.replace(',', '.')))) return w;
-    return `${formatWeightForDisplay(w, weightUnit).replace('.', ',')} ${weightUnitLabel(weightUnit)}`;
-  };
-
   return (
     <div className={screenClass} style={container}>
       <div style={scroll}>
@@ -313,11 +307,24 @@ const screenClass = useScreenClass();
                         const done = sets.filter(isPerformedSet);
                         if (done.length === 0) return null;
                         const name = entry.exerciseNameOverrides?.[exId] ?? workout?.exercises.find((e) => e.id === exId)?.name ?? lookupExercise(exId)?.name ?? exId;
+                        // Remplacement : le matériel se lit sur le nom fait, pas sur la charge prévue pour l'autre exercice.
+                        const planned = workout?.exercises.find((e) => e.id === exId);
+                        const load = loadKind({
+                          id: exId, name,
+                          muscleGroup: planned?.muscleGroup ?? lookupExercise(exId)?.muscleGroup ?? '',
+                          targetReps: planned?.targetReps ?? '',
+                          defaultWeight: entry.exerciseNameOverrides?.[exId] ? '' : planned?.defaultWeight ?? '',
+                        } as Exercise);
+                        // Une charge vide se dit en clair ; au cardio il n'y a rien à dire.
+                        const setLabel = (s: SetEntry) => {
+                          const w = formatLoad(s.weight, weightUnit) || emptyLoadLabel(load);
+                          return w ? `${w} × ${s.reps}` : s.reps;
+                        };
                         return (
                           <div key={exId} style={{ marginBottom: 8 }}>
                             <p style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700 }}>{name}</p>
                             <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
-                              {done.map((s) => `${formatSetLoad(s.weight)} × ${s.reps}`).join('  ·  ')}
+                              {done.map(setLabel).join('  ·  ')}
                             </p>
                           </div>
                         );

@@ -276,14 +276,20 @@ export const getAllExercises = (history: HistoryEntry[]): { id: string; name: st
   // réellement faits (sinon la liste est noyée d'exercices d'un programme
   // qu'on ne suit pas).
   const done = new Set<string>();
-  for (const entry of history) for (const id of Object.keys(entry.exerciseProgress)) done.add(id);
+  // Une série passée ou faite sur un mouvement de remplacement ne compte pas :
+  // l'exercice apparaîtrait sans aucune perf à montrer.
+  for (const entry of history) {
+    for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
+      if (!wasSubstituted(entry, id) && sets.some(isPerformedSet)) done.add(id);
+    }
+  }
   const list = history.length === 0 ? [...ALL_EXERCISES] : ALL_EXERCISES.filter((e) => done.has(e.id));
   const seen = new Set(list.map((e) => e.id));
   for (const entry of history) {
     const workout = getBaseWorkout(entry.dayId);
     if (!workout) continue;
     for (const ex of workout.exercises) {
-      if (seen.has(ex.id) || !entry.exerciseProgress[ex.id]) continue;
+      if (seen.has(ex.id) || !done.has(ex.id)) continue;
       seen.add(ex.id);
       list.push({ id: ex.id, name: ex.name, muscleGroup: baseGroupOf(primaryGroupOf(ex.id) ?? ex.muscleGroup) });
     }
@@ -292,7 +298,7 @@ export const getAllExercises = (history: HistoryEntry[]): { id: string; name: st
   // dernier passage, leurs records et leurs courbes devenaient introuvables.
   for (const entry of history) {
     for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
-      if (seen.has(id) || !sets.some(isPerformedSet)) continue;
+      if (seen.has(id) || !done.has(id)) continue;
       const known = lookupExercise(id);
       const hit = known ? null : findCatalogExercise(id, '');
       const name = known?.name ?? hit?.name;

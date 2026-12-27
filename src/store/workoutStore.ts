@@ -1960,9 +1960,15 @@ merged.ultraAnimationsEnabled = p.ultraAnimationsEnabled ?? false;
 merged.reduceMotion = p.reduceMotion ?? false;
 merged.ultraAnimationStyle = p.ultraAnimationStyle ?? 'confetti';
 merged.ultraTransitionStyle = p.ultraTransitionStyle ?? 'bounce';
-// 'dark' par défaut = comportement historique (avant l'ajout du
-// mode "Système") : personne ne bascule en clair sans le demander.
-merged.themeMode = p.themeMode ?? 'dark';
+// Avant le mode "Système", seul `theme` existait : on le reprend, sinon une vieille
+// sauvegarde claire s'affichait « Sombre » dans les Réglages. Sombre par défaut.
+merged.theme = merged.theme === 'light' ? 'light' : 'dark';
+merged.themeMode = p.themeMode === 'system' || p.themeMode === 'light' || p.themeMode === 'dark'
+? p.themeMode
+: merged.theme;
+// Une taille ou une forme d'icône inconnue faisait planter l'accueil.
+merged.iconSize = p.iconSize === 'sm' || p.iconSize === 'lg' ? p.iconSize : 'md';
+merged.iconShape = p.iconShape === 'square' || p.iconShape === 'circle' ? p.iconShape : 'rounded';
 // Onboarding "Personnalisation ou simplicité" : n'existait pas avant.
 // Une installation qui avait déjà un state sauvegardé (hadPriorState)
 // est considérée comme ayant déjà "choisi" Personnalisation — c'est le

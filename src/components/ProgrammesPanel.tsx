@@ -374,7 +374,10 @@ const GeneratorForm: React.FC<{ onSave: (p: Program) => void; onCancel: () => vo
           <p style={sectionLabel}>Aperçu — {preview.program.name}</p>
 
           {preview.warnings.map((w, i) => (
-            <p key={i} style={warnBox}>⚠️ {w}</p>
+            // Une simple information reste en gris : rien à corriger de ton côté.
+            preview.infos.includes(w)
+              ? <p key={i} style={infoLine}>{w}</p>
+              : <p key={i} style={warnBox}>⚠️ {w}</p>
           ))}
 
           {preview.program.workouts.map((w) => (
@@ -539,6 +542,9 @@ const textInput: React.CSSProperties = {
 };
 const hint: React.CSSProperties = {
   color: 'var(--text-dim)', fontSize: 10.5, lineHeight: '15px', marginTop: -6, marginBottom: 12,
+};
+const infoLine: React.CSSProperties = {
+  color: 'var(--text-dim)', fontSize: 11.5, lineHeight: '17px', marginBottom: 10,
 };
 const warnBox: React.CSSProperties = {
   color: 'var(--text-muted)', fontSize: 11.5, lineHeight: '17px', background: 'var(--bg-elevated)',

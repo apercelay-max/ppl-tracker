@@ -1196,7 +1196,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
               {/* Avec un prénom, le « Bonjour » passe sur sa propre ligne, pleine largeur, sous cette rangée. */}
               {!(firstName && onOpenSummary) && <h1 className="home-title">PPL Tracker</h1>}
-              <p className="home-small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeProgram.focusLabel}</p>
+              {/* Deux lignes : le nom d'un programme généré est trop long pour une seule. */}
+              <p className="home-small" style={{ overflow: 'hidden', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2 }}>{activeProgram.focusLabel}</p>
               {isSport && history.length > 0 && (
                 <span className="sp-chip" style={{ marginTop: 4 }}>
                   <i style={{ background: recoveryColor, boxShadow: `0 0 8px ${recoveryColor}` }} />Récup {Math.round(averagePct * 100)} %

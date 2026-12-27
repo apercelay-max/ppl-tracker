@@ -383,9 +383,11 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
           </div>
           <button className={'validate-btn' + (isLivePR ? ' validate-btn-pr' : '')} style={{
             ...validateBtn,
-            background: isLivePR
+            // Pas de raccourci `background` : mêlé à backgroundSize, React avertit et le dégradé peut se perdre.
+            backgroundImage: isLivePR
               ? 'linear-gradient(120deg, #ffb21d, #ff7a1d, #ffd93d, #ff9d1d)'
-              : setIsValid ? 'linear-gradient(135deg, var(--brand-1), var(--brand-2))' : 'var(--bg-elevated)',
+              : setIsValid ? 'linear-gradient(135deg, var(--brand-1), var(--brand-2))' : 'none',
+            backgroundColor: setIsValid ? 'transparent' : 'var(--bg-elevated)',
             backgroundSize: isLivePR ? '300% 300%' : undefined,
             cursor: setIsValid ? 'pointer' : 'not-allowed',
             boxShadow: isLivePR ? undefined : (setIsValid ? '0 4px 14px rgba(var(--brand-1-rgb),0.35)' : 'none'),

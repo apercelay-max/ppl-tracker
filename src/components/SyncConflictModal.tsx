@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useWorkoutStore } from '../store/workoutStore';
+import { useStorageStatus, useWorkoutStore } from '../store/workoutStore';
 import { getConflictInfo, summarizeHistory } from '../lib/sync';
 import { markExported } from '../lib/localBackups';
 import { supabase } from '../lib/supabaseClient';
@@ -37,6 +37,8 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ remoteUpda
   const [failed, setFailed] = useState(false);
   // Fermée pour cette ouverture seulement : rien n'est envoyé tant que le choix n'est pas fait.
   const [later, setLater] = useState(false);
+  // Sauvegarde illisible : rien ne peut partir de cet appareil, seul le cloud est proposé.
+  const unreadable = useStorageStatus((s) => s.unreadable);
   const { otherAccount, cloud } = getConflictInfo();
   const device = summarizeHistory(history);
   const dateLabel = remoteUpdatedAt
@@ -81,9 +83,11 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ remoteUpda
         <button style={{ ...btn, ...btnPrimary }} onClick={useCloud} disabled={busy}>
           {cloud ? 'Charger les données du cloud sur cet appareil' : 'Commencer à zéro dans ce compte'}
         </button>
-        <button style={btn} onClick={useDevice} disabled={busy}>
-          {cloud ? 'Garder les données de cet appareil (remplace le cloud)' : 'Copier ces données dans ce compte'}
-        </button>
+        {!unreadable && (
+          <button style={btn} onClick={useDevice} disabled={busy}>
+            {cloud ? 'Garder les données de cet appareil (remplace le cloud)' : 'Copier ces données dans ce compte'}
+          </button>
+        )}
         {failed && <p role="alert" style={{ ...note, color: '#e03030', marginBottom: 10 }}>Pas de réponse du cloud. Vérifie ta connexion et réessaie.</p>}
         <button style={btn} onClick={exportDevice}>Exporter une sauvegarde de cet appareil</button>
         <button style={btn} onClick={() => setLater(true)} disabled={busy}>

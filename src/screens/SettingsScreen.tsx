@@ -8,6 +8,7 @@ import { HOME_SECTION_META } from '../data/homeSectionMeta';
 import { ICON_SHAPE_RADIUS, ICON_SHAPE_LABEL, ICON_SIZE_LABEL } from '../data/iconPrefs';
 import type { IconShape, IconSize } from '../data/iconPrefs';
 import { WORKOUTS } from '../data/workouts';
+import { LEGACY_LEGS_WORKOUTS, LEGACY_LEGS_V3_WORKOUTS, LEGACY_LEGS_REHAB_WORKOUTS, LEGACY_STRICT_RETIRED_WORKOUTS } from '../data/legacyWorkouts';
 import { getAllPrograms } from '../data/programs';
 import { parseImportedFile, parseExcelWorkbook } from '../utils/importParser';
 import type { ImportResult } from '../utils/importParser';
@@ -441,6 +442,23 @@ const enablePushNotifications = async () => {
   }
 };
 const allPrograms = getAllPrograms(customPrograms);
+
+// Repos par exercice : les séances du programme actif, puis les réglages faits
+// ailleurs — sinon on ne pourrait plus les rétablir après un changement de programme.
+const activeWorkouts = (allPrograms.find((pr) => pr.id === activeProgramId) ?? allPrograms[0]).workouts;
+const activeExerciseIds = new Set(activeWorkouts.flatMap((w) => w.exercises.map((e) => e.id)));
+// Les programmes en dernier : leur définition actuelle l'emporte sur les anciennes.
+const knownExercises = new Map(
+[...LEGACY_LEGS_WORKOUTS, ...LEGACY_LEGS_V3_WORKOUTS, ...LEGACY_LEGS_REHAB_WORKOUTS, ...LEGACY_STRICT_RETIRED_WORKOUTS, ...WORKOUTS, ...allPrograms.flatMap((pr) => pr.workouts)]
+.flatMap((w) => w.exercises.map((e) => [e.id, e] as const)),
+);
+const otherCustomExercises = Object.keys(customRestSeconds)
+.filter((id) => !activeExerciseIds.has(id))
+.map((id) => knownExercises.get(id) ?? { id, name: 'Exercice retiré', restSeconds: customRestSeconds[id] });
+const restGroups = [
+...activeWorkouts,
+...(otherCustomExercises.length ? [{ id: 'rest-autres', name: 'Autres exercices personnalisés', exercises: otherCustomExercises }] : []),
+];
 
 // Chaque catégorie est ouverte par défaut ; l'état ne stocke que celles
 // que l'utilisateur a explicitement repliées.
@@ -903,7 +921,7 @@ aria-label={`Supprimer le programme ${program.name}`}
 {/* Temps de repos par défaut */}
 <p style={subLabel}>TEMPS DE REPOS PAR DÉFAUT</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Utilisé quand tu commences une série sans temps personnalisé. Tu peux toujours ajuster +30s/-30s pendant le repos.
+Sert seulement pour un exercice sans temps prévu : ceux des programmes en ont déjà un. Pour changer un repos, règle l'exercice dans « Temps de repos par exercice ». Pendant le repos, tu peux ajuster de 30 s.
 </p>
 <div style={{ display: 'flex', gap: 6, marginBottom: 20 }}>
 {REST_OPTIONS.map((opt) => (
@@ -1213,10 +1231,10 @@ La voix est celle de ton appareil : elle ne consomme aucune donnée et fonctionn
 {/* Temps de repos par exercice */}
 <p style={subLabel}>TEMPS DE REPOS PAR EXERCICE</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
-Remplace le temps par défaut pour un exercice précis (séances Strict V10). Déplie une séance pour voir ses exercices.
+Remplace le temps prévu pour un exercice précis de ton programme actif. Déplie une séance pour voir ses exercices.
 </p>
 <div>
-{WORKOUTS.map((workout) => {
+{restGroups.map((workout) => {
 const isOpen = !!expandedDays[workout.id];
 return (
 <div key={workout.id} style={dayGroup}>
@@ -1224,7 +1242,7 @@ return (
 <span style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, flex: 1, textAlign: 'left' }}>
 {workout.name}
 </span>
-<span style={{ color: 'var(--text-dim)', fontSize: 10 }}>{workout.exercises.length} exercices</span>
+<span style={{ color: 'var(--text-dim)', fontSize: 10 }}>{workout.exercises.length} exercice{workout.exercises.length > 1 ? 's' : ''}</span>
 <span style={{ color: 'var(--text-dim)', fontSize: 10, marginLeft: 8 }}>{isOpen ? '▴' : '▾'}</span>
 </button>
 {isOpen && (

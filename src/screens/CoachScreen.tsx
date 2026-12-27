@@ -4,7 +4,7 @@ import { GlassIcon } from '../components/GlassIcon';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
 import { getProgram } from '../data/programs';
-import { buildCoachDigest, digestSizeBytes } from '../utils/coachDigest';
+import { buildCoachDigest } from '../utils/coachDigest';
 import {
   buildCatalogIndex, buildCoachProgram, buildProgramView, isCoachProgram, validateNewProgram,
   validateProposal,
@@ -378,7 +378,8 @@ const screenClass = useScreenClass();
     setKeyDraft('');
   };
 
-  const digestKo = (digestSizeBytes(digest) / 1024).toFixed(1).replace('.', ',');
+  const seancesEnvoyees = history.length > 1 ? `tes ${history.length} séances enregistrées`
+    : history.length === 1 ? 'ta séance enregistrée' : 'tes séances enregistrées';
 
   return (
     <div className={`${screenClass} coach-screen`} style={container}>
@@ -429,8 +430,8 @@ const screenClass = useScreenClass();
         ) : (
           <div style={card}>
             <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.5 }}>
-              Aucun bilan pour l'instant. L'appli envoie un résumé chiffré de tes {history.length} séances
-              enregistrées ({digestKo} Ko, jamais ton historique complet) et l’IA le commente.
+              Aucun bilan pour l'instant. L'appli envoie un résumé chiffré de {seancesEnvoyees} (jamais
+              ton historique complet) et l’IA le commente.
             </p>
           </div>
         )}
@@ -759,24 +760,38 @@ const screenClass = useScreenClass();
           )}
         </div>
 
-        {/* ── Clé d'API ────────────────────────────────────────────────── */}
-        <p style={sectionLabel}>CLÉ D'API</p>
-        <div style={{ ...card, border: needsKey ? '1px solid var(--brand-1)' : card.border }}>
-          {keyOpen ? (
+        {/* ── Réglage avancé : la clé d'API ────────────────────────────── */}
+        {/* Replié : l'appli a déjà sa clé, et créer la sienne chez un fournisseur
+            est l'affaire d'un adulte. S'ouvre tout seul si une clé manque. */}
+        <div style={{ ...card, marginTop: 18, border: needsKey ? '1px solid var(--brand-1)' : card.border }}>
+          <button type="button" onClick={() => setKeyOpen(!keyOpen)} aria-expanded={keyOpen} style={keyRow}>
+            <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, textAlign: 'left' }}>
+              Réglage avancé (adulte responsable)
+            </span>
+            <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{keyOpen ? 'Masquer' : 'Afficher'}</span>
+          </button>
+
+          {keyOpen && (
             <>
-              <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45, marginBottom: 10 }}>
-                Colle ici une clé <strong style={{ color: 'var(--text-primary)' }}>Groq</strong> (elle commence par gsk_, créée sur{' '}
+              <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45, margin: '8px 0 10px' }}>
+                Facultatif : l'appli fournit déjà une clé par défaut. Un adulte peut coller ici une clé{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>Groq</strong> (elle commence par gsk_, créée sur{' '}
                 <strong style={{ color: 'var(--text-primary)' }}>console.groq.com/keys</strong> : c'est la plus rapide) ou une clé{' '}
                 <strong style={{ color: 'var(--text-primary)' }}>Gemini</strong> (aistudio.google.com/apikey).
-                Elle reste sur ce téléphone et n'est envoyée qu'à la fonction du site au moment d'une demande au coach.
-                Tu peux laisser ce champ vide : l'appli fournit déjà une clé par défaut.
+                Elle reste sur ce téléphone, n'est envoyée qu'à la fonction du site au moment d'une demande au coach,
+                et c'est alors elle qui est utilisée.
               </p>
+              {apiKey && (
+                <p style={{ color: 'var(--text-primary)', fontSize: 12.5, marginBottom: 8 }}>
+                  Clé enregistrée · {maskApiKey(apiKey)}
+                </p>
+              )}
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <input
                   type="password"
                   value={keyDraft}
                   onChange={(e) => setKeyDraft(e.target.value)}
-                  placeholder={apiKey ? maskApiKey(apiKey) : 'gsk_… ou AIza…'}
+                  placeholder={apiKey ? 'Nouvelle clé' : 'gsk_… ou AIza…'}
                   aria-label="Clé d’API"
                   autoComplete="off"
                   spellCheck={false}
@@ -796,21 +811,8 @@ const screenClass = useScreenClass();
                 <button type="button" onClick={clearKey} style={linkBtn}>Supprimer la clé enregistrée</button>
               )}
             </>
-          ) : (
-            <button type="button" onClick={() => setKeyOpen(true)} style={keyRow}>
-              <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 600 }}>
-                {apiKey ? `Clé enregistrée · ${maskApiKey(apiKey)}` : 'Aucune clé dans l’appli'}
-              </span>
-              <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                {apiKey ? 'Modifier' : 'Ajouter'}
-              </span>
-            </button>
           )}
         </div>
-
-        <p style={hintLine}>
-          Facultatif. Sans clé ici, l'appli utilise sa clé par défaut. Avec la tienne, c'est elle qui est utilisée.
-        </p>
 
       </div>
     </div>

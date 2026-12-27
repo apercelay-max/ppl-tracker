@@ -204,7 +204,7 @@ export const computeTrainingStatus = (
     return make('none', "Pas assez d'activité sur les 4 dernières semaines pour comparer ta charge.");
   }
 
-  const trendTxt = changePct === null ? '' : ` (force ${changePct > 0 ? '+' : ''}${changePct} %)`;
+  const trendTxt = changePct === null ? '' : ` (force ${changePct > 0 ? '+' : ''}${changePct.toLocaleString('fr-FR')} %)`;
   if (ratio > THRESHOLDS.ratioVeryHighFrom) {
     if (trend === 'down') return make('overreaching', `Charge très supérieure à ta moyenne et force en baisse${trendTxt} : le corps ne suit plus. Allège quelques jours.`);
     if (trend === 'up') return make('productive', `Charge très supérieure à ta moyenne${trendTxt}, mais tu progresses encore. Surveille la fatigue : ça ne peut pas durer.`);

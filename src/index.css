@@ -998,6 +998,10 @@ button { cursor: pointer; }
 .sv2-quick { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--h-line); flex-shrink: 0; }
 .sv2-quick button { width: 32px; height: 30px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: var(--h-text); }
 .sv2-quick button.off { color: var(--h-muted); opacity: 0.55; }
+/* Cibles tactiles plus grandes sans changer l'apparence : la pastille kg et les réglages rapides sont trop petits pour le pouce. */
+.sv2-quick button, .sv2-unit { position: relative; }
+.sv2-quick button::after, .sv2-unit::after { content: ''; position: absolute; inset: -7px -1px; }
+.sv2-unit::after { inset: -11px -8px; }
 .sv2-round { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--h-line); background: var(--h-surface); color: var(--h-text); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .sv2-prog { display: flex; align-items: center; gap: 10px; }
 .sv2-prog strong { font-family: var(--h-cond); font-size: 18px; font-weight: 700; white-space: nowrap; }

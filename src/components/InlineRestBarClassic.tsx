@@ -46,7 +46,6 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
         <button className="rest-bar-btn" onClick={onReduce} style={smallBtn}>-30s</button>
         <div style={center}>
           <span style={{ ...timeText, color: accentColor }}>{finished ? '0:00' : formattedTime}</span>
-          <span style={label}>{isPaused ? 'En pause' : finished ? "C'est reparti 💪" : (nextLabel ?? 'Repos')}</span>
         </div>
         <button className="rest-bar-btn" onClick={onAdd} style={smallBtn}>+30s</button>
         <button
@@ -57,6 +56,8 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
           {finished ? '▶' : '⏭'}
         </button>
       </div>
+      {/* Sur sa propre ligne : coincé entre les boutons, le libellé détaillé tenait sur 5 lignes. */}
+      <p style={label}>{isPaused ? 'En pause' : finished ? "C'est reparti 💪" : (nextLabel ?? 'Repos')}</p>
       {nextNote && (
         <p style={noteText}>💡 {nextNote}</p>
       )}
@@ -84,9 +85,9 @@ const fill: React.CSSProperties = {
 const content: React.CSSProperties = {
   position: 'relative', display: 'flex', alignItems: 'center', gap: 8,
 };
-const center: React.CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 };
+const center: React.CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center' };
 const timeText: React.CSSProperties = { fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums', letterSpacing: -0.5, transition: 'color 0.3s' };
-const label: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textAlign: 'center' };
+const label: React.CSSProperties = { position: 'relative', marginTop: 6, color: 'var(--text-secondary)', fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textAlign: 'center' };
 const smallBtn: React.CSSProperties = {
   width: 34, height: 34, borderRadius: 9, flexShrink: 0,
   background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',

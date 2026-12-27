@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
+import { supabase, isSupabaseConfigured, signedOutOnPurpose } from '../lib/supabaseClient';
+
+// Hors du hook : un seul message, et posé avant que Supabase ait relu la session
+// (un jeton refusé au démarrage déconnecte aussitôt).
+supabase?.auth.onAuthStateChange((event) => {
+  if (event !== 'SIGNED_OUT' || signedOutOnPurpose()) return;
+  // Différé : une alerte ici bloquerait Supabase en plein traitement.
+  setTimeout(() => window.alert('Tu as été déconnecté, tes séances ne sont plus synchronisées.'), 0);
+});
 
 export interface AuthState {
   user: User | null;

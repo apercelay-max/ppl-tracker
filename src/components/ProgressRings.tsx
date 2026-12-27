@@ -36,6 +36,10 @@ const TIMING: Record<UiStyle, { dur: number; stagger: number }> = {
   points: { dur: 1300, stagger: 160 },
 };
 
+const LOAD_HINT = 'La charge se calcule après quelques semaines';
+// Sous le libellé, en texte normal même dans le style Sport (majuscules à chasse fixe).
+const hintStyle: React.CSSProperties = { gridColumn: '2 / -1', marginTop: -6, fontSize: 11, lineHeight: 1.3, textTransform: 'none', letterSpacing: 0, color: 'var(--h-muted, var(--text-muted))' };
+
 /** Chiffre qui compte de 0 à `to` ; `run` le fait repartir de zéro. */
 const CountUp: React.FC<{ to: number; run: number; delay: number; dur: number }> = ({ to, run, delay, dur }) => {
   const [n, setN] = useState(0);
@@ -88,12 +92,12 @@ export const ProgressRings: React.FC<ProgressRingsProps> = ({ history, cardioHis
   };
   const summary = [
     `Séances ${sessions} sur ${weeklySessionGoal}`,
-    `Repos ${Math.round(averagePct * 100)} %`,
-    `Charge ${loadFill === null ? 'inconnue' : `${Math.round(loadFill * 100)} %`}`,
+    `Récupération ${Math.round(averagePct * 100)} %`,
+    `Charge ${loadFill === null ? `bientôt. ${LOAD_HINT}` : `${Math.round(loadFill * 100)} %`}`,
   ].join(', ');
 
   const rootStyle = { '--pr-dur': `${timing.dur}ms`, '--pr-stagger': `${timing.stagger}ms` } as React.CSSProperties;
-  const labels: Record<RingKey, string> = { seances: 'Séances', repos: 'Repos', charge: 'Charge' };
+  const labels: Record<RingKey, string> = { seances: 'Séances', repos: 'Récupération', charge: 'Charge' };
 
   return (
     <section
@@ -142,8 +146,10 @@ export const ProgressRings: React.FC<ProgressRingsProps> = ({ history, cardioHis
               <b>
                 {key === 'seances' && <><CountUp to={sessions} run={run} delay={delay} dur={timing.dur} /> / {weeklySessionGoal}</>}
                 {key === 'repos' && <><CountUp to={Math.round(averagePct * 100)} run={run} delay={delay} dur={timing.dur} /> %</>}
-                {key === 'charge' && (loadFill === null ? '—' : <><CountUp to={Math.round(loadFill * 100)} run={run} delay={delay} dur={timing.dur} /> %</>)}
+                {key === 'charge' && (loadFill === null ? 'bientôt' : <><CountUp to={Math.round(loadFill * 100)} run={run} delay={delay} dur={timing.dur} /> %</>)}
               </b>
+              {/* Un anneau vide sans explication ressemble à une panne. */}
+              {key === 'charge' && loadFill === null && <small style={hintStyle}>{LOAD_HINT}</small>}
             </li>
           );
         })}

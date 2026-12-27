@@ -898,7 +898,7 @@ const callGroq = async (apiKey: string, ctx: CallContext): Promise<CallOutcome> 
       if (res.status === 401 || res.status === 403) {
         return {
           ok: false, provider: 'groq', status: 502, code: 'CLE_INVALIDE', final: false,
-          message: 'Cette clé est refusée par Groq. Vérifie celle de l’écran Coach, ou GROQ_API_KEY dans les réglages Vercel.',
+          message: 'Cette clé est refusée par Groq. Vérifie celle du « Réglage avancé » de l’écran Coach, ou GROQ_API_KEY dans les réglages Vercel.',
         };
       }
       if (res.status === 413) {
@@ -997,7 +997,7 @@ const callGemini = async (apiKey: string, ctx: CallContext): Promise<CallOutcome
         }
         // Un 400 ne parle de la clé que s'il le dit : sinon on pousserait à changer une clé valable.
         if (status === 401 || status === 403 || (status === 400 && /api[ _]?key/i.test(detail))) {
-          return { ok: false, provider: 'gemini', status: 502, code: 'CLE_INVALIDE', message: 'Cette clé est refusée par Google. Vérifie celle de l’écran Coach, ou GEMINI_API_KEY dans les réglages Vercel.' };
+          return { ok: false, provider: 'gemini', status: 502, code: 'CLE_INVALIDE', message: 'Cette clé est refusée par Google. Vérifie celle du « Réglage avancé » de l’écran Coach, ou GEMINI_API_KEY dans les réglages Vercel.' };
         }
         if (status === 400) {
           return { ok: false, provider: 'gemini', status: 502, code: 'ERREUR_MODELE', message: 'Le coach IA a refusé cette demande. Réessaie dans un instant.' };
@@ -1175,7 +1175,7 @@ async function handleCoach(req: ApiRequest, res: ApiResponse): Promise<void> {
       res,
       503,
       'CLE_MANQUANTE',
-      'Le coach IA n’est pas encore activé : colle ta clé Groq ou Gemini dans l’écran Coach, ou configure GROQ_API_KEY / GEMINI_API_KEY sur Vercel.'
+      'Le coach IA n’est pas encore activé : un adulte peut coller une clé Groq ou Gemini dans le « Réglage avancé » de l’écran Coach, ou configurer GROQ_API_KEY / GEMINI_API_KEY sur Vercel.'
     );
     return;
   }

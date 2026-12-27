@@ -46,6 +46,8 @@ const screenClass = useScreenClass();
   const [showPassword, setShowPassword] = useState(false);
   // Adresse à qui renvoyer l'email de confirmation (`null` : pas de bouton).
   const [resendTo, setResendTo] = useState<string | null>(null);
+  // Nouveau mot de passe enregistré : il ne reste qu'à continuer.
+  const [resetDone, setResetDone] = useState(false);
 
   const switchMode = (next: Mode) => {
     setMode(next);
@@ -74,6 +76,7 @@ const screenClass = useScreenClass();
       if (event === 'PASSWORD_RECOVERY') {
         setErrorMsg(null);
         setInfoMsg(null);
+        setResetDone(false);
         setMode('reset');
       }
     });
@@ -112,7 +115,7 @@ const screenClass = useScreenClass();
       try {
         const { error } = await supabase.auth.updateUser({ password });
         if (error) { setErrorMsg(authErrorFr(error)); return; }
-        setInfoMsg('Mot de passe mis à jour, tu es connecté.');
+        setResetDone(true);
       } catch (e) {
         setErrorMsg("Une erreur inattendue s'est produite. Réessaie.");
       } finally {
@@ -207,6 +210,12 @@ const screenClass = useScreenClass();
         )}
 
         {/* Un formulaire : « Entrée » ou « OK » du clavier valide, et le trousseau reconnaît les champs. */}
+        {resetDone ? (
+          <div style={card}>
+            <p role="status" style={{ ...infoText, marginTop: 0 }}>Mot de passe mis à jour, tu es connecté.</p>
+            <button type="button" onClick={onBack} style={submitBtn}>Continuer</button>
+          </div>
+        ) : (
         <form style={card} noValidate onSubmit={(e) => { e.preventDefault(); if (!loading) void handleSubmit(); }}>
           {mode !== 'reset' && (
             <>
@@ -282,6 +291,7 @@ const screenClass = useScreenClass();
             </button>
           )}
         </form>
+        )}
 
         <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 16, lineHeight: '16px', textAlign: 'center' }}>
           Le compte sert uniquement à synchroniser tes séances/réglages entre appareils.

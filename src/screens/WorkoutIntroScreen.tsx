@@ -13,7 +13,7 @@ import { ExerciseAnimation } from '../components/ExerciseAnimation';
 import { useWorkoutStore } from '../store/workoutStore';
 import { SessionAdaptSheet } from '../components/SessionAdaptSheet';
 import { GymPickerSheet } from '../components/GymPickerSheet';
-import type { GymProfile, SessionAdaptation } from '../utils/gymAdapt';
+import { plannedMinutes, type GymProfile, type SessionAdaptation } from '../utils/gymAdapt';
 import { useScreenClass } from '../hooks/useScreenClass';
 
 interface WorkoutIntroScreenProps {
@@ -164,6 +164,10 @@ if (!workout) return null;
 const { accent, typeLabel } = getDayMeta(dayId, customPrograms);
 const totalSets = workout.exercises.reduce((sum, ex) => sum + ex.sets, 0);
 
+const duration = `${plannedMinutes(workout)} min`;
+// Une séance vidée de ses exercices ne peut pas démarrer : startSession la refuse.
+const empty = workout.exercises.length === 0;
+
 // Groupes musculaires du programme du jour encore en récupération (voir
 // Objectifs → Récupération) — alerte non bloquante, juste informative.
 const dayMuscleGroups = new Set(workout.exercises.map((ex) => ex.muscleGroup));
@@ -175,7 +179,7 @@ return (
 <div className={screenClass} style={container}>
 <div style={scroll}>
 <div style={headerRow}>
-<button onClick={onBack} className="glass-icon" style={backBtn}>←</button>
+<button onClick={onBack} className="glass-icon" style={backBtn} aria-label="Retour">←</button>
 <span style={{ ...typeBadge, background: `${accent}20`, color: accent }}>{typeLabel} · J{workout.dayNumber}</span>
 </div>
 
@@ -194,7 +198,7 @@ return (
 <span style={statLabel}>SÉRIES</span>
 </div>
 <div style={statItem}>
-<span style={statValue}>{workout.estimatedDuration.replace('≈ ', '')}</span>
+<span style={statValue}>{duration}</span>
 <span style={statLabel}>DURÉE</span>
 </div>
 </div>
@@ -215,7 +219,7 @@ return (
 <div className="intro-stats">
 <div className="intro-stat"><b>{workout.exercises.length}</b><span>Exercices</span></div>
 <div className="intro-stat"><b>{totalSets}</b><span>Séries</span></div>
-<div className="intro-stat"><b>{workout.estimatedDuration.replace('≈ ', '')}</b><span>Durée</span></div>
+<div className="intro-stat"><b>{duration}</b><span>Durée</span></div>
 </div>
 {/* Deux mots ne méritent pas un bouton « déplier » : on les montre tels quels. */}
 {workout.focus && workout.focus.length < 25 && <p className="intro-focus">{workout.focus}</p>}
@@ -387,6 +391,11 @@ Coach vocal
 </span>
 </button>
 )}
+{empty && (
+<p style={{ maxWidth: 480, margin: '0 auto 8px', textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
+Cette séance n'a aucun exercice : ajoutes-en un pour la démarrer.
+</p>
+)}
 <div style={startRow}>
 {/* Adapter avant de démarrer : temps dispo, forme du jour, matériel
 disponible. Volontairement à côté de « Démarrer » et pas caché dans
@@ -394,7 +403,7 @@ les réglages — c'est une décision qui se prend au moment d'attaquer. */}
 <button onClick={() => setAdaptOpen(true)} style={adaptBtn} title="Adapter la séance">
 Adapter
 </button>
-<button onClick={handleStartClick} style={{ ...startBtn, background: `linear-gradient(135deg, ${accent}, var(--brand-2))` }}>
+<button onClick={handleStartClick} disabled={empty} style={{ ...startBtn, background: `linear-gradient(135deg, ${accent}, var(--brand-2))`, ...(empty ? { opacity: 0.4, cursor: 'default' } : {}) }}>
 Démarrer
 </button>
 </div>
