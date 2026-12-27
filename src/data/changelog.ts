@@ -14,6 +14,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-27-corrections-ecrans',
+    title: 'Des écrans plus clairs et plus fiables',
+    items: [
+      'Séance : ta saisie est gardée quand tu changes d’onglet, et régler la charge ne lance plus le repos (il part quand tu valides la série).',
+      'Le bouton retour du téléphone revient à l’écran précédent, et un écran qui plante propose de réessayer.',
+      'Le réglage en livres est suivi sur l’accueil, dans Stats, Exercices, Objectifs, Profil et Historique.',
+      'Textes plus lisibles, boutons plus faciles à toucher et bons affichages sur petit écran et iPad.',
+      'Réglages : import de sauvegardes plus sûr et nouveau réglage « Garder l’écran allumé ».',
+    ],
+  },
+  {
     id: '2026-12-27-corrections-moteur',
     title: 'Plein de bugs corrigés',
     items: [
