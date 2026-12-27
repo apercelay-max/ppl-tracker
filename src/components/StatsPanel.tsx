@@ -4,12 +4,25 @@ import { useSessionChrono } from '../hooks/useSessionChrono';
 import { useHeartRate } from '../hooks/useHeartRate';
 import { useWorkoutStore } from '../store/workoutStore';
 
-interface Props { startTime: number; compact?: boolean; }
+interface Props { dayId: string; startTime: number; }
 
-const estCal = (ms: number, hr: number | null, caloriesPerHour: number): number => {
-  const min = ms / 60000;
-  if (hr && hr > 50) return Math.max(0, Math.round((0.074 * hr - 6.5) * min));
-  return Math.round((caloriesPerHour / 60) * min);
+// Calories cumulées seconde par seconde : appliquer la FC de l'instant à toute la
+// durée les faisait s'effondrer dès que le cœur ralentissait.
+let burn = { dayId: '', elapsed: 0, kcal: 0 };
+
+export const useSessionCalories = (dayId: string, startTime: number, pausedAt: number | null): number => {
+  const { elapsed } = useSessionChrono(startTime, pausedAt);
+  const { hr } = useHeartRate();
+  const caloriesPerHour = useWorkoutStore((s) => s.caloriesPerHour);
+  // Nouvelle séance (ou durée qui repart en arrière) : on remet à zéro.
+  if (burn.dayId !== dayId || elapsed < burn.elapsed - 5000) burn = { dayId, elapsed: 0, kcal: 0 };
+  const delta = elapsed - burn.elapsed;
+  if (delta > 0) {
+    // Après un trou (appli fermée), la FC d'alors est inconnue : débit moyen.
+    const perMin = delta < 5000 && hr && hr > 50 ? Math.max(0, 0.074 * hr - 6.5) : caloriesPerHour / 60;
+    burn = { dayId, elapsed, kcal: burn.kcal + (perMin * delta) / 60000 };
+  }
+  return Math.round(burn.kcal);
 };
 
 const clock = (): string => {
@@ -17,9 +30,11 @@ const clock = (): string => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-export const StatsPanel: React.FC<Props> = ({ startTime, compact }) => {
+// Colonne latérale des grands écrans. Sur téléphone, la durée est dans l'en-tête
+// et le cardio dans l'onglet Stats.
+export const StatsPanel: React.FC<Props> = ({ dayId, startTime }) => {
   const sessionPausedAt = useWorkoutStore((s) => s.sessionPausedAt);
-  const { elapsed, formatted: chrono } = useSessionChrono(startTime, sessionPausedAt);
+  const { formatted: chrono } = useSessionChrono(startTime, sessionPausedAt);
   const { hr, status, connect, disconnect, isSupported, error } = useHeartRate();
   const caloriesPerHour = useWorkoutStore((s) => s.caloriesPerHour);
   const [time, setTime] = useState(clock);
@@ -29,32 +44,10 @@ export const StatsPanel: React.FC<Props> = ({ startTime, compact }) => {
     return () => clearInterval(id);
   }, []);
 
-  const cal = estCal(elapsed, hr, caloriesPerHour);
+  const cal = useSessionCalories(dayId, startTime, sessionPausedAt);
   const connected = status === 'connected';
   const connecting = status === 'connecting';
   const hrColor = hr ? (hr > 170 ? '#f44336' : hr > 145 ? '#ff9800' : '#ff6b6b') : 'var(--text-muted)';
-
-  if (compact) {
-    return (
-      <div style={bar}>
-        <MiniStat icon={<IconClock size={14} />} value={chrono} color="#4CAF50" />
-        <div style={sep} />
-        <MiniStat icon={<IconClock size={14} />} value={time} />
-        <div style={sep} />
-        <div
-          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, cursor: isSupported ? 'pointer' : 'default' }}
-          onClick={isSupported ? (connected ? disconnect : connect) : undefined}
-        >
-          <span style={{ display: 'inline-flex', color: connected ? hrColor : 'currentColor', opacity: isSupported ? 1 : 0.3 }}><IconHeart size={14} filled={connected} /></span>
-          <span style={{ fontSize: 13, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: connected ? hrColor : isSupported ? 'var(--text-muted)' : 'var(--text-dim)' }}>
-            {connecting ? '…' : hr ? `${hr}` : isSupported ? '–' : '—'}
-          </span>
-        </div>
-        <div style={sep} />
-        <MiniStat icon={<IconFlame size={14} />} value={`${cal}`} />
-      </div>
-    );
-  }
 
   return (
     <div style={sidePanel}>
@@ -82,9 +75,7 @@ export const StatsPanel: React.FC<Props> = ({ startTime, compact }) => {
             <button
               style={{
                 ...smallBtn,
-                ...(isSupported
-                  ? { color: '#4CAF50', borderColor: '#1a3a1a', background: '#0a150a' }
-                  : { opacity: 0.35, cursor: 'not-allowed' }),
+                ...(isSupported ? {} : { opacity: 0.35, cursor: 'not-allowed' }),
               }}
               onClick={isSupported ? connect : undefined}
               disabled={connecting || !isSupported}
@@ -112,13 +103,6 @@ export const StatsPanel: React.FC<Props> = ({ startTime, compact }) => {
   );
 };
 
-const MiniStat = ({ icon, value, color = 'var(--text-secondary)' }: { icon: React.ReactNode; value: string; color?: string }) => (
-  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-    <span style={{ display: 'inline-flex', lineHeight: 1, color: 'var(--text-muted)' }}>{icon}</span>
-    <span style={{ fontSize: 13, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>{value}</span>
-  </div>
-);
-
 const Block = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div style={{ marginBottom: 28 }}>
     <p style={lbl}>{label}</p>
@@ -126,14 +110,6 @@ const Block = ({ label, children }: { label: string; children: React.ReactNode }
   </div>
 );
 
-const bar: React.CSSProperties = {
-  display: 'flex', justifyContent: 'space-evenly', alignItems: 'center',
-  padding: '10px 8px',
-  paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
-  background: 'var(--bg-surface)', borderTop: '1px solid var(--border-subtle)',
-  flexShrink: 0,
-};
-const sep: React.CSSProperties = { width: 1, height: 28, background: 'var(--border)', flexShrink: 0 };
 const sidePanel: React.CSSProperties = {
   width: 200, flexShrink: 0,
   background: 'var(--bg-surface)', borderLeft: '1px solid var(--border-subtle)',

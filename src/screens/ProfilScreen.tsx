@@ -2,8 +2,11 @@ import React from 'react';
 import { BadgeMedallion } from '../components/BadgeMedallion';
 import { IconArrowLeft, IconFlame, IconPause, IconPlay, IconTrophy, IconUser } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
-import { useWorkoutStore } from '../store/workoutStore';
-import { getAllExercises, getMaxWeightEver, computeTonnage, bucketByWeek, countPersonalRecords } from '../utils/training';
+import { currentWeekStreak, useWorkoutStore } from '../store/workoutStore';
+import { getWorkout } from '../data/workouts';
+import { lookupExercise } from '../utils/muscleMap';
+import { formatWithUnit, isPerformedSet, kgToLbs, weightUnitLabel } from '../utils/weight';
+import { getAllExercises, getMaxWeightEver, computeTonnage, bucketByWeek, countPersonalRecords, wasSubstituted } from '../utils/training';
 import { BADGE_CATEGORIES, computeBadgeProgress } from '../data/badges';
 import { MESOCYCLE_WEEKS } from '../data/workouts';
 import { useScreenClass } from '../hooks/useScreenClass';
@@ -20,6 +23,8 @@ const screenClass = useScreenClass();
   const history = useWorkoutStore((s) => s.history);
   const weeklySessionGoal = useWorkoutStore((s) => s.weeklySessionGoal);
   const currentWeek = useWorkoutStore((s) => s.currentWeek);
+  const activeProgramId = useWorkoutStore((s) => s.activeProgramId);
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const badgesEnabled = useWorkoutStore((s) => s.badgesEnabled);
   const totalSessionsCompleted = useWorkoutStore((s) => s.totalSessionsCompleted);
   const totalCardioSessions = useWorkoutStore((s) => s.totalCardioSessions);
@@ -56,17 +61,21 @@ const screenClass = useScreenClass();
     .sort((a, b) => b.max - a.max);
   const topRecord = records[0];
 
-  // Semaines d'affilée (semaine en cours incluse) où l'objectif hebdo a été
-  // atteint — basé sur l'historique réel, pas inventé.
-  const buckets = bucketByWeek(history, 52); // 52 et non 12 : palier de badge à 26 semaines
-  let weekStreak = 0;
-  for (let i = buckets.length - 1; i >= 0; i--) {
-    if (buckets[i].sessionCount >= weeklySessionGoal) weekStreak++;
-    // Même règle que la carte « Cette semaine » de l'accueil : la semaine en
-    // cours ne casse pas la série tant qu'elle n'est pas terminée.
-    else if (i !== buckets.length - 1) break;
+  // Même calcul que le record des badges : semaines du lundi au dimanche.
+  const weekStreak = currentWeekStreak(history, weeklySessionGoal);
+  const [thisWeek] = bucketByWeek(history, 1);
+  const currentWeekReached = thisWeek.sessionCount >= weeklySessionGoal;
+
+  // Variété : un exercice passé ou laissé vide n'a pas été « pratiqué ». Compté
+  // par nom, comme partout : le même mouvement a un id par séance.
+  const practised = new Set<string>();
+  for (const entry of history) {
+    for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
+      if (wasSubstituted(entry, id) || !sets.some(isPerformedSet)) continue;
+      const name = getWorkout(entry.dayId)?.exercises.find((e) => e.id === id)?.name ?? lookupExercise(id)?.name ?? id;
+      practised.add(name.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim());
+    }
   }
-  const currentWeekReached = buckets[buckets.length - 1].sessionCount >= weeklySessionGoal;
 
   // history est du plus récent au plus ancien → la dernière position est la
   // toute première séance jamais enregistrée.
@@ -75,15 +84,18 @@ const screenClass = useScreenClass();
   // Valeurs réelles associées à chaque catégorie de badge — voir data/badges.ts.
   const badgeValues: Record<string, number> = {
     sessions: totalSessionsCompleted,
-    streak: bestWeekStreak,
+    // La série en cours compte même si le record enregistré n'a pas encore suivi
+    // (import, objectif baissé).
+    streak: Math.max(bestWeekStreak, weekStreak),
     cardio: totalCardioSessions,
     bodyweight: bodyWeightHistory.length,
     records: countPersonalRecords(history),
     tonnage: totalTonnage,
     duration: totalHours,
-    variety: getAllExercises(history).length,
-    earlyBird: history.filter((e) => new Date(e.date).getHours() < 7).length,
-    nightOwl: history.filter((e) => new Date(e.date).getHours() >= 21).length,
+    variety: practised.size,
+    // 0 h 30, c'est encore la nuit, pas un lever tôt.
+    earlyBird: history.filter((e) => { const h = new Date(e.date).getHours(); return h >= 4 && h < 7; }).length,
+    nightOwl: history.filter((e) => { const h = new Date(e.date).getHours(); return h >= 21 || h < 4; }).length,
     weekend: history.filter((e) => [0, 6].includes(new Date(e.date).getDay())).length,
     cardioCalories: Math.round(cardioHistory.reduce((sum, e) => sum + e.calories, 0)),
     cardioVariety: new Set(cardioHistory.map((e) => e.type)).size,
@@ -91,6 +103,10 @@ const screenClass = useScreenClass();
     gyms: new Set(history.map((e) => e.gymId).filter(Boolean)).size,
     journal: history.filter((e) => e.note?.trim()).length,
   };
+
+  // Cardio et pesées donnent aussi des badges, même sans séance de musculation.
+  const hasCardio = cardioHistory.length > 0 || totalCardioSessions > 0;
+  const showBadges = badgesEnabled && (totalSessions > 0 || hasCardio || bodyWeightHistory.length > 0);
 
   return (
     <div className={screenClass} style={container}>
@@ -173,7 +189,9 @@ const screenClass = useScreenClass();
         {totalSessions === 0 ? (
           <div style={card}>
             <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '18px', textAlign: 'center' }}>
-              Pas encore de séance terminée — reviens ici après ton premier entraînement.
+              {hasCardio
+                ? 'Pas encore de séance de musculation terminée.'
+                : 'Pas encore de séance terminée — reviens ici après ton premier entraînement.'}
             </p>
           </div>
         ) : (
@@ -184,8 +202,8 @@ const screenClass = useScreenClass();
                 <span style={statLabel}>SÉANCES</span>
               </div>
               <div style={statBlock}>
-                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalTonnage.toLocaleString('fr-FR')}</span>
-                <span style={statLabel}>KG SOULEVÉS</span>
+                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{(weightUnit === 'kg' ? totalTonnage : kgToLbs(totalTonnage)).toLocaleString('fr-FR', { maximumFractionDigits: 0 })}</span>
+                <span style={statLabel}>{weightUnitLabel(weightUnit).toUpperCase()} SOULEVÉS</span>
               </div>
               <div style={statBlock}>
                 <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalHours}h{remMinutes.toString().padStart(2, '0')}</span>
@@ -211,17 +229,22 @@ const screenClass = useScreenClass();
               {topRecord ? (
                 <>
                   <p style={{ color: 'var(--text-secondary)', fontSize: 16, fontWeight: 800 }}><span style={{ display: 'inline-flex', verticalAlign: '-3px', marginRight: 7 }}><IconTrophy size={16} /></span>{topRecord.name}</p>
-                  <p style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 700, marginTop: 3 }}>{topRecord.max} kg</p>
+                  <p style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 700, marginTop: 3 }}>{formatWithUnit(topRecord.max, weightUnit)}</p>
                 </>
               ) : (
                 <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>Aucun record chiffré pour l'instant.</p>
               )}
             </div>
 
-            <p style={sectionLabel}>CYCLE</p>
-            <div style={card}>
-              <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Semaine {currentWeek} / {MESOCYCLE_WEEKS}</p>
-            </div>
+            {/* Le mésocycle n'existe que dans le programme Strict (même règle qu'à l'accueil). */}
+            {activeProgramId === 'strict-v10' && (
+              <>
+                <p style={sectionLabel}>CYCLE</p>
+                <div style={card}>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Semaine {currentWeek} / {MESOCYCLE_WEEKS}</p>
+                </div>
+              </>
+            )}
 
             {firstSession && (
               <>
@@ -232,39 +255,39 @@ const screenClass = useScreenClass();
                 </div>
               </>
             )}
+          </>
+        )}
 
-            {badgesEnabled && (
-              <>
-                <p style={{ ...sectionLabel, marginTop: 20 }}>BADGES</p>
-                <div style={badgeGrid}>
-                  {BADGE_CATEGORIES.map((cat) => {
-                    const progress = computeBadgeProgress(cat, badgeValues[cat.id] ?? 0);
-                    const unlocked = !!progress.currentTier;
-                    return (
-                      <div key={cat.id} style={badgeCell}>
-                        <BadgeMedallion icon={cat.icon} motif={cat.motif} tierIndex={progress.currentTierIndex} size={56} />
-                        <p style={{ color: unlocked ? 'var(--text-secondary)' : 'var(--text-dim)', fontSize: 11, fontWeight: 800, marginTop: 8, lineHeight: '14px' }}>
-                          {unlocked ? progress.currentTier!.label : cat.title}
-                        </p>
-                        <p style={{ color: 'var(--text-dim)', fontSize: 10, marginTop: 2, lineHeight: '13px' }}>
-                          {cat.unitLabel(progress.value)}
-                        </p>
-                        {progress.nextTier ? (
-                          <div style={{ width: '100%', height: 4, borderRadius: 3, background: 'var(--bg-elevated)', overflow: 'hidden', marginTop: 6 }}>
-                            <div style={{
-                              height: '100%', borderRadius: 3, background: 'var(--brand-1)',
-                              width: `${Math.round(progress.progressToNext * 100)}%`, transition: 'width 0.3s',
-                            }} />
-                          </div>
-                        ) : unlocked ? (
-                          <p style={{ color: 'var(--brand-1)', fontSize: 9, fontWeight: 700, marginTop: 4 }}>Tous les paliers atteints</p>
-                        ) : null}
+        {showBadges && (
+          <>
+            <p style={{ ...sectionLabel, marginTop: 20 }}>BADGES</p>
+            <div style={badgeGrid}>
+              {BADGE_CATEGORIES.map((cat) => {
+                const progress = computeBadgeProgress(cat, badgeValues[cat.id] ?? 0);
+                const unlocked = !!progress.currentTier;
+                return (
+                  <div key={cat.id} style={badgeCell}>
+                    <BadgeMedallion icon={cat.icon} motif={cat.motif} tierIndex={progress.currentTierIndex} size={56} />
+                    <p style={{ color: unlocked ? 'var(--text-secondary)' : 'var(--text-dim)', fontSize: 11, fontWeight: 800, marginTop: 8, lineHeight: '14px' }}>
+                      {unlocked ? progress.currentTier!.label : cat.title}
+                    </p>
+                    <p style={{ color: 'var(--text-dim)', fontSize: 10, marginTop: 2, lineHeight: '13px' }}>
+                      {cat.unitLabel(progress.value)}
+                    </p>
+                    {progress.nextTier ? (
+                      <div style={{ width: '100%', height: 4, borderRadius: 3, background: 'var(--bg-elevated)', overflow: 'hidden', marginTop: 6 }}>
+                        <div style={{
+                          height: '100%', borderRadius: 3, background: 'var(--brand-1)',
+                          width: `${Math.round(progress.progressToNext * 100)}%`, transition: 'width 0.3s',
+                        }} />
                       </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
+                    ) : unlocked ? (
+                      <p style={{ color: 'var(--brand-1)', fontSize: 9, fontWeight: 700, marginTop: 4 }}>Tous les paliers atteints</p>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
           </>
         )}
 
@@ -303,7 +326,7 @@ const statBlock: React.CSSProperties = {
   borderRadius: 14, padding: '12px 4px',
   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
 };
-const statLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 8, fontWeight: 700, letterSpacing: 1, textAlign: 'center' };
+const statLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textAlign: 'center' };
 // Même interrupteur que dans Réglages (le glissement de la pastille vient de
 // button[data-switch] dans index.css).
 const switchTrack: React.CSSProperties = {

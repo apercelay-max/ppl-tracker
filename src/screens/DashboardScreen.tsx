@@ -1,12 +1,14 @@
-import { isPerformedSet } from '../utils/weight';
+import { formatWithUnit, isPerformedSet, kgToLbs, weightUnitLabel, type WeightUnit } from '../utils/weight';
 import React, { useState } from 'react';
 import { IconArrowLeft, IconBarChart } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
-import { getDayMeta } from '../data/programs';
+import { getDayMeta, getProgram } from '../data/programs';
 import { HistoryEntry } from '../data/types';
 import { useScreenClass } from '../hooks/useScreenClass';
+import { MiniLineChart } from '../components/MiniLineChart';
+import { volumeGroupOf } from '../utils/muscleMap';
 import {
   bucketByWeek, computeTonnage, WeekBucket,
   getAllExercises, getExerciseWeightHistory, getMuscleGroupVolume,
@@ -29,10 +31,13 @@ const formatDate = (ts: number): string => {
   return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 };
 
-const formatAxisValue = (v: number): string => {
-  if (v >= 1000) return `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k`;
-  return `${Math.round(v)}`;
-};
+// Tout est stocké en kg : la conversion ne sert qu'à l'affichage.
+const inUnit = (kg: number, unit: WeightUnit): number => (unit === 'kg' ? kg : Math.round(kgToLbs(kg) * 10) / 10);
+
+const formatNumber = (n: number): string => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+
+const formatAxisValue = (v: number): string =>
+  v >= 100000 ? `${Math.round(v / 1000)} k` : Math.round(v).toLocaleString('fr-FR');
 
 const WeeklyBarChart: React.FC<{
   buckets: WeekBucket[];
@@ -42,19 +47,19 @@ const WeeklyBarChart: React.FC<{
   const max = Math.max(1, ...buckets.map(valueFn));
   const CHART_H = 72;
   return (
-    <div style={{ display: 'flex', gap: 8, height: 84 }}>
-      {/* Axe Y : repères haut / milieu / 0 */}
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: CHART_H, paddingBottom: 12 }}>
-        <span style={axisLabel}>{formatAxisValue(max)}</span>
-        <span style={axisLabel}>{formatAxisValue(max / 2)}</span>
-        <span style={axisLabel}>0</span>
+    <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+      {/* Axe Y : chaque repère est centré sur sa ligne, sinon les barres se lisent plus hautes. */}
+      <div style={{ position: 'relative', width: 34, height: CHART_H, flexShrink: 0 }}>
+        {[max, max / 2, 0].map((v, i) => (
+          <span key={i} style={{ ...axisLabel, position: 'absolute', right: 0, top: (CHART_H / 2) * i, transform: 'translateY(-50%)', whiteSpace: 'nowrap' }}>
+            {formatAxisValue(v)}
+          </span>
+        ))}
       </div>
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, flex: 1, position: 'relative' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, flex: 1, height: CHART_H + 18, position: 'relative' }}>
         {/* Lignes de repère horizontales */}
-        <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: CHART_H, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', pointerEvents: 'none' }}>
-          <div style={axisGridline} />
-          <div style={axisGridline} />
-          <div style={axisGridline} />
+        <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: CHART_H, pointerEvents: 'none' }}>
+          {[0, 50, 100].map((top) => <div key={top} style={{ ...axisGridline, position: 'absolute', top: `${top}%` }} />)}
         </div>
         {buckets.map((b, i) => {
           const v = valueFn(b);
@@ -62,7 +67,7 @@ const WeeklyBarChart: React.FC<{
           const isCurrent = i === buckets.length - 1;
           return (
             <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-              <div style={{ flex: 1, display: 'flex', alignItems: 'flex-end', width: '100%' }}>
+              <div style={{ height: CHART_H, display: 'flex', alignItems: 'flex-end', width: '100%' }}>
                 <div className="bar-rise" style={{
                   ['--k' as string]: i,
                   width: '100%', height: h, borderRadius: 4,
@@ -71,7 +76,7 @@ const WeeklyBarChart: React.FC<{
                   transition: 'height 0.3s',
                 }} />
               </div>
-              <span style={{ color: isCurrent ? 'var(--text-secondary)' : 'var(--text-micro)', fontSize: 8, fontWeight: 700 }}>
+              <span style={{ color: isCurrent ? 'var(--text-secondary)' : 'var(--text-micro)', fontSize: 10, letterSpacing: 0.5, fontWeight: 700 }}>
                 {isCurrent ? 'S' : `-${b.weeksAgo}`}
               </span>
             </div>
@@ -88,84 +93,15 @@ const WeeklyBarChart: React.FC<{
 
 const ProgressionChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) => {
   const [exerciseId, setExerciseId] = useState(() => getAllExercises(history).find((e) => getExerciseWeightHistory(history, e.id).length > 0)?.id ?? getAllExercises(history)[0]?.id ?? '');
-  const points = getExerciseWeightHistory(history, exerciseId);
-
-  const CHART_W = 300;
-  const CHART_H = 110;
-  const PAD_TOP = 10;
-  const PAD_BOTTOM = 18;
-  const AXIS_W = 28; // largeur réservée aux libellés de l'axe Y
-
-  let svgContent: React.ReactNode = null;
-  if (points.length >= 2) {
-    const weights = points.map((p) => p.maxWeight);
-    const dataMin = Math.min(...weights);
-    const dataMax = Math.max(...weights);
-    // Un peu de marge au-dessus/en dessous pour que les points ne touchent
-    // pas les bords du graphique.
-    const pad = (dataMax - dataMin) * 0.15 || dataMax * 0.1 || 1;
-    const min = Math.max(0, dataMin - pad);
-    const max = dataMax + pad;
-    const range = max - min || 1;
-    const plotX0 = AXIS_W;
-    const plotW = CHART_W - AXIS_W - 8;
-    const yFor = (w: number) => CHART_H - PAD_BOTTOM - ((w - min) / range) * (CHART_H - PAD_TOP - PAD_BOTTOM);
-    const coords = points.map((p, i) => ({
-      x: plotX0 + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW),
-      y: yFor(p.maxWeight),
-      w: p.maxWeight,
-    }));
-    const path = coords.map((c) => `${c.x},${c.y}`).join(' ');
-    const last = points[points.length - 1];
-    const first = points[0];
-    const trendUp = last.maxWeight >= first.maxWeight;
-    const lineColor = trendUp ? '#4CAF50' : '#f5a623';
-    const midVal = (min + max) / 2;
-    const dateFmt = (ts: number) => new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-    // Plage étroite (ex. 80 → 82,5 kg) : une décimale, sinon repères identiques.
-    const axisFmt = (v: number) => (range < 6 ? (Math.round(v * 10) / 10).toLocaleString('fr-FR') : String(Math.round(v)));
-
-    svgContent = (
-      <>
-        <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} style={{ width: '100%', height: 100, display: 'block' }}>
-          {/* Axe Y : lignes de repère + valeurs */}
-          {[max, midVal, min].map((v, i) => {
-            const y = yFor(v);
-            return (
-              <g key={i}>
-                <line x1={plotX0} y1={y} x2={CHART_W} y2={y} stroke="var(--border-subtle)" strokeWidth={1} />
-                <text x={plotX0 - 4} y={y + 3} textAnchor="end" fontSize="8" fill="var(--text-dim)">{axisFmt(v)}</text>
-              </g>
-            );
-          })}
-          {/* Même tracé animé que MiniLineChart (voir index.css, .chart-*). */}
-          <polygon className="chart-area" points={`${coords[0].x},${CHART_H - PAD_BOTTOM} ${path} ${coords[coords.length - 1].x},${CHART_H - PAD_BOTTOM}`} fill={lineColor} />
-          <polyline className="chart-draw" pathLength={100} points={path} fill="none" stroke={lineColor} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-          {coords.map((c, i) => (
-            <circle key={i} className="chart-dot" style={{ '--f': i / (coords.length - 1) } as React.CSSProperties} cx={c.x} cy={c.y} r={i === coords.length - 1 ? 3.5 : 2} fill={lineColor} />
-          ))}
-          <circle className="chart-pulse" cx={coords[coords.length - 1].x} cy={coords[coords.length - 1].y} r={3.5} fill={lineColor} />
-          {/* Axe X : première et dernière date */}
-          <text x={plotX0} y={CHART_H - 4} textAnchor="start" fontSize="8" fill="var(--text-dim)">{dateFmt(first.date)}</text>
-          <text x={CHART_W} y={CHART_H - 4} textAnchor="end" fontSize="8" fill="var(--text-dim)">{dateFmt(last.date)}</text>
-        </svg>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 2 }}>
-          <span style={{ color: lineColor, fontSize: 11, fontWeight: 800 }}>{last.maxWeight} kg</span>
-        </div>
-      </>
-    );
-  } else {
-    svgContent = (
-      <p style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '20px 0' }}>
-        Pas encore assez de séances avec cet exercice pour voir une courbe.
-      </p>
-    );
-  }
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
+  const points = getExerciseWeightHistory(history, exerciseId)
+    .map((p) => ({ date: p.date, maxWeight: inUnit(p.maxWeight, weightUnit) }));
 
   return (
     <div style={chartCard}>
       <p style={{ ...sectionLabel, marginBottom: 8 }}>PROGRESSION PAR EXERCICE</p>
       <select
+        aria-label="Exercice affiché"
         value={exerciseId}
         onChange={(e) => setExerciseId(e.target.value)}
         style={exerciseSelect}
@@ -174,7 +110,12 @@ const ProgressionChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) =>
           <option key={ex.id} value={ex.id}>{ex.name}</option>
         ))}
       </select>
-      {svgContent}
+      <MiniLineChart
+        key={exerciseId}
+        points={points.map((p) => ({ date: p.date, value: p.maxWeight }))}
+        unit={weightUnitLabel(weightUnit)}
+        emptyMessage="Pas encore assez de séances avec cet exercice pour voir une courbe."
+      />
     </div>
   );
 };
@@ -184,20 +125,30 @@ const MUSCLE_VOLUME_COLORS = ['#7c6fcd', '#e03030', '#e8a020', '#4CAF50', '#5560
 type VolumeUnit = 'kg' | 'reps';
 
 const MuscleGroupVolumeChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) => {
-  const [unit, setUnit] = useState<VolumeUnit>('kg');
-  const raw = getMuscleGroupVolume(history, 4);
-  const valueOf = (v: { tonnage: number; totalReps: number }) => (unit === 'kg' ? v.tonnage : v.totalReps);
+  // Sans aucune charge (programme au poids du corps), on ouvre sur les répétitions.
+  const [unit, setUnit] = useState<VolumeUnit>(() => (getMuscleGroupVolume(history, 4).some((v) => v.tonnage > 0) ? 'kg' : 'reps'));
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
+  const activeProgramId = useWorkoutStore((s) => s.activeProgramId);
+  const customPrograms = useWorkoutStore((s) => s.customPrograms);
+  // Les groupes du programme suivi restent visibles même jamais travaillés.
+  const raw = getMuscleGroupVolume(history, 4, getProgram(activeProgramId, customPrograms).workouts.flatMap((w) => w.exercises.map((e) => e.muscleGroup)));
+  const unitLabel = unit === 'kg' ? weightUnitLabel(weightUnit) : 'reps';
+  const valueOf = (v: { tonnage: number; totalReps: number }) => (unit === 'kg' ? inUnit(v.tonnage, weightUnit) : v.totalReps);
   const volumes = [...raw].sort((a, b) => valueOf(b) - valueOf(a));
   const max = Math.max(1, ...volumes.map(valueOf));
-  const anyData = volumes.some((v) => valueOf(v) > 0);
+  // Le gainage se compte au temps : ni kilos ni répétitions, mais bien travaillé.
+  const directGroups = new Set(getEffectiveWeeklySets(history, 4).filter((v) => v.directPerWeek > 0).map((v) => v.group));
+  const isTimedOnly = (v: { group: string; tonnage: number; totalReps: number }) =>
+    v.tonnage === 0 && v.totalReps === 0 && directGroups.has(volumeGroupOf(v.group));
+  const anyData = volumes.some((v) => v.tonnage > 0 || v.totalReps > 0 || isTimedOnly(v));
 
   return (
     <div style={chartCard}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <p style={{ ...sectionLabel, marginBottom: 0 }}>VOLUME PAR GROUPE MUSCULAIRE (4 SEM.)</p>
-        <div style={unitToggleTrack}>
-          <button onClick={() => setUnit('kg')} style={{ ...unitToggleBtn, background: unit === 'kg' ? 'var(--brand-1)' : 'transparent', color: unit === 'kg' ? '#fff' : 'var(--text-muted)' }}>kg</button>
-          <button onClick={() => setUnit('reps')} style={{ ...unitToggleBtn, background: unit === 'reps' ? 'var(--brand-1)' : 'transparent', color: unit === 'reps' ? '#fff' : 'var(--text-muted)' }}>reps</button>
+      <div style={chartHeader}>
+        <p style={{ ...sectionLabel, marginBottom: 0, minWidth: 0 }}>VOLUME PAR GROUPE MUSCULAIRE (4 SEM.)</p>
+        <div style={unitToggleTrack} role="group" aria-label="Unité du volume">
+          <button aria-pressed={unit === 'kg'} onClick={() => setUnit('kg')} style={{ ...unitToggleBtn, background: unit === 'kg' ? 'var(--brand-1)' : 'transparent', color: unit === 'kg' ? '#fff' : 'var(--text-muted)' }}>{weightUnitLabel(weightUnit)}</button>
+          <button aria-pressed={unit === 'reps'} onClick={() => setUnit('reps')} style={{ ...unitToggleBtn, background: unit === 'reps' ? 'var(--brand-1)' : 'transparent', color: unit === 'reps' ? '#fff' : 'var(--text-muted)' }}>reps</button>
         </div>
       </div>
       {!anyData ? (
@@ -210,18 +161,23 @@ const MuscleGroupVolumeChart: React.FC<{ history: HistoryEntry[] }> = ({ history
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, paddingLeft: 2 }}>
             <span style={axisLabel}>0</span>
             <span style={axisLabel}>{formatAxisValue(max / 2)}</span>
-            <span style={axisLabel}>{formatAxisValue(max)}{unit === 'kg' ? ' kg' : ' reps'}</span>
+            <span style={axisLabel}>{formatAxisValue(max)} {unitLabel}</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {volumes.map((v, i) => {
               const val = valueOf(v);
               const isZero = val === 0;
+              // Travaillé sans charge (tractions, mobilité…) : ce n'est pas « rien ».
+              const bodyweightOnly = unit === 'kg' && v.tonnage === 0 && v.totalReps > 0;
+              const timedOnly = isTimedOnly(v);
               return (
-                <div key={v.group} style={{ opacity: isZero ? 0.45 : 1 }}>
+                <div key={v.group} style={{ opacity: isZero && !bodyweightOnly && !timedOnly ? 0.45 : 1 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                     <span style={{ color: 'var(--text-secondary)', fontSize: 11, fontWeight: 700 }}>{v.group}</span>
                     <span style={{ color: 'var(--text-dim)', fontSize: 11, fontWeight: 700 }}>
-                      {isZero ? 'pas travaillé' : `${val.toLocaleString('fr-FR')} ${unit === 'kg' ? 'kg' : 'reps'}`}
+                      {bodyweightOnly ? `sans charge · ${v.totalReps.toLocaleString('fr-FR')} reps`
+                        : timedOnly ? 'au temps'
+                        : isZero ? 'rien sur 4 sem.' : `${val.toLocaleString('fr-FR')} ${unitLabel}`}
                     </span>
                   </div>
                   <div style={{ height: 7, borderRadius: 4, background: 'var(--bg-elevated)', overflow: 'hidden' }}>
@@ -258,11 +214,11 @@ const EffectiveSetsChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) 
 
   return (
     <div style={chartCard}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <p style={{ ...sectionLabel, marginBottom: 0 }}>SÉRIES EFFECTIVES / SEMAINE</p>
-        <div style={unitToggleTrack}>
-          <button onClick={() => setWeeks(1)} style={{ ...unitToggleBtn, background: weeks === 1 ? 'var(--brand-1)' : 'transparent', color: weeks === 1 ? '#fff' : 'var(--text-muted)' }}>7 j</button>
-          <button onClick={() => setWeeks(4)} style={{ ...unitToggleBtn, background: weeks === 4 ? 'var(--brand-1)' : 'transparent', color: weeks === 4 ? '#fff' : 'var(--text-muted)' }}>4 sem.</button>
+      <div style={chartHeader}>
+        <p style={{ ...sectionLabel, marginBottom: 0, minWidth: 0 }}>SÉRIES EFFECTIVES / SEMAINE</p>
+        <div style={unitToggleTrack} role="group" aria-label="Période">
+          <button aria-pressed={weeks === 1} onClick={() => setWeeks(1)} style={{ ...unitToggleBtn, background: weeks === 1 ? 'var(--brand-1)' : 'transparent', color: weeks === 1 ? '#fff' : 'var(--text-muted)' }}>7 j</button>
+          <button aria-pressed={weeks === 4} onClick={() => setWeeks(4)} style={{ ...unitToggleBtn, background: weeks === 4 ? 'var(--brand-1)' : 'transparent', color: weeks === 4 ? '#fff' : 'var(--text-muted)' }}>4 sem.</button>
         </div>
       </div>
 
@@ -300,10 +256,9 @@ const EffectiveSetsChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) 
             ))}
           </div>
           <p style={{ color: 'var(--text-muted)', fontSize: 10, lineHeight: '14px', marginTop: 10 }}>
-            Les muscles synergistes comptent pour une demi-série : un développé couché vaut
-            1 série pour les pecs et 0,5 pour les triceps et les épaules. Les trois faisceaux de
-            deltoïdes sont regroupés sous ÉPAULES — le catalogue ne les distingue pas dans les
-            muscles secondaires. La bande verte est le repère courant de{' '}
+            Les muscles qui aident comptent pour une demi-série : un développé couché vaut
+            1 série pour les pecs et 0,5 pour les triceps et les épaules. Toutes les parties
+            de l'épaule sont regroupées sous ÉPAULES. La bande verte est le repère courant de{' '}
             {EFFECTIVE_SETS_MIN} à {EFFECTIVE_SETS_MAX} séries par semaine : un repère, pas une règle.
           </p>
         </>
@@ -333,7 +288,7 @@ const LoadGauge: React.FC<{ status: TrainingStatus; color: string }> = ({ status
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
         <span style={axisLabel}>0</span>
-        <span style={axisLabel}>zone optimale {status.optimalRange.min}–{status.optimalRange.max}</span>
+        <span style={axisLabel}>zone optimale {formatNumber(status.optimalRange.min)}–{formatNumber(status.optimalRange.max)}</span>
       </div>
     </div>
   );
@@ -350,16 +305,16 @@ const TrainingStatusCard: React.FC<{ status: TrainingStatus }> = ({ status }) =>
         <>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <div style={miniStat}>
-              <span style={miniValue}>{status.acuteLoad}</span>
+              <span style={miniValue}>{formatNumber(status.acuteLoad)}</span>
               <span style={statLabel}>CHARGE AIGUË 7 J</span>
             </div>
             <div style={miniStat}>
-              <span style={miniValue}>{status.chronicLoad}</span>
+              <span style={miniValue}>{formatNumber(status.chronicLoad)}</span>
               <span style={statLabel}>HABITUELLE / SEM.</span>
             </div>
             <div style={miniStat}>
               <span style={{ ...miniValue, color }}>{status.zone ? ZONE_LABEL[status.zone] : '–'}</span>
-              <span style={statLabel}>ZONE{status.ratio !== null ? ` · ×${status.ratio}` : ''}</span>
+              <span style={statLabel}>ZONE{status.ratio !== null ? ` · ×${formatNumber(status.ratio)}` : ''}</span>
             </div>
           </div>
           <LoadGauge status={status} color={color} />
@@ -392,7 +347,7 @@ const ReadinessCard: React.FC<{ readiness: Readiness }> = ({ readiness }) => {
       </div>
       {readiness.missing.length > 0 && (
         <p style={{ color: 'var(--text-dim)', fontSize: 10.5, marginTop: 10, lineHeight: '15px' }}>
-          Score calculé sans {readiness.missing.join(' ni ')} : il s'affinera quand l'app pourra lire Apple Santé ou Garmin Connect.
+          Score calculé sans {readiness.missing.map((m) => (m === 'VFC' ? 'variations du rythme cardiaque' : m)).join(' ni ')} : il s'affinera quand l'app pourra lire Apple Santé ou Garmin Connect.
         </p>
       )}
     </div>
@@ -403,6 +358,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ onBack }) => {
 const screenClass = useScreenClass();
   const history = useWorkoutStore((s) => s.history);
   const navBarEnabled = useWorkoutStore((s) => s.navBarEnabled);
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
 
   const cardioHistory = useWorkoutStore((s) => s.cardioHistory);
 
@@ -421,15 +377,26 @@ const screenClass = useScreenClass();
     <div className={screenClass} style={container}>
       <div style={{ ...scroll, paddingBottom: navBarEnabled ? 112 : 40 }}>
         <div style={headerRow}>
-          <button onClick={onBack} className="glass-icon" style={backBtn}><IconArrowLeft size={17} /></button>
+          <button onClick={onBack} className="glass-icon" style={backBtn} aria-label="Retour"><IconArrowLeft size={17} /></button>
           <GlassIcon size={38} accent><IconBarChart size={19} /></GlassIcon>
           <div>
-            <h1 style={titleStyle}>Dashboard</h1>
+            <h1 style={titleStyle}>Stats</h1>
             <p style={subtitleStyle}>Historique & charge d'entraînement</p>
           </div>
         </div>
 
-        {totalSessions === 0 ? (
+        {totalSessions === 0 && cardioHistory.length > 0 ? (
+          // Cardio seul : la charge par semaine en tient compte, autant la montrer.
+          <>
+            <div style={{ ...emptyCard, padding: '20px', marginBottom: 12 }}>
+              <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '18px' }}>Pas encore de séance de musculation terminée.</p>
+            </div>
+            <div style={chartCard}>
+              <p style={sectionLabel}>CHARGE D'ENTRAÎNEMENT / SEMAINE</p>
+              <WeeklyBarChart buckets={buckets} valueFn={(b) => loadByWeek[b.weeksAgo] ?? 0} color="var(--brand-1)" />
+            </div>
+          </>
+        ) : totalSessions === 0 ? (
           <div style={emptyCard}>
             <span style={{ display: 'inline-flex', color: 'var(--text-dim)' }}><IconBarChart size={32} /></span>
             <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 10, lineHeight: '18px' }}>
@@ -445,11 +412,11 @@ const screenClass = useScreenClass();
                 <span style={statLabel}>SÉANCES</span>
               </div>
               <div style={statBlock}>
-                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalTonnage.toLocaleString('fr-FR')}</span>
-                <span style={statLabel}>KG SOULEVÉS</span>
+                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{inUnit(totalTonnage, weightUnit).toLocaleString('fr-FR', { maximumFractionDigits: 0 })}</span>
+                <span style={statLabel}>{weightUnitLabel(weightUnit).toUpperCase()} SOULEVÉS</span>
               </div>
               <div style={statBlock}>
-                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{totalMinutes}</span>
+                <span style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{formatNumber(totalMinutes)}</span>
                 <span style={statLabel}>MIN AU TOTAL</span>
               </div>
             </div>
@@ -465,8 +432,8 @@ const screenClass = useScreenClass();
 
             {/* Tonnage hebdo */}
             <div style={chartCard}>
-              <p style={sectionLabel}>TONNAGE / SEMAINE (KG)<InfoTip term="TONNAGE" /></p>
-              <WeeklyBarChart buckets={buckets} valueFn={(b) => b.tonnage} color="#5560cc" />
+              <p style={sectionLabel}>TONNAGE / SEMAINE ({weightUnitLabel(weightUnit).toUpperCase()})<InfoTip term="TONNAGE" /></p>
+              <WeeklyBarChart buckets={buckets} valueFn={(b) => inUnit(b.tonnage, weightUnit)} color="#5560cc" />
             </div>
 
             {/* Volume par groupe musculaire */}
@@ -495,7 +462,9 @@ const screenClass = useScreenClass();
 const SessionRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
   const workout = getWorkout(entry.dayId);
   const customPrograms = useWorkoutStore((s) => s.customPrograms);
-  const { accent, typeLabel } = getDayMeta(entry.dayId, customPrograms);
+  const archivedPrograms = useWorkoutStore((s) => s.archivedPrograms);
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
+  const { accent, typeLabel } = getDayMeta(entry.dayId, [...customPrograms, ...archivedPrograms]);
   const durationMin = Math.round(entry.durationMs / 60000);
   const setsCompleted = Object.values(entry.exerciseProgress).flat().filter(isPerformedSet).length;
 
@@ -515,7 +484,7 @@ const SessionRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
         </div>
         <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
           {setsCompleted} séries · {durationMin} min
-          {entry.tonnage ? ` · ${entry.tonnage} kg` : ''}
+          {entry.tonnage ? ` · ${formatWithUnit(entry.tonnage, weightUnit)}` : ''}
         </p>
         {entry.note && (
           <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 3, fontStyle: 'italic', lineHeight: '15px' }}>
@@ -542,8 +511,9 @@ const unitToggleTrack: React.CSSProperties = {
   display: 'flex', gap: 2, background: 'var(--bg-elevated)', borderRadius: 8, padding: 2,
   border: '1px solid var(--border-strong)', flexShrink: 0,
 };
+const chartHeader: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 };
 const unitToggleBtn: React.CSSProperties = {
-  padding: '4px 9px', borderRadius: 6, fontSize: 10, fontWeight: 700, cursor: 'pointer', transition: 'background 0.15s',
+  minHeight: 36, minWidth: 40, padding: '0 12px', borderRadius: 6, fontSize: 10, fontWeight: 700, cursor: 'pointer', transition: 'background 0.15s',
 };
 const container: React.CSSProperties = { height: '100dvh', overflowY: 'auto' };
 const scroll: React.CSSProperties = { maxWidth: 480, margin: '0 auto', padding: '0 16px 40px' };
@@ -569,7 +539,7 @@ const statBlock: React.CSSProperties = {
   borderRadius: 14, padding: '12px 6px',
   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
 };
-const statLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 8, fontWeight: 700, letterSpacing: 1, textAlign: 'center' };
+const statLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textAlign: 'center' };
 const statusCard: React.CSSProperties = {
   background: 'var(--bg-card)', borderRadius: 16, padding: 14, marginBottom: 16,
   border: '1px solid var(--border-mid)',

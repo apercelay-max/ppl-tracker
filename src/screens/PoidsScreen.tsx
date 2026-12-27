@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { IconArrowLeft, IconClose, IconScale } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
 import { useWorkoutStore } from '../store/workoutStore';
@@ -20,7 +20,8 @@ const formatDate = (ts: number): string => {
   return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
 };
 
-const formatMass = (value: number, unit: MassUnit): string => (unit === 'percent' ? `${value} %` : `${value} kg`);
+const formatNumber = (n: number): string => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+const formatMass = (value: number, unit: MassUnit): string => `${formatNumber(value)} ${unit === 'percent' ? '%' : 'kg'}`;
 
 // Petit sélecteur % / kg réutilisé pour la masse graisseuse et la masse
 // musculaire — pas de conversion entre les deux, on garde juste l'unité
@@ -29,6 +30,7 @@ const UnitToggle: React.FC<{ value: MassUnit; onChange: (u: MassUnit) => void }>
   <div style={unitToggleWrap}>
     <button
       type="button"
+      aria-pressed={value === 'percent'}
       onClick={() => onChange('percent')}
       style={value === 'percent' ? unitBtnActive : unitBtn}
     >
@@ -36,6 +38,7 @@ const UnitToggle: React.FC<{ value: MassUnit; onChange: (u: MassUnit) => void }>
     </button>
     <button
       type="button"
+      aria-pressed={value === 'kg'}
       onClick={() => onChange('kg')}
       style={value === 'kg' ? unitBtnActive : unitBtn}
     >
@@ -55,23 +58,46 @@ const screenClass = useScreenClass();
   const [fatUnit, setFatUnit] = useState<MassUnit>('percent');
   const [muscleInput, setMuscleInput] = useState('');
   const [muscleUnit, setMuscleUnit] = useState<MassUnit>('percent');
+  const [error, setError] = useState<string | null>(null);
+  // Suppression en deux touchers, comme les photos : un toucher raté en faisant
+  // défiler ne doit rien effacer.
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!confirmId) return;
+    const timer = window.setTimeout(() => setConfirmId(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [confirmId]);
+
+  // Les bornes attrapent les fautes de frappe (705 au lieu de 70,5) qui
+  // écraseraient toute la courbe. Rien n'est vidé en cas d'erreur.
+  const readMass = (text: string, unit: MassUnit, weight: number) => {
+    if (!text.trim()) return { value: undefined };
+    const n = parseFloat(text.replace(',', '.'));
+    if (unit === 'percent') {
+      return n >= 1 && n <= 99 ? { value: { value: n, unit } } : { error: 'Vérifie le pourcentage : entre 1 et 99.' };
+    }
+    if (!(n > 0)) return { error: 'Vérifie la masse en kg.' };
+    return n < weight ? { value: { value: n, unit } } : { error: 'Cette masse ne peut pas dépasser ton poids.' };
+  };
 
   const handleAdd = () => {
-    const val = parseFloat(input.replace(',', '.'));
-    if (isNaN(val) || val <= 0) return;
+    const typed = parseFloat(input.replace(',', '.'));
+    if (isNaN(typed)) { setError('Entre ton poids en kg.'); return; }
+    const val = Math.round(typed * 10) / 10;
+    if (val < 20 || val > 350) { setError('Vérifie le poids : entre 20 et 350 kg.'); return; }
+    const fat = readMass(fatInput, fatUnit, val);
+    const muscle = readMass(muscleInput, muscleUnit, val);
+    const problem = fat.error ?? muscle.error;
+    if (problem) { setError(problem); return; }
 
-    const fatVal = fatInput.trim() ? parseFloat(fatInput.replace(',', '.')) : NaN;
-    const muscleVal = muscleInput.trim() ? parseFloat(muscleInput.replace(',', '.')) : NaN;
-
-    addBodyWeightEntry(
-      val,
-      !isNaN(fatVal) && fatVal > 0 ? { value: fatVal, unit: fatUnit } : undefined,
-      !isNaN(muscleVal) && muscleVal > 0 ? { value: muscleVal, unit: muscleUnit } : undefined,
-    );
+    addBodyWeightEntry(val, fat.value, muscle.value);
+    setError(null);
     setInput('');
     setFatInput('');
     setMuscleInput('');
   };
+
+  const edit = (set: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => { set(e.target.value); setError(null); };
 
   // bodyWeightHistory est stocké du plus récent au plus ancien (comme les
   // autres historiques de l'appli) — on inverse pour le graphique.
@@ -104,8 +130,9 @@ const screenClass = useScreenClass();
               type="number"
               inputMode="decimal"
               placeholder="Ton poids (kg)"
+              aria-label="Ton poids en kg"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={edit(setInput)}
               style={inputStyle}
             />
           </div>
@@ -115,12 +142,13 @@ const screenClass = useScreenClass();
             <input
               type="number"
               inputMode="decimal"
-              placeholder={fatUnit === 'percent' ? 'Ex : 18' : 'Ex : 12.5'}
+              placeholder={fatUnit === 'percent' ? 'Ex : 18' : 'Ex : 12,5'}
+              aria-label="Masse graisseuse"
               value={fatInput}
-              onChange={(e) => setFatInput(e.target.value)}
+              onChange={edit(setFatInput)}
               style={inputStyle}
             />
-            <UnitToggle value={fatUnit} onChange={setFatUnit} />
+            <UnitToggle value={fatUnit} onChange={(u) => { setFatUnit(u); setError(null); }} />
           </div>
 
           <p style={fieldLabel}>MASSE MUSCULAIRE (facultatif)</p>
@@ -129,20 +157,22 @@ const screenClass = useScreenClass();
               type="number"
               inputMode="decimal"
               placeholder={muscleUnit === 'percent' ? 'Ex : 42' : 'Ex : 30'}
+              aria-label="Masse musculaire"
               value={muscleInput}
-              onChange={(e) => setMuscleInput(e.target.value)}
+              onChange={edit(setMuscleInput)}
               style={inputStyle}
             />
-            <UnitToggle value={muscleUnit} onChange={setMuscleUnit} />
+            <UnitToggle value={muscleUnit} onChange={(u) => { setMuscleUnit(u); setError(null); }} />
           </div>
 
           <button onClick={handleAdd} style={addBtnFull}>Enregistrer</button>
+          {error && <p role="alert" style={errorText}>{error}</p>}
 
           {last && (
             <div style={{ marginTop: 12 }}>
               <WeightGauge key={last.id} weight={last.weightKg} min={gaugeMin} max={gaugeMax} />
               <p style={{ color: 'var(--text-dim)', fontSize: 11 }}>
-                Dernière pesée : <strong style={{ color: 'var(--text-secondary)' }}>{last.weightKg} kg</strong> ({formatDate(last.date)})
+                Dernière pesée : <strong style={{ color: 'var(--text-secondary)' }}>{formatNumber(last.weightKg)} kg</strong> ({formatDate(last.date)})
               </p>
               {(last.bodyFat || last.muscleMass) && (
                 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 4 }}>
@@ -161,7 +191,8 @@ const screenClass = useScreenClass();
 
         <p style={{ ...sectionLabel, marginTop: 16 }}>ÉVOLUTION</p>
         <div style={card}>
-          <MiniLineChart points={chartPoints} unit="kg" emptyMessage="Ajoute au moins deux pesées pour voir ta courbe." />
+          {/* Couleur neutre : monter ou baisser n'est ni bien ni mal. */}
+          <MiniLineChart points={chartPoints} unit="kg" color="var(--text-secondary)" emptyMessage="Ajoute au moins deux pesées pour voir ta courbe." />
         </div>
 
         <ProgressPhotos />
@@ -178,7 +209,7 @@ const screenClass = useScreenClass();
             {bodyWeightHistory.map((entry) => (
               <div key={entry.id} data-row style={row}>
                 <div style={{ flex: 1 }}>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{entry.weightKg} kg</p>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{formatNumber(entry.weightKg)} kg</p>
                   {(entry.bodyFat || entry.muscleMass) && (
                     <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>
                       {entry.bodyFat && `Graisse ${formatMass(entry.bodyFat.value, entry.bodyFat.unit)}`}
@@ -188,7 +219,18 @@ const screenClass = useScreenClass();
                   )}
                   <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>{formatDate(entry.date)}</p>
                 </div>
-                <button onClick={(e) => removeRow(e.currentTarget, '[data-row]', () => deleteBodyWeightEntry(entry.id))} style={deleteBtn} aria-label="Supprimer cette pesée"><IconClose size={14} /></button>
+                <button
+                  // removeRow tout de suite : currentTarget n'existe que pendant le toucher.
+                  onClick={(e) => {
+                    if (confirmId !== entry.id) { setConfirmId(entry.id); return; }
+                    removeRow(e.currentTarget, '[data-row]', () => deleteBodyWeightEntry(entry.id));
+                    setConfirmId(null);
+                  }}
+                  style={confirmId === entry.id ? { ...deleteBtn, color: '#e03030', fontWeight: 800 } : deleteBtn}
+                  aria-label={confirmId === entry.id ? 'Confirmer la suppression' : 'Supprimer cette pesée'}
+                >
+                  {confirmId === entry.id ? 'Suppr. ?' : <IconClose size={14} />}
+                </button>
               </div>
             ))}
           </div>
@@ -232,16 +274,17 @@ const row: React.CSSProperties = {
   borderRadius: 14, padding: '10px 12px',
 };
 const deleteBtn: React.CSSProperties = {
-  width: 26, height: 26, borderRadius: 8, flexShrink: 0,
+  minWidth: 40, height: 40, padding: '0 8px', borderRadius: 10, flexShrink: 0,
   background: 'var(--bg-elevated)', color: 'var(--text-dim)', fontSize: 12, cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
 };
+const errorText: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 12.5, fontWeight: 700, marginTop: 8, textAlign: 'center' };
 const unitToggleWrap: React.CSSProperties = {
   display: 'flex', flexShrink: 0, background: 'var(--bg-elevated)',
   border: '1px solid var(--border-strong)', borderRadius: 10, overflow: 'hidden',
 };
 const unitBtn: React.CSSProperties = {
-  padding: '9px 12px', fontSize: 12, fontWeight: 700, color: 'var(--text-dim)',
+  minHeight: 40, minWidth: 40, padding: '9px 12px', fontSize: 12, fontWeight: 700, color: 'var(--text-dim)',
   background: 'transparent', cursor: 'pointer',
 };
 const unitBtnActive: React.CSSProperties = {

@@ -1,3 +1,4 @@
+import { formatWithUnit } from '../utils/weight';
 import React, { useState } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getMuscleGroupsStatus, getMuscleRecoveryStatus, getRecoveryRegionStatus, getMaxWeightEver, getAllExercises, getBodyIntensityFromHistory } from '../utils/training';
@@ -23,6 +24,7 @@ export const ObjectivesScreen: React.FC<ObjectivesScreenProps> = ({ onBack }) =>
 const screenClass = useScreenClass();
   const history = useWorkoutStore((s) => s.history);
   const weeklySessionGoal = useWorkoutStore((s) => s.weeklySessionGoal);
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const [bodyWindowDays, setBodyWindowDays] = useState<number>(MUSCLE_ALERT_THRESHOLD_DAYS);
 
   const now = Date.now();
@@ -112,10 +114,12 @@ const screenClass = useScreenClass();
           {muscleStatuses.length === 0 ? (
             <EmptyState
               icon={<IconDumbbell size={22} />}
-              text="Pas encore de séance enregistrée — reviens ici après ta première séance."
+              text={history.length === 0
+                ? 'Pas encore de séance enregistrée — reviens ici après ta première séance.'
+                : "Tes exercices n'ont pas de muscle reconnu."}
             />
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ ...cardColumn, gap: 8 }}>
               {muscleStatuses.map((s) => {
                 const late = s.daysSince === null || s.daysSince > MUSCLE_ALERT_THRESHOLD_DAYS;
                 const color = s.daysSince === null ? '#f55555' : late ? '#f5a623' : '#4CAF50';
@@ -123,7 +127,7 @@ const screenClass = useScreenClass();
                   <div key={s.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                     <span style={{ color: 'var(--text-secondary)', fontSize: 13, minWidth: 0 }}>{s.group}</span>
                     <span style={{ color, fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
-                      {s.daysSince === null ? 'jamais travaillé' : `${s.daysSince} j`}
+                      {s.daysSince === null ? 'jamais travaillé' : s.daysSince === 0 ? "aujourd'hui" : s.daysSince === 1 ? 'hier' : `${s.daysSince} j`}
                     </span>
                   </div>
                 );
@@ -180,6 +184,7 @@ const screenClass = useScreenClass();
           {BODY_WINDOWS.map((d) => (
             <button
               key={d}
+              aria-pressed={bodyWindowDays === d}
               onClick={() => setBodyWindowDays(d)}
               style={{
                 ...bodyWindowBtn,
@@ -221,14 +226,14 @@ const screenClass = useScreenClass();
               text="Aucun record pour l'instant — les charges chiffrées de tes séances apparaîtront ici."
             />
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ ...cardColumn, gap: 10 }}>
               {records.map((rec, i) => (
                 <div key={rec.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span style={{ display: 'inline-flex', width: 20, justifyContent: 'center', color: i === 0 ? '#e8a020' : i < 3 ? 'var(--text-muted)' : 'var(--text-dim)' }}>
                     {i === 0 ? <IconTrophy size={15} /> : i < 3 ? <IconMedal size={15} /> : <IconDumbbell size={14} />}
                   </span>
                   <span style={{ color: 'var(--text-secondary)', fontSize: 13, flex: 1 }}>{rec.name}</span>
-                  <span style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 800 }}>{rec.max} kg</span>
+                  <span style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 800 }}>{formatWithUnit(rec.max, weightUnit)}</span>
                 </div>
               ))}
             </div>
@@ -258,12 +263,14 @@ const card: React.CSSProperties = {
   background: 'var(--bg-card)', borderRadius: 14, padding: 16,
   border: '1px solid var(--border-mid)',
 };
+// La carte est en ligne (flex) : sans largeur, la liste se resserre et les valeurs flottent au milieu.
+const cardColumn: React.CSSProperties = { display: 'flex', flexDirection: 'column', width: '100%' };
 const bodyWindowRow: React.CSSProperties = {
   display: 'flex', gap: 4, padding: 3, marginBottom: 10,
   background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 999,
 };
 const bodyWindowBtn: React.CSSProperties = {
-  flex: 1, border: 'none', borderRadius: 999, padding: '7px 0',
+  flex: 1, border: 'none', borderRadius: 999, padding: '7px 0', minHeight: 36,
   fontSize: 12, fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer',
 };
 const legendRow: React.CSSProperties = {
