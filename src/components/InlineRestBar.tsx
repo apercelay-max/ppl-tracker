@@ -18,6 +18,44 @@ interface InlineRestBarProps {
   onUndo?: () => void;
 }
 
+// « GO » par-dessus l'écran : la carte de repos est retirée dès que le temps est
+// écoulé, on ne la voyait donc jamais finir.
+const flashGo = () => {
+  const layer = document.createElement('div');
+  layer.setAttribute('aria-hidden', 'true');
+  layer.style.cssText = 'position:fixed;inset:0;z-index:900;display:flex;align-items:center;justify-content:center;pointer-events:none';
+  const word = document.createElement('span');
+  word.className = 'rest-go';
+  word.textContent = 'GO';
+  word.style.cssText = 'font-size:110px;font-weight:800;color:#3ddc7a;text-shadow:0 4px 30px rgba(0,0,0,0.6)';
+  layer.appendChild(word);
+  document.body.appendChild(layer);
+  fireShockwave(word);
+  window.setTimeout(() => layer.remove(), 1200);
+};
+
+/** Lance le « GO » quand le repos va au bout. Renvoie de quoi l'annuler (repos passé à la main). */
+export const useRestGo = (secondsLeft: number, isPaused: boolean): (() => void) => {
+  const last = useRef({ secondsLeft, isPaused, at: 0 });
+  const cancelled = useRef(false);
+  last.current = { secondsLeft, isPaused, at: Date.now() };
+  useEffect(() => () => {
+    const l = last.current;
+    // La limite de 2 s évite un « GO » en retard au retour dans l'appli.
+    if (!cancelled.current && !l.isPaused && l.secondsLeft <= 1 && Date.now() - l.at < 2000) flashGo();
+  }, []);
+  return () => { cancelled.current = true; };
+};
+
+/** « Reprendre » sur le repos d'une séance en pause reprend aussi la séance, sinon son chrono restait figé. */
+export const useToggleRest = (isPaused: boolean, onTogglePause: () => void): (() => void) => () => {
+  const st = useWorkoutStore.getState();
+  if (!isPaused || st.sessionPausedAt === null) { onTogglePause(); return; }
+  st.resumeSession();
+  // Un repos mis en pause à la main avant la pause de séance ne repart pas tout seul.
+  if (useWorkoutStore.getState().timer.isPaused) st.resumeTimer();
+};
+
 // Nombre de points de l'anneau du style Points.
 const DOT_RING = 44;
 
@@ -34,6 +72,10 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
   const uiStyle = useWorkoutStore((s) => s.uiStyle);
   const isSport = uiStyle === 'sport';
   const isDots = uiStyle === 'points';
+  const cancelGo = useRestGo(secondsLeft, isPaused);
+  const toggle = useToggleRest(isPaused, onTogglePause);
+  const skip = () => { cancelGo(); onSkip(); };
+  const undo = onUndo && (() => { cancelGo(); onUndo(); });
 
   // Les 3 dernières secondes : le chiffre pulse en rouge à chaque seconde (la clé
   // change, donc l'animation repart). À zéro, « GO » claque et une onde part du
@@ -86,13 +128,13 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
           <div className="sv2-rest-ctrls" style={{ gridTemplateColumns: '1fr 1fr' }}>
             <button onClick={onReduce}>−30 s</button>
             <button onClick={onAdd}>+30 s</button>
-            <button onClick={onTogglePause} style={{ gridColumn: '1 / -1' }}>{isPaused ? 'Reprendre' : 'Pause'}</button>
+            <button onClick={toggle} style={{ gridColumn: '1 / -1' }}>{isPaused ? 'Reprendre' : 'Pause'}</button>
           </div>
-          <button className="sv2-rest-skip" onClick={onSkip} style={{ height: 46 }}>
+          <button className="sv2-rest-skip" onClick={skip} style={{ height: 46 }}>
             {finished ? 'Attaquer' : 'Passer'}
           </button>
           {onUndo && (
-            <button className="sv2-rest-undo" onClick={onUndo} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
+            <button className="sv2-rest-undo" onClick={undo} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
               ↶ Annuler le repos
             </button>
           )}
@@ -110,14 +152,14 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
       {nextLabel && <span className="sv2-rest-next">{nextLabel}</span>}
       <div className="sv2-rest-ctrls">
         <button onClick={onReduce}>−30 s</button>
-        <button onClick={onTogglePause}>{isPaused ? 'Reprendre' : 'Pause'}</button>
+        <button onClick={toggle}>{isPaused ? 'Reprendre' : 'Pause'}</button>
         <button onClick={onAdd}>+30 s</button>
       </div>
-      <button className="sv2-rest-skip" onClick={onSkip}>
+      <button className="sv2-rest-skip" onClick={skip}>
         {finished ? 'Attaquer la série' : 'Passer le repos'}
       </button>
       {onUndo && (
-          <button className="sv2-rest-undo" onClick={onUndo} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
+          <button className="sv2-rest-undo" onClick={undo} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
             ↶ Annuler le repos
           </button>
         )}

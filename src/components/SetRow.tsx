@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useId } from 'react';
 import { IconCheck } from './Icons';
 import { RollNumber } from './RollNumber';
 import { DrawnCheck } from './DrawnCheck';
-import { SetEntry } from '../data/types';
+import { Exercise, SetEntry } from '../data/types';
+import { inferEquipment } from '../utils/gymAdapt';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
-import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput } from '../utils/weight';
-import { solvePlates, nearestAchievable, describePlates, formatKg } from '../utils/plates';
+import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput, isTimedTarget, formatWithUnit } from '../utils/weight';
+import { solvePlates, nearestAchievable, describePlates } from '../utils/plates';
 import type { PlatePair } from '../utils/plates';
 import { PlatesViz } from './PlatesViz';
 import type { CoachTip } from '../utils/coach';
@@ -23,10 +24,14 @@ interface SetRowProps {
   // confondues (avant la séance en cours) — sert à animer le bouton
   // valider quand la saisie en cours dépasserait ce record.
   previousMaxWeight?: number;
-  // Appelé la 1ère fois que l'utilisateur modifie le poids de la série
-  // active, pour démarrer le repos dès la saisie plutôt que d'attendre
-  // la validation (✓) — voir SessionScreen.handleWeightEntered.
-  onWeightStart?: () => void;
+  // Série précédente de la séance : sert à garder « poids du corps » d'une série à l'autre.
+  previousEntry?: SetEntry;
+  // Clé du brouillon (séance, exercice, série) : voir `drafts`.
+  draftKey: string;
+  // Plus petit saut de charge de la salle, en kg (boutons − / +).
+  stepKg?: number;
+  // Charge à recopier, demandée par la carte (conseil « Utiliser… ») ; `n` change à chaque tap.
+  fill?: { weight: string; reps: string; n: number };
   // Poids de la barre (kg) quand l'exercice se charge sur une barre : active
   // l'aide au chargement des disques sous la série en cours.
   barKg?: number | null;
@@ -37,7 +42,66 @@ interface SetRowProps {
   // sur la série en cours — c'est le retour qu'on veut lire juste après avoir
   // reposé la barre. Calculé par ExerciseCard, voir utils/coach.ts.
   coachHint?: CoachTip | null;
+  // Ce que vaut une charge vide sur cet exercice (voir loadKind).
+  load?: LoadKind;
 }
+
+// Saisie pas encore validée, gardée hors du composant : changer d'onglet pendant la
+// séance démonte la ligne, et la valeur tapée était remplacée par celle du programme.
+// Volontairement non enregistrée : elle ne sert que tant que l'appli est ouverte.
+export const drafts = new Map<string, { weight: string; reps: string; unit: 'kg' | 'lbs'; sig: string }>();
+
+// Nouvelle séance, abandon ou fin : les brouillons ne valent plus. La reprise après
+// pause décale startTime mais garde les mêmes séries, d'où la double condition.
+useWorkoutStore.subscribe((state, prev) => {
+  const a = prev.session;
+  const b = state.session;
+  if (a === b) return;
+  if (!b || b.isComplete || !a || (a.startTime !== b.startTime && a.exerciseProgress !== b.exerciseProgress)) drafts.clear();
+});
+
+/** « 8-12 reps », « 10 reps/jambe » ; une durée ou « AMRAP » restent tels quels. */
+export const targetLabel = (target: string): string => {
+  const m = target.match(/^(\d+(?:-\d+)?\+?)(\s*(?:\/\s*(?:jambe|bras|côté)|par bras))?$/i);
+  return m ? `${m[1]} reps${m[2] ?? ''}` : target;
+};
+
+export const durationUnit = (target: string): 'min' | 's' => (/min/i.test(target) ? 'min' : 's');
+
+// « none » : rien à charger (cardio) ; « bodyweight » : vide = poids du corps ;
+// « loaded » : une machine ou des haltères, un champ vide est sans doute un oubli.
+export type LoadKind = 'none' | 'bodyweight' | 'loaded';
+
+export const loadKind = (ex: Exercise): LoadKind => {
+  if (ex.muscleGroup === 'CARDIO') return 'none';
+  const planned = ex.defaultWeight ?? '';
+  if (numericWeightOnly(planned)) return 'loaded';
+  if (/^PDC|élastique/i.test(planned) || isTimedTarget(ex.targetReps)) return 'bodyweight';
+  return ['Barre', 'Barre EZ', 'Haltères', 'Kettlebell', 'Machine', 'Poulie'].includes(inferEquipment(ex)) ? 'loaded' : 'bodyweight';
+};
+
+export const emptyLoadLabel = (load: LoadKind): string =>
+  load === 'loaded' ? 'Sans poids' : load === 'bodyweight' ? 'Poids du corps' : '';
+
+/** Charge enregistrée (kg) telle qu'on la lit : virgule et unité, ou le texte seul (« PDC+10 » n'a pas d'unité). Jamais pour un champ de saisie. */
+export const formatLoad = (weight: string | undefined | null, unit: 'kg' | 'lbs'): string => {
+  const w = (weight ?? '').trim();
+  if (!w || w === '—') return '';
+  if (!/^\d+([.,]\d*)?$/.test(w)) return w;
+  return `${formatWeightForDisplay(w.replace(',', '.'), unit).replace('.', ',')} ${weightUnitLabel(unit)}`;
+};
+
+/** Pourquoi « Valider » ne répond pas : un bouton grisé sans phrase laisse chercher. */
+export const invalidSetReason = (reps: string, valid: boolean, timed: boolean): string | null => {
+  if (valid) return null;
+  if (!reps) return timed ? 'Indique la durée' : 'Indique tes reps';
+  if (!(parseInt(reps, 10) >= 1)) return timed ? 'Indique la durée' : 'Au moins 1 rep';
+  return 'Vérifie le poids';
+};
+
+/** Indication courte du champ vide : « Élastique léger » en très gros était coupé. */
+export const weightPlaceholder = (hint: string, load: LoadKind): string =>
+  /^PDC/i.test(hint) ? 'PDC' : load === 'loaded' ? '?' : '0';
 
 const parseTargetRange = (targetReps: string): [number, number] | null => {
   const r = targetReps.match(/^(\d+)-(\d+)/); if (r) return [parseInt(r[1]), parseInt(r[2])];
@@ -60,12 +124,15 @@ const numericWeightOnly = (w: string | undefined | null): string =>
   w && !isNaN(parseFloat(w.replace(',', '.'))) ? w : '';
 
 export const SetRow: React.FC<SetRowProps> = ({
-  setNumber, targetReps, defaultWeight, entry, isCurrent, onComplete, onEdit, lastTime, previousMaxWeight, onWeightStart,
-  barKg, validateSignal, coachHint,
+  setNumber, targetReps, defaultWeight, entry, isCurrent, onComplete, onEdit, lastTime, previousMaxWeight,
+  previousEntry, draftKey, stepKg, fill,
+  barKg, validateSignal, coachHint, load = 'bodyweight',
 }) => {
+  // Identifiants propres à cette ligne : la vue iPad affiche plusieurs cartes à la fois.
+  const uid = useId();
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const setWeightUnit = useWorkoutStore((s) => s.setWeightUnit);
-  const [weight, setWeight] = useState(formatWeightForDisplay(numericWeightOnly(entry.weight) || numericWeightOnly(defaultWeight) || (lastTime && lastTime.completed && lastTime.reps !== '—' ? numericWeightOnly(lastTime.weight) : '') || '', weightUnit));
+  const timed = isTimedTarget(targetReps);
   // Reps pré-remplies (série pas encore validée, rien saisi) : celles de la
   // dernière fois, sinon le bas de la fourchette cible. Modifiable, et le
   // select() au focus permet de retaper directement par-dessus.
@@ -74,7 +141,33 @@ export const SetRow: React.FC<SetRowProps> = ({
     const range = parseTargetRange(targetReps);
     return range ? String(range[0]) : '';
   };
-  const [reps, setReps] = useState(entry.reps || defaultReps());
+  const defaultWeightKg = () => {
+    const own = numericWeightOnly(entry.weight);
+    // Série d'avant faite au poids du corps : ne pas faire revenir la charge du programme.
+    if (!own && previousEntry?.completed && previousEntry.reps !== '—' && previousEntry.weight === '') return '';
+    // Cible en durée : la « charge » du programme est parfois la durée elle-même.
+    if (timed) return own !== defaultWeight ? own : '';
+    return own || numericWeightOnly(defaultWeight)
+      || (lastTime && lastTime.completed && lastTime.reps !== '—' ? numericWeightOnly(lastTime.weight) : '');
+  };
+  // Le brouillon est ignoré si la série a changé entre-temps (poids reporté, programme).
+  const draftSig = `${entry.weight}|${entry.reps}|${defaultWeight}`;
+  const initialValues = () => {
+    const d = drafts.get(draftKey);
+    if (d && d.sig === draftSig && !entry.completed) {
+      const w = d.unit === weightUnit || d.weight === '' ? d.weight : formatWeightForDisplay(parseWeightInputToKg(d.weight, d.unit), weightUnit);
+      return { weight: w, reps: d.reps };
+    }
+    return { weight: formatWeightForDisplay(defaultWeightKg(), weightUnit), reps: entry.reps || defaultReps() };
+  };
+  const [weight, setWeight] = useState(() => initialValues().weight);
+  const [reps, setReps] = useState(() => initialValues().reps);
+  // Toute saisie de l'utilisateur passe par ici pour être gardée en brouillon.
+  const edit = (w: string, r: string) => {
+    setWeight(w);
+    setReps(r);
+    drafts.set(draftKey, { weight: w, reps: r, unit: weightUnit, sig: draftSig });
+  };
   // Série validée SOUS NOS YEUX (et non déjà faite à l'ouverture de la séance) :
   // seule celle-là rejoue la coche, le verrou et le roulement des chiffres.
   // État dérivé pendant le rendu plutôt que dans un effet : l'effet arriverait
@@ -85,22 +178,19 @@ export const SetRow: React.FC<SetRowProps> = ({
     setPrevCompleted(entry.completed);
     setJustValidated(entry.completed);
   }
-  // Ne déclenche onWeightStart qu'une fois par série active (reset dès
-  // qu'on quitte la série active, ex. après validation ou passage suivant).
-  const weightStartFiredRef = useRef(false);
-  // Pas d'incrément rapide (boutons − / +) : 2,5 kg est le plus petit
-  // saut courant en salle (1,25 kg par côté) ; 5 lbs est l'équivalent
-  // usuel côté lbs plutôt qu'une conversion exacte de 2,5 kg.
-  const weightStep = weightUnit === 'kg' ? 2.5 : 5;
+  // Pas d'incrément rapide (boutons − / +) : celui de la salle en kg ; 5 lbs est
+  // l'équivalent usuel côté lbs plutôt qu'une conversion exacte.
+  const weightStep = weightUnit === 'kg' ? (stepKg && stepKg > 0 ? stepKg : 2.5) : 5;
   const textWeightHint = defaultWeight && !numericWeightOnly(defaultWeight) && defaultWeight !== '—' ? defaultWeight : '';
 
   useEffect(() => {
     if (!entry.completed) {
-      setWeight(formatWeightForDisplay(numericWeightOnly(entry.weight) || numericWeightOnly(defaultWeight) || (lastTime && lastTime.completed && lastTime.reps !== '—' ? numericWeightOnly(lastTime.weight) : '') || '', weightUnit));
-      setReps(entry.reps || defaultReps());
+      const next = initialValues();
+      setWeight(next.weight);
+      setReps(next.reps);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry.completed, entry.weight, entry.reps, defaultWeight]);
+  }, [entry.completed, entry.weight, entry.reps, defaultWeight, previousEntry?.completed, previousEntry?.weight]);
 
   // Bascule kg/lbs déclenchée depuis ce champ (ou ailleurs, ex. Réglages) :
   // convertit le texte actuellement affiché (même une saisie pas encore
@@ -117,22 +207,18 @@ export const SetRow: React.FC<SetRowProps> = ({
 
   const handleToggleWeightUnit = () => setWeightUnit(weightUnit === 'kg' ? 'lbs' : 'kg');
 
+  const handleWeightChange = (value: string) => edit(cleanWeightInput(value), reps);
+  const handleRepsChange = (value: string) => edit(weight, cleanRepsInput(value));
+
+  // Recopie une charge connue (dernière fois, conseil) sans repasser par le clavier.
+  const applyValues = (kg: string, r: string) => edit(kg ? formatWeightForDisplay(kg, weightUnit) : '', r);
+  const lastFillRef = useRef(fill?.n);
   useEffect(() => {
-    if (!isCurrent) weightStartFiredRef.current = false;
-  }, [isCurrent]);
-
-  const maybeFireWeightStart = () => {
-    if (isCurrent && !weightStartFiredRef.current) {
-      weightStartFiredRef.current = true;
-      onWeightStart?.();
-    }
-  };
-
-  const handleWeightChange = (value: string) => {
-    const cleaned = cleanWeightInput(value);
-    setWeight(cleaned);
-    if (cleaned.trim() !== '') maybeFireWeightStart();
-  };
+    if (!fill || fill.n === lastFillRef.current) return;
+    lastFillRef.current = fill.n;
+    if (!entry.completed) applyValues(fill.weight, fill.reps || reps);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fill?.n]);
 
   // Boutons − / + à côté du champ poids : évite d'ouvrir le clavier pour un
   // ajustement de charge classique pendant une série (mains prises/moites).
@@ -141,13 +227,13 @@ export const SetRow: React.FC<SetRowProps> = ({
   const handleWeightStep = (delta: number) => {
     const current = parseFloat((weight || '0').replace(',', '.'));
     const base = isNaN(current) ? 0 : current;
-    const next = Math.max(0, Math.round((base + delta) * 10) / 10);
-    setWeight(Number.isInteger(next) ? String(next) : next.toFixed(1));
-    maybeFireWeightStart();
+    // Au centième en kg : arrondi au dixième, 61,25 + 2,5 donnait 63,8.
+    const f = weightUnit === 'kg' ? 100 : 10;
+    edit(String(Math.max(0, Math.round((base + delta) * f) / f)), reps);
   };
 
   const setIsValid = isValidSetInput(weight, reps, weightUnit);
-  const handleValidate = () => { if (!setIsValid) return; onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true }); };
+  const handleValidate = () => { if (!setIsValid) return; drafts.delete(draftKey); onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true }); };
 
   // ── Validation « mains libres » (secousse du téléphone) ────────────────
   // Le champ reps peut être vide : dans ce cas on prend le bas de la
@@ -171,6 +257,7 @@ export const SetRow: React.FC<SetRowProps> = ({
     const range = parseTargetRange(targetReps);
     const effectiveReps = reps || (range ? String(range[0]) : '');
     if (!isValidSetInput(weight, effectiveReps, weightUnit)) return;
+    drafts.delete(draftKey);
     onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps: effectiveReps, completed: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [validateSignal]);
@@ -191,17 +278,17 @@ export const SetRow: React.FC<SetRowProps> = ({
         platePerSide = solved.perSide;
         plateHint = {
           text: solved.perSide.length === 0
-            ? `Barre à vide (${formatKg(barKg)} kg)`
-            : `Par côté : ${describePlates(solved)}`,
+            ? `Barre à vide (${formatWithUnit(barKg, weightUnit)})`
+            : `Par côté${weightUnit === 'lbs' ? ' (disques en kg)' : ''} : ${describePlates(solved)}`,
           warn: false,
         };
       } else {
         const { below, above } = nearestAchievable(kg, barKg, gym.plates);
-        const options = [below, above].filter((v): v is number => v !== null).map((v) => `${formatKg(v)} kg`);
+        const options = [below, above].filter((v): v is number => v !== null).map((v) => formatWithUnit(v, weightUnit));
         plateHint = {
           text: options.length > 0
-            ? `${formatKg(kg)} kg impossible ici → ${options.join(' ou ')}`
-            : `${formatKg(kg)} kg impossible avec tes disques`,
+            ? `${formatWithUnit(kg, weightUnit)} impossible ici → ${options.join(' ou ')}`
+            : `${formatWithUnit(kg, weightUnit)} impossible avec tes disques (en kg)`,
           warn: true,
         };
       }
@@ -214,14 +301,20 @@ export const SetRow: React.FC<SetRowProps> = ({
   // la frappe — indépendant du "Nouveau record !" (bandeau + confettis)
   // qui, lui, se déclenche après validation dans SessionScreen.
   const currentWeightKg = parseFloat(parseWeightInputToKg(weight, weightUnit));
-  const isLivePR = isCurrent && !entry.completed && !!reps && !isNaN(currentWeightKg)
+  const isLivePR = isCurrent && !entry.completed && setIsValid && !isNaN(currentWeightKg)
     && typeof previousMaxWeight === 'number' && previousMaxWeight > 0 && currentWeightKg > previousMaxWeight;
 
   // Petit rappel "Dernière fois" affiché sous chaque série, quand on a
   // une donnée exploitable de la séance précédente pour cet exercice.
+  const unitSuffix = timed ? ` ${durationUnit(targetReps)}` : '';
+  const lastLoad = timed && !numericWeightOnly(lastTime?.weight)
+    ? ''
+    : formatLoad(lastTime?.weight, weightUnit) || emptyLoadLabel(load);
   const lastTimeHint = lastTime && lastTime.completed && lastTime.reps !== '—'
-    ? `Dernière fois : ${lastTime.weight ? formatWeightForDisplay(lastTime.weight, weightUnit) : 'PDC'} ${weightUnitLabel(weightUnit)} × ${lastTime.reps}`
+    ? `Dernière fois : ${lastLoad ? `${lastLoad} × ` : ''}${lastTime.reps}${unitSuffix}`
     : null;
+  const copyLast = () => { if (lastTime) applyValues(numericWeightOnly(lastTime.weight), lastTime.reps); };
+  const repsName = timed ? `Durée (${durationUnit(targetReps)})` : 'Reps';
 
   // Badge delta "en direct" vs la dernière fois (comparaison "ghost set") :
   // se met à jour pendant la saisie, avant même de valider la série.
@@ -239,7 +332,7 @@ export const SetRow: React.FC<SetRowProps> = ({
       const curReps = parseInt(reps);
       if (!isNaN(lastReps) && !isNaN(curReps) && curReps !== lastReps) {
         const diffReps = curReps - lastReps;
-        liveDeltaBadge = { text: `${diffReps > 0 ? '+' : '−'}${Math.abs(diffReps)} rep${Math.abs(diffReps) > 1 ? 's' : ''}`, positive: diffReps > 0 };
+        liveDeltaBadge = { text: `${diffReps > 0 ? '+' : '−'}${Math.abs(diffReps)}${timed ? unitSuffix : ` rep${Math.abs(diffReps) > 1 ? 's' : ''}`}`, positive: diffReps > 0 };
       }
     }
   }
@@ -250,13 +343,11 @@ export const SetRow: React.FC<SetRowProps> = ({
     const current = parseInt(reps);
     if (isNaN(current)) {
       const range = parseTargetRange(targetReps);
-      setReps(String(range ? range[0] : Math.max(0, delta)));
+      edit(weight, String(range ? range[0] : Math.max(0, delta)));
       return;
     }
-    setReps(String(Math.max(0, current + delta)));
+    edit(weight, String(Math.max(0, current + delta)));
   };
-
-  const weightDisplay = (w: string) => (w ? formatWeightForDisplay(w, weightUnit).replace('.', ',') : null);
 
   // ── Série sautée ──────────────────────────────────────────────────────
   if (entry.completed && entry.reps === '—') {
@@ -274,13 +365,13 @@ export const SetRow: React.FC<SetRowProps> = ({
   // ── Série validée ─────────────────────────────────────────────────────
   if (entry.completed) {
     const outOfRange = isRepOutOfRange(entry.reps, targetReps);
-    const w = weightDisplay(entry.weight);
+    const w = numericWeightOnly(entry.weight) ? formatWeightForDisplay(entry.weight, weightUnit).replace('.', ',') : null;
     return (
       <div className="sv2-setwrap">
         <div className={`sv2-set done${outOfRange ? ' warn' : ''}${justValidated ? ' fresh' : ''}`}>
           <span className={`n${justValidated ? ' check-pop' : ''}`}>{outOfRange ? '!' : <DrawnCheck draw={justValidated} />}</span>
           <span className="v">
-            {w ? <><RollNumber value={w} animate={justValidated} /> {weightUnitLabel(weightUnit)}</> : 'PDC'} × <b className={outOfRange ? 'amber-pulse' : undefined}><RollNumber value={entry.reps} animate={justValidated} delay={140} /></b>
+            {w ? <><RollNumber value={w} animate={justValidated} /> {weightUnitLabel(weightUnit)} × </> : entry.weight ? `${entry.weight} × ` : timed || load === 'none' ? null : `${emptyLoadLabel(load)} × `}<b className={outOfRange ? 'amber-pulse' : undefined}><RollNumber value={entry.reps} animate={justValidated} delay={140} /></b>{unitSuffix}
             {outOfRange && <span style={{ color: 'var(--h-warn)', fontSize: 12, fontWeight: 500 }}> · hors fourchette</span>}
           </span>
           {onEdit ? <button onClick={onEdit} className="sv2-edit" title="Modifier cette série">Modifier</button> : <span />}
@@ -297,7 +388,7 @@ export const SetRow: React.FC<SetRowProps> = ({
         <div className="sv2-set">
           <span className="n">{setNumber}</span>
           <span className="v">À faire</span>
-          <span className="t">{targetReps} reps</span>
+          <span className="t">{targetLabel(targetReps)}</span>
         </div>
         {/* Pendant le repos, la prochaine série n'est pas encore active : c'est
             pourtant LE moment où le conseil sert, tant qu'on peut encore aller
@@ -320,40 +411,46 @@ export const SetRow: React.FC<SetRowProps> = ({
       <div className="sv2-set now">
         <span className="n">{setNumber}</span>
         <span className="v">En cours</span>
-        <span className="t">{targetReps} reps</span>
+        <span className="t">{targetLabel(targetReps)}</span>
       </div>
       <div className="sv2-entry">
-        <div className="sv2-steppers">
-          <div className="sv2-stepper">
-            <span className="sv2-stepper-label">
-              <label htmlFor={`sv2-weight-${setNumber}`}>Poids</label>
-              <button type="button" onClick={handleToggleWeightUnit} className="sv2-unit" title="Changer l'unité">{weightUnitLabel(weightUnit)}</button>
-            </span>
-            <input id={`sv2-weight-${setNumber}`} type="text" inputMode="decimal" value={weight}
-              onChange={(e) => handleWeightChange(e.target.value)} placeholder={textWeightHint || '0'} onFocus={(e) => e.target.select()} />
-            <div className="sv2-stepper-btns">
-              <button type="button" onClick={() => handleWeightStep(-weightStep)} aria-label={`Moins ${weightStep} ${weightUnitLabel(weightUnit)}`}>−</button>
-              <button type="button" onClick={() => handleWeightStep(weightStep)} aria-label={`Plus ${weightStep} ${weightUnitLabel(weightUnit)}`}>+</button>
+        <div className="sv2-steppers" style={load === 'none' ? { gridTemplateColumns: '1fr' } : undefined}>
+          {load !== 'none' && (
+            <div className="sv2-stepper">
+              <span className="sv2-stepper-label">
+                <label htmlFor={`sv2-weight-${uid}`}>Poids</label>
+                <button type="button" onClick={handleToggleWeightUnit} className="sv2-unit" title="Changer l'unité">{weightUnitLabel(weightUnit)}</button>
+              </span>
+              <input id={`sv2-weight-${uid}`} type="text" inputMode="decimal" value={weight}
+                onChange={(e) => handleWeightChange(e.target.value)} placeholder={weightPlaceholder(textWeightHint, load)} onFocus={(e) => e.target.select()} />
+              {load === 'loaded' && !weight && <span className="sv2-stepper-target" style={{ whiteSpace: 'normal', textAlign: 'center' }}>Indique le poids utilisé</span>}
+              <div className="sv2-stepper-btns">
+                <button type="button" onClick={() => handleWeightStep(-weightStep)} aria-label={`Moins ${weightStep} ${weightUnitLabel(weightUnit)}`}>−</button>
+                <button type="button" onClick={() => handleWeightStep(weightStep)} aria-label={`Plus ${weightStep} ${weightUnitLabel(weightUnit)}`}>+</button>
+              </div>
             </div>
-          </div>
+          )}
           <div className="sv2-stepper">
-            <span className="sv2-stepper-label"><label htmlFor={`sv2-reps-${setNumber}`}>Reps</label></span>
-            <input id={`sv2-reps-${setNumber}`} type="text" inputMode="numeric" value={reps}
-              onChange={(e) => setReps(cleanRepsInput(e.target.value))} placeholder="–" onFocus={(e) => e.target.select()}
+            <span className="sv2-stepper-label"><label htmlFor={`sv2-reps-${uid}`}>{repsName}</label></span>
+            <input id={`sv2-reps-${uid}`} type="text" inputMode="numeric" value={reps}
+              onChange={(e) => handleRepsChange(e.target.value)} placeholder="–" onFocus={(e) => e.target.select()}
               onKeyDown={(e) => e.key === 'Enter' && handleValidate()} />
             <div className="sv2-stepper-btns">
-              <button type="button" onClick={() => handleRepsStep(-1)} aria-label="Une rep de moins">−</button>
-              <button type="button" onClick={() => handleRepsStep(1)} aria-label="Une rep de plus">+</button>
+              <button type="button" onClick={() => handleRepsStep(-1)} aria-label={timed ? 'Moins 1' : 'Une rep de moins'}>−</button>
+              <button type="button" onClick={() => handleRepsStep(1)} aria-label={timed ? 'Plus 1' : 'Une rep de plus'}>+</button>
             </div>
           </div>
         </div>
+        {textWeightHint && textWeightHint !== 'PDC' && (
+          <p style={{ fontSize: 12, color: 'var(--h-muted)', textAlign: 'center' }}>Prévu : {textWeightHint}</p>
+        )}
         <button
           className={'sv2-validate' + (isLivePR ? ' validate-btn-pr' : '')}
           onClick={handleValidate} disabled={!setIsValid}
           title={isLivePR ? 'Nouveau record en vue !' : undefined}
         >
           <IconCheck size={18} />
-          {isLivePR ? 'Valider · record en vue' : reps ? `Valider la série ${setNumber}` : 'Indique tes reps'}
+          {invalidSetReason(reps, setIsValid, timed) ?? (isLivePR ? 'Valider · record en vue' : `Valider la série ${setNumber}`)}
         </button>
         {coachHint && (
           <p style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.4, color: COACH_TONE_COLOR[coachHint.tone] }}>
@@ -368,7 +465,12 @@ export const SetRow: React.FC<SetRowProps> = ({
         {platePerSide && platePerSide.length > 0 && <PlatesViz key={platePerSide.map((p) => `${p.count}x${p.plate}`).join('+')} perSide={platePerSide} />}
         {(lastTimeHint || liveDeltaBadge) && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            {lastTimeHint && <p style={{ fontSize: 12, color: 'var(--h-muted)' }}>{lastTimeHint}</p>}
+            {lastTimeHint && (
+              <button type="button" onClick={copyLast} title="Recopier ces valeurs"
+                style={{ minHeight: 40, padding: 0, background: 'none', textAlign: 'left', fontSize: 12, color: 'var(--h-muted)', textDecoration: 'underline', textUnderlineOffset: 3 }}>
+                {lastTimeHint}
+              </button>
+            )}
             {liveDeltaBadge && (
               <span className="sv2-delta" style={{
                 color: liveDeltaBadge.positive ? 'var(--h-good)' : 'var(--h-warn)',

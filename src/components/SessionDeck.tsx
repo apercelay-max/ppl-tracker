@@ -39,6 +39,8 @@ export interface DeckCard {
 interface SessionDeckProps {
   cards: DeckCard[];
   currentIndex: number;
+  /** Un repos est en cours : la carte se cale dessus. */
+  resting: boolean;
   progress: ExerciseProgress;
   startTime: number;
   pausedAt: number | null;
@@ -126,7 +128,7 @@ const Chevron: React.FC<{ up?: boolean }> = ({ up }) => (
 );
 
 export const SessionDeck: React.FC<SessionDeckProps> = ({
-  cards, currentIndex, progress, startTime, pausedAt, renderCard,
+  cards, currentIndex, resting, progress, startTime, pausedAt, renderCard,
   onSwitch, onTogglePause, onStop, statsSheet, renderProgramme,
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -254,18 +256,20 @@ export const SessionDeck: React.FC<SessionDeckProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Carte plus haute que l'écran : à chaque série validée ou exercice changé, on
-  // la fait défiler jusqu'au bouton Valider pour qu'il reste sous le pouce.
+  // Carte plus haute que l'écran : à chaque série validée, repos ou exercice changé,
+  // on la fait défiler jusqu'au repos en cours, sinon jusqu'au bouton Valider.
   const doneSets = Object.values(progress).reduce((n, list) => n + list.filter((e) => e.completed).length, 0);
   useEffect(() => {
     const id = window.requestAnimationFrame(() => {
       const slot = rootRef.current?.querySelector<HTMLElement>('.deck-slot.is-center');
-      if (!slot || slot.dataset.scroll !== '1') return;
-      const btn = Array.from(slot.querySelectorAll('button')).find((b) => /valider/i.test(b.textContent ?? ''));
-      btn?.scrollIntoView({ block: 'nearest', behavior: reduceMotion() ? 'auto' : 'smooth' });
+      // Mesuré ici : data-scroll n'est mis à jour qu'après cette image.
+      if (!slot || slot.scrollHeight <= slot.clientHeight + 1) return;
+      const rest = slot.querySelector<HTMLElement>('.sv2-rest') ?? slot.querySelector<HTMLElement>('.rest-bar-btn')?.closest<HTMLElement>('.fade-in');
+      const target = rest ?? Array.from(slot.querySelectorAll('button')).find((b) => /valider/i.test(b.textContent ?? ''));
+      target?.scrollIntoView({ block: 'nearest', behavior: reduceMotion() ? 'auto' : 'smooth' });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [currentIndex, doneSets]);
+  }, [currentIndex, doneSets, resting]);
 
   useEffect(() => {
     if (!sheet && !drawerOpen) return;

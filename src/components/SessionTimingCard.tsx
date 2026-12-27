@@ -36,8 +36,11 @@ export const SessionTimingCard: React.FC<Props> = ({ workout, session }) => {
   const shortenSession = useWorkoutStore((s) => s.shortenSession);
   const timing = useSessionTiming(workout, session, customRestSeconds);
 
-  const isBehind = timing.deltaSeconds > AHEAD_BEHIND_THRESHOLD_SECONDS;
-  const isAhead = timing.deltaSeconds < -AHEAD_BEHIND_THRESHOLD_SECONDS;
+  // Avant 3 séries, l'écart ne veut rien dire (« en avance de 9 min » au démarrage).
+  const enough = Object.values(session.exerciseProgress).flat().filter((s) => s.completed).length >= 3;
+  const isBehind = enough && timing.deltaSeconds > AHEAD_BEHIND_THRESHOLD_SECONDS;
+  const isAhead = enough && timing.deltaSeconds < -AHEAD_BEHIND_THRESHOLD_SECONDS;
+  // Raccourcir reste proposé si on a pris du retard dès le début.
   const showShorten = timing.deltaSeconds > SHORTEN_THRESHOLD_SECONDS && timing.hasDroppableExercises;
 
   const handleShorten = () => {

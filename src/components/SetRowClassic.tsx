@@ -6,9 +6,10 @@ import { RollNumber } from './RollNumber';
 import { DrawnCheck } from './DrawnCheck';
 import { SetEntry } from '../data/types';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
-import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput } from '../utils/weight';
-import { solvePlates, nearestAchievable, describePlates, formatKg } from '../utils/plates';
+import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput, isTimedTarget, formatWithUnit } from '../utils/weight';
+import { solvePlates, nearestAchievable, describePlates } from '../utils/plates';
 import type { CoachTip } from '../utils/coach';
+import { drafts, durationUnit, targetLabel, emptyLoadLabel, type LoadKind, formatLoad, invalidSetReason, weightPlaceholder } from './SetRow';
 
 interface SetRowProps {
   setNumber: number;
@@ -23,10 +24,14 @@ interface SetRowProps {
   // confondues (avant la séance en cours) — sert à animer le bouton
   // valider quand la saisie en cours dépasserait ce record.
   previousMaxWeight?: number;
-  // Appelé la 1ère fois que l'utilisateur modifie le poids de la série
-  // active, pour démarrer le repos dès la saisie plutôt que d'attendre
-  // la validation (✓) — voir SessionScreen.handleWeightEntered.
-  onWeightStart?: () => void;
+  // Série précédente de la séance : sert à garder « poids du corps » d'une série à l'autre.
+  previousEntry?: SetEntry;
+  // Clé du brouillon (séance, exercice, série) : voir `drafts`.
+  draftKey: string;
+  // Plus petit saut de charge de la salle, en kg (boutons − / +).
+  stepKg?: number;
+  // Charge à recopier, demandée par la carte (conseil « Utiliser… ») ; `n` change à chaque tap.
+  fill?: { weight: string; reps: string; n: number };
   // Poids de la barre (kg) quand l'exercice se charge sur une barre : active
   // l'aide au chargement des disques sous la série en cours.
   barKg?: number | null;
@@ -37,6 +42,8 @@ interface SetRowProps {
   // sur la série en cours — c'est le retour qu'on veut lire juste après avoir
   // reposé la barre. Calculé par ExerciseCard, voir utils/coach.ts.
   coachHint?: CoachTip | null;
+  // Ce que vaut une charge vide sur cet exercice (voir loadKind).
+  load?: LoadKind;
 }
 
 const parseTargetRange = (targetReps: string): [number, number] | null => {
@@ -60,12 +67,13 @@ const numericWeightOnly = (w: string | undefined | null): string =>
   w && !isNaN(parseFloat(w.replace(',', '.'))) ? w : '';
 
 export const SetRowClassic: React.FC<SetRowProps> = ({
-  setNumber, targetReps, defaultWeight, entry, isCurrent, onComplete, onEdit, lastTime, previousMaxWeight, onWeightStart,
-  barKg, validateSignal, coachHint,
+  setNumber, targetReps, defaultWeight, entry, isCurrent, onComplete, onEdit, lastTime, previousMaxWeight,
+  previousEntry, draftKey, stepKg, fill,
+  barKg, validateSignal, coachHint, load = 'bodyweight',
 }) => {
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const setWeightUnit = useWorkoutStore((s) => s.setWeightUnit);
-  const [weight, setWeight] = useState(formatWeightForDisplay(numericWeightOnly(entry.weight) || numericWeightOnly(defaultWeight) || (lastTime && lastTime.completed && lastTime.reps !== '—' ? numericWeightOnly(lastTime.weight) : '') || '', weightUnit));
+  const timed = isTimedTarget(targetReps);
   // Reps pré-remplies (série pas encore validée, rien saisi) : celles de la
   // dernière fois, sinon le bas de la fourchette cible. Modifiable, et le
   // select() au focus permet de retaper directement par-dessus.
@@ -74,7 +82,33 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     const range = parseTargetRange(targetReps);
     return range ? String(range[0]) : '';
   };
-  const [reps, setReps] = useState(entry.reps || defaultReps());
+  const defaultWeightKg = () => {
+    const own = numericWeightOnly(entry.weight);
+    // Série d'avant faite au poids du corps : ne pas faire revenir la charge du programme.
+    if (!own && previousEntry?.completed && previousEntry.reps !== '—' && previousEntry.weight === '') return '';
+    // Cible en durée : la « charge » du programme est parfois la durée elle-même.
+    if (timed) return own !== defaultWeight ? own : '';
+    return own || numericWeightOnly(defaultWeight)
+      || (lastTime && lastTime.completed && lastTime.reps !== '—' ? numericWeightOnly(lastTime.weight) : '');
+  };
+  // Le brouillon est ignoré si la série a changé entre-temps (poids reporté, programme).
+  const draftSig = `${entry.weight}|${entry.reps}|${defaultWeight}`;
+  const initialValues = () => {
+    const d = drafts.get(draftKey);
+    if (d && d.sig === draftSig && !entry.completed) {
+      const w = d.unit === weightUnit || d.weight === '' ? d.weight : formatWeightForDisplay(parseWeightInputToKg(d.weight, d.unit), weightUnit);
+      return { weight: w, reps: d.reps };
+    }
+    return { weight: formatWeightForDisplay(defaultWeightKg(), weightUnit), reps: entry.reps || defaultReps() };
+  };
+  const [weight, setWeight] = useState(() => initialValues().weight);
+  const [reps, setReps] = useState(() => initialValues().reps);
+  // Toute saisie de l'utilisateur passe par ici pour être gardée en brouillon.
+  const edit = (w: string, r: string) => {
+    setWeight(w);
+    setReps(r);
+    drafts.set(draftKey, { weight: w, reps: r, unit: weightUnit, sig: draftSig });
+  };
   // Série validée SOUS NOS YEUX : seule celle-là rejoue coche, verrou et chiffres
   // (voir SetRow.tsx : état dérivé pendant le rendu, pour que le premier
   // affichage de la ligne validée porte déjà l'animation).
@@ -84,22 +118,19 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     setPrevCompleted(entry.completed);
     setJustValidated(entry.completed);
   }
-  // Ne déclenche onWeightStart qu'une fois par série active (reset dès
-  // qu'on quitte la série active, ex. après validation ou passage suivant).
-  const weightStartFiredRef = useRef(false);
-  // Pas d'incrément rapide (boutons − / +) : 2,5 kg est le plus petit
-  // saut courant en salle (1,25 kg par côté) ; 5 lbs est l'équivalent
-  // usuel côté lbs plutôt qu'une conversion exacte de 2,5 kg.
-  const weightStep = weightUnit === 'kg' ? 2.5 : 5;
+  // Pas d'incrément rapide (boutons − / +) : celui de la salle en kg ; 5 lbs est
+  // l'équivalent usuel côté lbs plutôt qu'une conversion exacte.
+  const weightStep = weightUnit === 'kg' ? (stepKg && stepKg > 0 ? stepKg : 2.5) : 5;
   const textWeightHint = defaultWeight && !numericWeightOnly(defaultWeight) && defaultWeight !== '—' ? defaultWeight : '';
 
   useEffect(() => {
     if (!entry.completed) {
-      setWeight(formatWeightForDisplay(numericWeightOnly(entry.weight) || numericWeightOnly(defaultWeight) || (lastTime && lastTime.completed && lastTime.reps !== '—' ? numericWeightOnly(lastTime.weight) : '') || '', weightUnit));
-      setReps(entry.reps || defaultReps());
+      const next = initialValues();
+      setWeight(next.weight);
+      setReps(next.reps);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry.completed, entry.weight, entry.reps, defaultWeight]);
+  }, [entry.completed, entry.weight, entry.reps, defaultWeight, previousEntry?.completed, previousEntry?.weight]);
 
   // Bascule kg/lbs déclenchée depuis ce champ (ou ailleurs, ex. Réglages) :
   // convertit le texte actuellement affiché (même une saisie pas encore
@@ -116,22 +147,18 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
 
   const handleToggleWeightUnit = () => setWeightUnit(weightUnit === 'kg' ? 'lbs' : 'kg');
 
+  const handleWeightChange = (value: string) => edit(cleanWeightInput(value), reps);
+  const handleRepsChange = (value: string) => edit(weight, cleanRepsInput(value));
+
+  // Recopie une charge connue (dernière fois, conseil) sans repasser par le clavier.
+  const applyValues = (kg: string, r: string) => edit(kg ? formatWeightForDisplay(kg, weightUnit) : '', r);
+  const lastFillRef = useRef(fill?.n);
   useEffect(() => {
-    if (!isCurrent) weightStartFiredRef.current = false;
-  }, [isCurrent]);
-
-  const maybeFireWeightStart = () => {
-    if (isCurrent && !weightStartFiredRef.current) {
-      weightStartFiredRef.current = true;
-      onWeightStart?.();
-    }
-  };
-
-  const handleWeightChange = (value: string) => {
-    const cleaned = cleanWeightInput(value);
-    setWeight(cleaned);
-    if (cleaned.trim() !== '') maybeFireWeightStart();
-  };
+    if (!fill || fill.n === lastFillRef.current) return;
+    lastFillRef.current = fill.n;
+    if (!entry.completed) applyValues(fill.weight, fill.reps || reps);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fill?.n]);
 
   // Boutons − / + à côté du champ poids : évite d'ouvrir le clavier pour un
   // ajustement de charge classique pendant une série (mains prises/moites).
@@ -140,13 +167,13 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
   const handleWeightStep = (delta: number) => {
     const current = parseFloat((weight || '0').replace(',', '.'));
     const base = isNaN(current) ? 0 : current;
-    const next = Math.max(0, Math.round((base + delta) * 10) / 10);
-    setWeight(Number.isInteger(next) ? String(next) : next.toFixed(1));
-    maybeFireWeightStart();
+    // Au centième en kg : arrondi au dixième, 61,25 + 2,5 donnait 63,8.
+    const f = weightUnit === 'kg' ? 100 : 10;
+    edit(String(Math.max(0, Math.round((base + delta) * f) / f)), reps);
   };
 
   const setIsValid = isValidSetInput(weight, reps, weightUnit);
-  const handleValidate = () => { if (!setIsValid) return; onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true }); };
+  const handleValidate = () => { if (!setIsValid) return; drafts.delete(draftKey); onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true }); };
 
   // ── Validation « mains libres » (secousse du téléphone) ────────────────
   // Le champ reps peut être vide : dans ce cas on prend le bas de la
@@ -170,6 +197,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     const range = parseTargetRange(targetReps);
     const effectiveReps = reps || (range ? String(range[0]) : '');
     if (!isValidSetInput(weight, effectiveReps, weightUnit)) return;
+    drafts.delete(draftKey);
     onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps: effectiveReps, completed: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [validateSignal]);
@@ -187,17 +215,17 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
       if (solved && solved.exact) {
         plateHint = {
           text: solved.perSide.length === 0
-            ? `Barre à vide (${formatKg(barKg)} kg)`
-            : `Par côté : ${describePlates(solved)}`,
+            ? `Barre à vide (${formatWithUnit(barKg, weightUnit)})`
+            : `Par côté${weightUnit === 'lbs' ? ' (disques en kg)' : ''} : ${describePlates(solved)}`,
           warn: false,
         };
       } else {
         const { below, above } = nearestAchievable(kg, barKg, gym.plates);
-        const options = [below, above].filter((v): v is number => v !== null).map((v) => `${formatKg(v)} kg`);
+        const options = [below, above].filter((v): v is number => v !== null).map((v) => formatWithUnit(v, weightUnit));
         plateHint = {
           text: options.length > 0
-            ? `${formatKg(kg)} kg impossible ici → ${options.join(' ou ')}`
-            : `${formatKg(kg)} kg impossible avec tes disques`,
+            ? `${formatWithUnit(kg, weightUnit)} impossible ici → ${options.join(' ou ')}`
+            : `${formatWithUnit(kg, weightUnit)} impossible avec tes disques (en kg)`,
           warn: true,
         };
       }
@@ -210,14 +238,20 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
   // la frappe — indépendant du "Nouveau record !" (bandeau + confettis)
   // qui, lui, se déclenche après validation dans SessionScreen.
   const currentWeightKg = parseFloat(parseWeightInputToKg(weight, weightUnit));
-  const isLivePR = isCurrent && !entry.completed && !!reps && !isNaN(currentWeightKg)
+  const isLivePR = isCurrent && !entry.completed && setIsValid && !isNaN(currentWeightKg)
     && typeof previousMaxWeight === 'number' && previousMaxWeight > 0 && currentWeightKg > previousMaxWeight;
 
   // Petit rappel "Dernière fois" affiché sous chaque série, quand on a
   // une donnée exploitable de la séance précédente pour cet exercice.
+  const unitSuffix = timed ? ` ${durationUnit(targetReps)}` : '';
+  const lastLoad = timed && !numericWeightOnly(lastTime?.weight)
+    ? ''
+    : formatLoad(lastTime?.weight, weightUnit) || emptyLoadLabel(load);
   const lastTimeHint = lastTime && lastTime.completed && lastTime.reps !== '—'
-    ? `Dernière fois : ${lastTime.weight ? formatWeightForDisplay(lastTime.weight, weightUnit) : 'PDC'} ${weightUnitLabel(weightUnit)} × ${lastTime.reps}`
+    ? `Dernière fois : ${lastLoad ? `${lastLoad} × ` : ''}${lastTime.reps}${unitSuffix}`
     : null;
+  const copyLast = () => { if (lastTime) applyValues(numericWeightOnly(lastTime.weight), lastTime.reps); };
+  const repsName = timed ? `Durée (${durationUnit(targetReps)})` : 'Reps';
 
   // Badge delta "en direct" vs la dernière fois (comparaison "ghost set") :
   // se met à jour pendant la saisie, avant même de valider la série.
@@ -235,7 +269,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
       const curReps = parseInt(reps);
       if (!isNaN(lastReps) && !isNaN(curReps) && curReps !== lastReps) {
         const diffReps = curReps - lastReps;
-        liveDeltaBadge = { text: `${diffReps > 0 ? '+' : '−'}${Math.abs(diffReps)} rep${Math.abs(diffReps) > 1 ? 's' : ''}`, positive: diffReps > 0 };
+        liveDeltaBadge = { text: `${diffReps > 0 ? '+' : '−'}${Math.abs(diffReps)}${timed ? unitSuffix : ` rep${Math.abs(diffReps) > 1 ? 's' : ''}`}`, positive: diffReps > 0 };
       }
     }
   }
@@ -244,13 +278,13 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
   if (entry.completed && entry.reps === '—') {
     return (
       <div style={rowWrap}>
-        <div style={{ ...rowDone, opacity: 0.45 }}>
+        <div style={rowDone}>
           <div style={doneNumBadge}>
             <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>S</span>
-            <span style={{ color: 'var(--text-dim)', fontSize: 13, fontWeight: 800 }}>{setNumber}</span>
+            <span style={{ color: 'var(--text-muted)', fontSize: 13, fontWeight: 800 }}>{setNumber}</span>
           </div>
-          <span style={{ flex: 1, color: 'var(--text-dim)', fontSize: 13, fontStyle: 'italic' }}>passée</span>
-          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier">✎</button>}
+          <span style={{ flex: 1, color: 'var(--text-muted)', fontSize: 13, fontStyle: 'italic' }}>passée</span>
+          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier" aria-label={`Modifier la série ${setNumber}`}>✎</button>}
         </div>
         {lastTimeHint && <p style={lastTimeText}>{lastTimeHint}</p>}
       </div>
@@ -267,17 +301,19 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
             <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>S</span>
             <span style={{ color: outOfRange ? '#f5a623' : '#4CAF50', fontSize: 13, fontWeight: 800 }}>{setNumber}</span>
           </div>
-          <div style={donePillWeight}>
-            <span style={{ color: 'var(--text-muted)', fontSize: 9, letterSpacing: 0.5 }}>{weightUnitLabel(weightUnit).toUpperCase()}</span>
-            <span style={{ color: 'var(--text-secondary)', fontWeight: 700, fontSize: 15 }}>{entry.weight ? <RollNumber value={formatWeightForDisplay(entry.weight, weightUnit)} animate={justValidated} /> : '—'}</span>
-          </div>
+          {(load !== 'none' || entry.weight) && (
+            <div style={donePillWeight}>
+              <span style={{ color: 'var(--text-secondary)', fontSize: 9, letterSpacing: 0.5 }}>{weightUnitLabel(weightUnit).toUpperCase()}</span>
+              <span style={{ color: 'var(--text-secondary)', fontWeight: 700, fontSize: entry.weight ? 15 : 11 }}>{entry.weight ? <RollNumber value={formatWeightForDisplay(entry.weight, weightUnit).replace('.', ',')} animate={justValidated} /> : emptyLoadLabel(load) || '—'}</span>
+            </div>
+          )}
           <div style={{
             ...donePillReps,
             borderColor: outOfRange ? 'rgba(245,166,35,0.3)' : 'rgba(76,175,80,0.2)',
             background: outOfRange ? 'rgba(245,166,35,0.08)' : 'rgba(76,175,80,0.06)',
           }}>
-            <span style={{ color: outOfRange ? '#a06a00' : '#3a7a3a', fontSize: 9, letterSpacing: 0.5 }}>REPS</span>
-            <span className={outOfRange ? 'amber-pulse' : ''} style={{ color: outOfRange ? '#f5a623' : '#4CAF50', fontWeight: 700, fontSize: 15 }}>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 9, letterSpacing: 0.5 }}>{timed ? repsName.toUpperCase() : 'REPS'}</span>
+            <span className={outOfRange ? 'amber-pulse' : ''} style={{ color: outOfRange ? 'var(--classic-warn)' : 'var(--classic-good)', fontWeight: 700, fontSize: 15 }}>
               <RollNumber value={entry.reps} animate={justValidated} delay={140} />
               {outOfRange && <span style={{ fontSize: 9, marginLeft: 2, verticalAlign: 'super' }}>⚠</span>}
             </span>
@@ -285,7 +321,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
           <span className={justValidated ? 'check-pop' : undefined} style={{ color: outOfRange ? '#f5a623' : '#4CAF50', fontSize: 13, width: 20, textAlign: 'center', flexShrink: 0, fontWeight: 700 }}>
             {outOfRange ? '!' : <DrawnCheck draw={justValidated} />}
           </span>
-          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier cette série">✎</button>}
+          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier cette série" aria-label={`Modifier la série ${setNumber}`}>✎</button>}
         </div>
         {lastTimeHint && <p style={lastTimeText}>{lastTimeHint}</p>}
       </div>
@@ -297,8 +333,8 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     return (
       <div style={rowWrap}>
         <div style={rowPending}>
-          <span style={{ color: 'var(--text-micro)', fontSize: 12, fontWeight: 700, width: 22, textAlign: 'center', flexShrink: 0 }}>{setNumber}</span>
-          <span style={{ color: 'var(--text-micro)', fontSize: 13 }}>{targetReps} reps</span>
+          <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 700, width: 22, textAlign: 'center', flexShrink: 0 }}>{setNumber}</span>
+          <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{targetLabel(targetReps)}</span>
         </div>
         {/* Pendant le repos, la prochaine série n'est pas encore active : c'est
             pourtant LE moment où le conseil sert, tant qu'on peut encore aller
@@ -316,48 +352,71 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
   // ── Série active ─────────────────────────────────────────────────────
   return (
     <div style={{ ...rowWrap, marginBottom: 2 }}>
+      {/* Deux rangées : sur une seule, la charge saisie devenait illisible sur téléphone. */}
       <div style={rowActive}>
-        <div style={activeNumBadge}>
-          <span style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 800 }}>{setNumber}</span>
+        <div style={activeLine}>
+          <div style={activeNumBadge}>
+            <span style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 800 }}>{setNumber}</span>
+          </div>
+          {load !== 'none' && (
+            <>
+              <button type="button" onClick={() => handleWeightStep(-weightStep)} style={weightStepBtn}
+                aria-label={`Diminuer le poids de ${weightStep} ${weightUnitLabel(weightUnit)}`}>−</button>
+              <div className="input-field" style={{ ...inputWrapper, minWidth: 64, padding: '8px 4px' }}>
+                <input style={{ ...inputField, textAlign: 'center' }} type="text" inputMode="decimal" value={weight}
+                  aria-label={`Poids en ${weightUnitLabel(weightUnit)}, série ${setNumber}`}
+                  onChange={(e) => handleWeightChange(e.target.value)} placeholder={weightPlaceholder(textWeightHint, load)} onFocus={(e) => e.target.select()} />
+              </div>
+              <button type="button" onClick={() => handleWeightStep(weightStep)} style={weightStepBtn}
+                aria-label={`Augmenter le poids de ${weightStep} ${weightUnitLabel(weightUnit)}`}>+</button>
+              <button type="button" onClick={handleToggleWeightUnit} style={inputUnitBtn} title="Changer l'unité" aria-label="Changer l'unité">{weightUnitLabel(weightUnit)}</button>
+            </>
+          )}
         </div>
-        <button type="button" onClick={() => handleWeightStep(-weightStep)} style={weightStepBtn}
-          title={`− ${weightStep} ${weightUnitLabel(weightUnit)}`}>−</button>
-        <div className="input-field" style={inputWrapper}>
-          <input style={inputField} type="text" inputMode="decimal" value={weight}
-            onChange={(e) => handleWeightChange(e.target.value)} placeholder={textWeightHint || weightUnitLabel(weightUnit)} onFocus={(e) => e.target.select()} />
-          <button type="button" onClick={handleToggleWeightUnit} style={inputUnitBtn} title="Changer l'unité">{weightUnitLabel(weightUnit)}</button>
+        {load === 'loaded' && !weight && <p style={{ color: 'var(--text-secondary)', fontSize: 11, textAlign: 'center', margin: '-2px 0 0' }}>Indique le poids utilisé</p>}
+        <div style={activeLine}>
+          <div className="input-field" style={inputWrapper}>
+            <input style={inputField} type="text" inputMode="numeric" value={reps} aria-label={`${timed ? repsName : 'Répétitions'}, série ${setNumber}`}
+              onChange={(e) => handleRepsChange(e.target.value)} placeholder={repsName} onFocus={(e) => e.target.select()}
+              onKeyDown={(e) => e.key === 'Enter' && handleValidate()} />
+            <span style={inputUnit}>{targetLabel(targetReps)}</span>
+          </div>
+          <button className={'validate-btn' + (isLivePR ? ' validate-btn-pr' : '')} style={{
+            ...validateBtn,
+            background: isLivePR
+              ? 'linear-gradient(120deg, #ffb21d, #ff7a1d, #ffd93d, #ff9d1d)'
+              : setIsValid ? 'linear-gradient(135deg, var(--brand-1), var(--brand-2))' : 'var(--bg-elevated)',
+            backgroundSize: isLivePR ? '300% 300%' : undefined,
+            cursor: setIsValid ? 'pointer' : 'not-allowed',
+            boxShadow: isLivePR ? undefined : (setIsValid ? '0 4px 14px rgba(var(--brand-1-rgb),0.35)' : 'none'),
+          }} onClick={handleValidate} disabled={!setIsValid} aria-label={`Valider la série ${setNumber}${isLivePR ? ', record en vue' : ''}`}
+            title={isLivePR ? 'Nouveau record en vue !' : undefined}><IconCheck size={14} /></button>
         </div>
-        <button type="button" onClick={() => handleWeightStep(weightStep)} style={weightStepBtn}
-          title={`+ ${weightStep} ${weightUnitLabel(weightUnit)}`}>+</button>
-        <div className="input-field" style={inputWrapper}>
-          <input style={inputField} type="text" inputMode="numeric" value={reps}
-            onChange={(e) => setReps(cleanRepsInput(e.target.value))} placeholder="Reps" onFocus={(e) => e.target.select()}
-            onKeyDown={(e) => e.key === 'Enter' && handleValidate()} />
-          <span style={inputUnit}>{targetReps}</span>
-        </div>
-        <button className={'validate-btn' + (isLivePR ? ' validate-btn-pr' : '')} style={{
-          ...validateBtn,
-          background: isLivePR
-            ? 'linear-gradient(120deg, #ffb21d, #ff7a1d, #ffd93d, #ff9d1d)'
-            : reps ? 'linear-gradient(135deg, var(--brand-1), var(--brand-2))' : 'var(--bg-elevated)',
-          backgroundSize: isLivePR ? '300% 300%' : undefined,
-          cursor: reps ? 'pointer' : 'not-allowed',
-          boxShadow: isLivePR ? undefined : (reps ? '0 4px 14px rgba(var(--brand-1-rgb),0.35)' : 'none'),
-        }} onClick={handleValidate} disabled={!setIsValid} title={isLivePR ? 'Nouveau record en vue !' : undefined}><IconCheck size={14} /></button>
       </div>
+      {textWeightHint && textWeightHint !== 'PDC' && load !== 'none' && (
+        <p style={{ color: 'var(--text-secondary)', fontSize: 12, marginLeft: 8, marginTop: 5 }}>Prévu : {textWeightHint}</p>
+      )}
+      {!setIsValid && (
+        <p role="status" style={{ color: 'var(--classic-warn)', fontSize: 12, fontWeight: 600, marginLeft: 8, marginTop: 5 }}>{invalidSetReason(reps, setIsValid, timed)}</p>
+      )}
       {coachHint && (
         <p style={{ ...coachHintText, color: COACH_TONE_COLOR[coachHint.tone] }}>
           <span style={{ fontWeight: 800, marginRight: 4 }}>{COACH_TONE_MARK[coachHint.tone]}</span>{coachHint.text}
         </p>
       )}
       {plateHint && (
-        <p style={{ ...plateHintText, color: plateHint.warn ? '#f5a623' : 'var(--text-dim)' }}>
+        <p style={{ ...plateHintText, color: plateHint.warn ? 'var(--classic-warn)' : 'var(--text-muted)' }}>
           {plateHint.warn ? '⚠ ' : '⚖ '}{plateHint.text}
         </p>
       )}
       {(lastTimeHint || liveDeltaBadge) && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginLeft: 8, marginTop: 4 }}>
-          {lastTimeHint && <p style={{ ...lastTimeText, margin: 0 }}>{lastTimeHint}</p>}
+          {lastTimeHint && (
+            <button type="button" onClick={copyLast} title="Recopier ces valeurs"
+              style={{ ...lastTimeText, margin: 0, minHeight: 40, padding: 0, background: 'none', textAlign: 'left', fontSize: 11, textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' }}>
+              {lastTimeHint}
+            </button>
+          )}
           {liveDeltaBadge && (
             <span style={{
               fontSize: 10, fontWeight: 800, borderRadius: 6, padding: '2px 6px', flexShrink: 0,
@@ -373,13 +432,13 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
 };
 
 const rowWrap: React.CSSProperties = { borderBottom: '1px solid var(--border-subtle)', paddingBottom: 4, marginBottom: 2 };
-const lastTimeText: React.CSSProperties = { color: 'var(--text-micro)', fontSize: 10, marginTop: 2, marginBottom: 2 };
+const lastTimeText: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 11, marginTop: 2, marginBottom: 2 };
 const plateHintText: React.CSSProperties = { fontSize: 11, fontWeight: 600, marginLeft: 8, marginTop: 5 };
 // Conseil du coach : même gabarit que l'aide au chargement, en un peu plus
 // lisible — c'est une phrase, pas un relevé de disques.
 const coachHintText: React.CSSProperties = { fontSize: 11.5, fontWeight: 600, marginLeft: 8, marginTop: 6, lineHeight: '16px' };
 const COACH_TONE_COLOR: Record<CoachTip['tone'], string> = {
-  up: '#4CAF50', good: '#4CAF50', down: '#f5a623', warn: '#f5a623', hold: 'var(--text-dim)',
+  up: 'var(--classic-good)', good: 'var(--classic-good)', down: 'var(--classic-warn)', warn: 'var(--classic-warn)', hold: 'var(--text-muted)',
 };
 const COACH_TONE_MARK: Record<CoachTip['tone'], string> = {
   up: '↑', good: '✓', down: '↓', warn: '⚠', hold: '→',
@@ -391,14 +450,13 @@ const donePillReps: React.CSSProperties = { flex: 1, borderRadius: 10, padding: 
 const editBtn: React.CSSProperties = { width: 40, height: 40, borderRadius: 10, flexShrink: 0, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-dim)', fontSize: 19, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' };
 const rowPending: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '7px 6px 2px' };
 const activeNumBadge: React.CSSProperties = { width: 28, height: 28, borderRadius: 8, background: 'rgba(var(--brand-1-rgb),0.12)', border: '1px solid rgba(var(--brand-1-rgb),0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 };
-const rowActive: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, padding: '10px 8px', background: 'var(--bg-red-tint)', borderRadius: 12, border: '1px solid #3a1818' };
-const inputWrapper: React.CSSProperties = { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', background: 'var(--bg-red-input)', borderRadius: 10, padding: '8px 10px', border: '1px solid rgba(var(--brand-1-rgb),0.2)', transition: 'border-color 0.15s, box-shadow 0.15s', overflow: 'hidden' };
+const activeLine: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6 };
+const rowActive: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 8px', background: 'var(--bg-red-tint)', borderRadius: 12, border: '1px solid #3a1818' };
+const inputWrapper: React.CSSProperties = { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', background: 'var(--bg-red-input)', borderRadius: 10, padding: '8px 8px', border: '1px solid rgba(var(--brand-1-rgb),0.2)', transition: 'border-color 0.15s, box-shadow 0.15s', overflow: 'hidden' };
 const inputField: React.CSSProperties = { flex: 1, background: 'none', color: 'var(--text-primary)', fontSize: 16, fontWeight: 600, width: 0 };
-const inputUnit: React.CSSProperties = { color: 'rgba(var(--brand-1-rgb),0.5)', fontSize: 11, marginLeft: 4, flexShrink: 0, display: 'inline-block', maxWidth: 64, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
-const inputUnitBtn: React.CSSProperties = { color: 'rgba(var(--brand-1-rgb),0.85)', fontSize: 10, fontWeight: 800, letterSpacing: 0.4, marginLeft: 4, flexShrink: 0, background: 'rgba(var(--brand-1-rgb),0.14)', border: '1px solid rgba(var(--brand-1-rgb),0.35)', borderRadius: 6, padding: '4px 7px', textTransform: 'uppercase' };
-// Boutons − / + rapides pour le poids : zone d'action groupée avec le
-// bouton valider côté droit de la carte (Léo tient son téléphone de la
-// main droite pendant une série).
-const weightStepBtn: React.CSSProperties = { width: 22, height: 22, borderRadius: 7, flexShrink: 0, background: 'rgba(var(--brand-1-rgb),0.14)', border: '1px solid rgba(var(--brand-1-rgb),0.32)', color: 'var(--brand-1)', fontSize: 14, fontWeight: 800, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 };
+const inputUnit: React.CSSProperties = { color: 'var(--text-muted)', fontSize: 11, marginLeft: 4, flexShrink: 0, display: 'inline-block', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+const inputUnitBtn: React.CSSProperties = { color: 'rgba(var(--brand-1-rgb),0.85)', fontSize: 10, fontWeight: 800, letterSpacing: 0.4, flexShrink: 0, minWidth: 38, minHeight: 40, background: 'rgba(var(--brand-1-rgb),0.14)', border: '1px solid rgba(var(--brand-1-rgb),0.35)', borderRadius: 6, padding: '4px 7px', textTransform: 'uppercase' };
+// Boutons − / + rapides pour le poids, assez grands pour le pouce en pleine série.
+const weightStepBtn: React.CSSProperties = { width: 40, height: 40, borderRadius: 10, flexShrink: 0, background: 'rgba(var(--brand-1-rgb),0.14)', border: '1px solid rgba(var(--brand-1-rgb),0.32)', color: 'var(--brand-1)', fontSize: 20, fontWeight: 800, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 };
 // Agrandi (42→44) pour une cible tactile plus fiable à une main en fin de série.
 const validateBtn: React.CSSProperties = { width: 44, height: 44, borderRadius: 12, color: '#fff', fontSize: 17, fontWeight: 800, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.2s, box-shadow 0.2s, transform 0.1s' };

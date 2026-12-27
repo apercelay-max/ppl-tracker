@@ -10,6 +10,7 @@ import { WorkoutSession, WorkoutDay, HistoryEntry } from '../data/types';
 import { SessionTimingCard } from './SessionTimingCard';
 import { FlipClock } from './FlipClock';
 import { TonnageBar } from './TonnageBar';
+import { useSessionCalories } from './StatsPanel';
 
 interface SessionStatsBigProps {
   session: WorkoutSession;
@@ -22,26 +23,16 @@ interface SessionStatsBigProps {
   history: HistoryEntry[];
 }
 
-// Estimation calories : meme formule que StatsPanel.tsx (barre compacte
-// affichee pendant l'onglet Exercice) - dupliquee ici volontairement (pure,
-// 2 lignes) pour eviter de coupler ce fichier a StatsPanel.tsx pendant
-// que d'autres sessions peuvent l'editer en parallele.
-const estCal = (ms: number, hr: number | null, caloriesPerHour: number): number => {
-  const min = ms / 60000;
-  if (hr && hr > 50) return Math.max(0, Math.round((0.074 * hr - 6.5) * min));
-  return Math.round((caloriesPerHour / 60) * min);
-};
-
 export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
   session, workout, completedSets, totalSets, progressPct, bodyIntensity, prList, history,
 }) => {
   const sessionPausedAt = useWorkoutStore((st) => st.sessionPausedAt);
-  const { elapsed, formatted: chrono } = useSessionChrono(session.startTime, sessionPausedAt);
+  const { formatted: chrono } = useSessionChrono(session.startTime, sessionPausedAt);
   const { hr, status, connect, disconnect, isSupported, error } = useHeartRate();
   const caloriesPerHour = useWorkoutStore((s) => s.caloriesPerHour);
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
 
-  const cal = estCal(elapsed, hr, caloriesPerHour);
+  const cal = useSessionCalories(session.dayId, session.startTime, sessionPausedAt);
   const connected = status === 'connected';
   const connecting = status === 'connecting';
   const hrColor = hr ? (hr > 170 ? '#f44336' : hr > 145 ? '#ff9800' : '#ff6b6b') : 'var(--text-muted)';
@@ -76,7 +67,7 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
 
         <div style={card}>
           <p style={label}>TONNAGE SOULEVÉ</p>
-          <p style={bigNum}>{tonnageDisplay} <span style={unitSpan}>{weightUnitLabel(weightUnit)}</span></p>
+          <p style={bigNum}>{tonnageDisplay.toLocaleString('fr-FR')} <span style={unitSpan}>{weightUnitLabel(weightUnit)}</span></p>
           <TonnageBar tonnageKg={tonnageKg} />
         </div>
 
@@ -88,14 +79,14 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
                 </p>
                 {tonnageKg > 0 ? (
                   <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 10 }}>
-                    {workout.name} précédente ({previousTonnageDisplay} {weightUnitLabel(weightUnit)}) :{' '}
+                    {workout.name} précédente ({previousTonnageDisplay.toLocaleString('fr-FR')} {weightUnitLabel(weightUnit)}) :{' '}
                     <strong style={{ color: (tonnagePctVsPrevious ?? 0) >= 0 ? '#4CAF50' : '#f5a623' }}>
                       {(tonnagePctVsPrevious ?? 0) >= 0 ? '+' : ''}{tonnagePctVsPrevious}%
                     </strong>
                   </p>
                 ) : (
                   <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 10 }}>
-                    Objectif : dépasser {previousTonnageDisplay} {weightUnitLabel(weightUnit)}
+                    Objectif : dépasser {previousTonnageDisplay.toLocaleString('fr-FR')} {weightUnitLabel(weightUnit)}
                   </p>
                 )}
                 <div style={progressTrack}>
@@ -119,9 +110,7 @@ export const SessionStatsBig: React.FC<SessionStatsBigProps> = ({
                 <button
                   style={{
                     ...smallBtn,
-                    ...(isSupported
-                      ? { color: '#4CAF50', borderColor: '#1a3a1a', background: '#0a150a' }
-                      : { opacity: 0.35, cursor: 'not-allowed' }),
+                    ...(isSupported ? {} : { opacity: 0.35, cursor: 'not-allowed' }),
                   }}
                   onClick={isSupported ? connect : undefined}
                   disabled={connecting || !isSupported}

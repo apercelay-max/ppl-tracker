@@ -1,6 +1,7 @@
 // Version « classique » de InlineRestBar, gardée à l'identique pour le réglage
 // Style de l'interface → Classique. Le style actuel est dans InlineRestBar.tsx.
 import React from 'react';
+import { useRestGo, useToggleRest } from './InlineRestBar';
 
 interface InlineRestBarProps {
   secondsLeft: number;
@@ -22,6 +23,8 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
   secondsLeft, formattedTime, progress, finished, nextLabel, nextNote, onSkip, onReduce, onAdd,
   isPaused, onTogglePause, onUndo,
 }) => {
+  const cancelGo = useRestGo(secondsLeft, isPaused);
+  const toggle = useToggleRest(isPaused, onTogglePause);
   // progress va de 1 (début du repos) à 0 (temps écoulé). On garde des
   // couleurs d'urgence universelles (vert/orange/rouge) mais la couleur
   // "temps large" suit maintenant le thème choisi dans les réglages au
@@ -39,7 +42,7 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
     <div className={`fade-in${finished ? ' rest-bar-blink' : ''}`} style={{ ...wrap, borderColor: borderColorValue }}>
       <div style={{ ...fill, width: `${fillPct}%`, background: accentColor }} />
       <div style={content}>
-        <button className="rest-bar-btn" onClick={onTogglePause} style={smallBtn}>{isPaused ? '▶' : '⏸'}</button>
+        <button className="rest-bar-btn" onClick={toggle} style={smallBtn}>{isPaused ? '▶' : '⏸'}</button>
         <button className="rest-bar-btn" onClick={onReduce} style={smallBtn}>-30s</button>
         <div style={center}>
           <span style={{ ...timeText, color: accentColor }}>{finished ? '0:00' : formattedTime}</span>
@@ -48,7 +51,7 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
         <button className="rest-bar-btn" onClick={onAdd} style={smallBtn}>+30s</button>
         <button
           className="rest-bar-btn"
-          onClick={onSkip}
+          onClick={() => { cancelGo(); onSkip(); }}
           style={{ ...skipBtn, ...(finished ? skipBtnReady : {}) }}
         >
           {finished ? '▶' : '⏭'}
@@ -58,7 +61,7 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
         <p style={noteText}>💡 {nextNote}</p>
       )}
       {onUndo && (
-        <button onClick={onUndo} style={undoBtn} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
+        <button onClick={() => { cancelGo(); onUndo(); }} style={undoBtn} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
           ↶ Annuler le repos
         </button>
       )}
@@ -83,7 +86,7 @@ const content: React.CSSProperties = {
 };
 const center: React.CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 };
 const timeText: React.CSSProperties = { fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums', letterSpacing: -0.5, transition: 'color 0.3s' };
-const label: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textAlign: 'center' };
+const label: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textAlign: 'center' };
 const smallBtn: React.CSSProperties = {
   width: 34, height: 34, borderRadius: 9, flexShrink: 0,
   background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',

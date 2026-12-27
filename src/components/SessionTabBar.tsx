@@ -52,7 +52,7 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({ active, onChange, 
 
   return (
     <div style={wrapper}>
-      <div style={barRow}>
+      <div className="stb-row" style={barRow}>
       <div
         ref={glassRef}
         onPointerMove={handlePointerMove}
@@ -95,6 +95,7 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({ active, onChange, 
 
       <button
         onClick={onTogglePause}
+        className="stb-side"
         style={pauseBtn}
         aria-label={isPaused ? 'Reprendre la séance' : 'Mettre la séance en pause'}
         title={isPaused ? 'Reprendre la séance' : 'Mettre la séance en pause'}
@@ -111,7 +112,7 @@ export const SessionTabBar: React.FC<SessionTabBarProps> = ({ active, onChange, 
         )}
       </button>
 
-      <button onClick={onStop} style={stopBtn} aria-label="Arrêter la séance" title="Arrêter la séance">
+      <button onClick={onStop} className="stb-side" style={stopBtn} aria-label="Arrêter la séance" title="Arrêter la séance">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <rect x="5" y="5" width="14" height="14" rx="2.4" />
         </svg>
@@ -154,7 +155,7 @@ const glass: React.CSSProperties = {
   alignItems: 'center',
   justifyContent: 'space-around',
   gap: 3,
-  padding: '6px 8px',
+  padding: '6px 4px',
   borderRadius: 999,
   border: '1px solid var(--glass-border)',
 };
@@ -213,7 +214,10 @@ const tabBtn: React.CSSProperties = {
   flexDirection: 'column',
   alignItems: 'center',
   gap: 2,
-  padding: '5px 14px 4px',
+  // Se resserre quand « Repos » s'ajoute : sinon le 4e onglet était coupé sur téléphone.
+  flex: '1 1 auto',
+  minWidth: 0,
+  padding: '5px 4px 4px',
   borderRadius: 999,
   background: 'transparent',
   border: 'none',
@@ -227,6 +231,7 @@ const iconWrap: React.CSSProperties = {
 
 const tabLabel: React.CSSProperties = {
   fontSize: 9,
+  whiteSpace: 'nowrap',
   letterSpacing: 0.1,
   lineHeight: 1,
   transition: 'color 0.15s ease',

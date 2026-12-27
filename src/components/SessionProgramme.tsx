@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { WorkoutDay, WorkoutSession } from '../data/types';
 import { EXERCISE_CATALOG, EXERCISE_IMG_BASE, type CatalogExercise } from '../data/exercisesCatalog';
+import { getBaseWorkout } from '../data/workouts';
 import { SessionTimingCard } from './SessionTimingCard';
 
 interface SessionProgrammeProps {
@@ -41,9 +42,17 @@ setDraft('');
 setPicking(false);
 };
 
+/** Retaper le nom prévu n'est pas un remplacement : sinon l'exercice perd son historique. */
+const asOverride = (exerciseId: string, name: string): string | null => {
+const planned = getBaseWorkout(session.dayId)?.exercises.find((e) => e.id === exerciseId)?.name;
+const shown = workout.exercises.find((e) => e.id === exerciseId)?.name;
+// Exercice adapté : le nom d'origine reste marqué, `null` remettrait le nom adapté.
+return planned && planned === shown && normalize(name.trim()) === normalize(planned) ? null : name;
+};
+
 const saveDraft = () => {
 if (!modalExerciseId) return;
-onSetNameOverride(modalExerciseId, draft.trim() ? draft.trim() : null);
+onSetNameOverride(modalExerciseId, draft.trim() ? asOverride(modalExerciseId, draft.trim()) : null);
 closeModal();
 };
 
@@ -67,7 +76,7 @@ closeModal();
  */
 const pickFromCatalog = (cat: CatalogExercise) => {
 if (!modalExerciseId) return;
-onSetNameOverride(modalExerciseId, cat.name);
+onSetNameOverride(modalExerciseId, asOverride(modalExerciseId, cat.name));
 closeModal();
 };
 

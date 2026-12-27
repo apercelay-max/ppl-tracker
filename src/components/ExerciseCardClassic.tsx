@@ -4,13 +4,16 @@ import React, { useState } from 'react';
 import { IconCheck } from './Icons';
 import { Exercise, SetEntry } from '../data/types';
 import { getProgressionWeek } from '../data/workouts';
+import { InfoTip } from './InfoTip';
 import { SetRowClassic as SetRow } from './SetRowClassic';
+import { durationUnit, loadKind, formatLoad } from './SetRow';
+import { rirForExercise, useNextOpenExercise } from './ExerciseCard';
 import { ExerciseAnimation } from './ExerciseAnimation';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
 import { ICON_SIZE_PRESETS } from '../data/iconPrefs';
-import { getLastExerciseSets, getMaxWeightEver, suggestNextLoad } from '../utils/training';
+import { getLastExerciseSets, getMaxWeightEver, suggestNextLoad, parseRepRange } from '../utils/training';
 import { getSetCoaching, getStarterCoaching } from '../utils/coach';
-import { formatWeightForDisplay, weightUnitLabel } from '../utils/weight';
+import { formatWeightForDisplay, weightUnitLabel, formatWithUnit, isTimedTarget } from '../utils/weight';
 import { usesBarbell } from '../utils/gymAdapt';
 
 interface ExerciseCardProps {
@@ -39,6 +42,8 @@ interface ExerciseCardProps {
   // Incrémenté quand une secousse du téléphone doit valider la série en cours
   // (transmis à la SetRow active) — voir useShakeToValidate.
   validateSignal?: number;
+  // Série rouverte au crayon : « Passer la série » annule alors la correction.
+  editing?: boolean;
 }
 
 const formatRest = (seconds: number): string => {
@@ -61,10 +66,13 @@ const bestCompletedSet = (sets: SetEntry[] | null | undefined): { weight: number
 
 export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
   exercise, setEntries, currentSetIndex, isActive, currentWeek, onSetComplete,
-  onEditSet, onSkipSet, onSkipExercise, onAddSet, onSwitchTo, onWeightStart, restBar, restBarIndex,
-  validateSignal, groupActive,
+  onEditSet, onSkipSet, onSkipExercise, onAddSet, onSwitchTo, restBar, restBarIndex,
+  validateSignal, groupActive, editing,
 }) => {
   const [notesOpen, setNotesOpen] = useState(false);
+  const [fill, setFill] = useState<{ idx: number; weight: string; reps: string; n: number } | null>(null);
+  const dayId = useWorkoutStore((s) => s.session?.dayId ?? '');
+  const timed = isTimedTarget(exercise.targetReps);
   const iconSize = useWorkoutStore((s) => s.iconSize);
   const animSize = ICON_SIZE_PRESETS[iconSize].anim;
   const customRestSeconds = useWorkoutStore((s) => s.customRestSeconds);
@@ -82,21 +90,27 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
   if (lastBestSet && currentBestSet) {
     const diffKg = currentBestSet.weight - lastBestSet.weight;
     if (Math.abs(diffKg) < 0.01) {
-      exerciseDeltaLabel = 'Même charge que la dernière fois (' + lastBestSet.reps + ' reps)';
+      exerciseDeltaLabel = 'Même charge que la dernière fois (' + lastBestSet.reps + (timed ? ' ' + durationUnit(exercise.targetReps) : ' reps') + ')';
     } else {
       const sign = diffKg > 0 ? '+' : '-';
       const diffDisplay = formatWeightForDisplay(String(Math.round(Math.abs(diffKg) * 100) / 100), weightUnit).replace('.', ',');
       exerciseDeltaLabel = sign + diffDisplay + ' ' + weightUnitLabel(weightUnit) + ' vs dernière fois';
     }
   } else if (lastBestSet) {
-    const lastDisplay = formatWeightForDisplay(String(lastBestSet.weight), weightUnit);
-    exerciseDeltaLabel = 'Dernière fois : ' + lastDisplay + ' ' + weightUnitLabel(weightUnit) + ' × ' + lastBestSet.reps;
+    exerciseDeltaLabel = 'Dernière fois : ' + formatLoad(String(lastBestSet.weight), weightUnit) + ' × ' + lastBestSet.reps;
   }
 
   const weekData = getProgressionWeek(currentWeek);
+  const rir = rirForExercise(weekData.rir, exercise);
+  // La consigne d'effort par semaine n'existe que dans le programme Strict.
+  const showRir = useWorkoutStore((s) => s.activeProgramId === 'strict-v10') && exercise.muscleGroup !== 'CARDIO';
+  const load = loadKind(exercise);
   const completedCount = setEntries.filter((s) => s.completed).length;
   const totalSets = setEntries.length;
   const allDone = completedCount === totalSets && totalSets > 0;
+  const nextOpenId = useNextOpenExercise(exercise.id);
+  // addSet ne déplace pas le pointeur : sur un exercice fini, il resterait sur une série déjà validée.
+  const addSetAndFocus = () => { onAddSet?.(); if (allDone) onSwitchTo?.(); };
 
   // Barre utilisée par cet exercice (null sinon) : conditionne l'aide au
   // chargement des disques affichée sous la série en cours.
@@ -123,7 +137,8 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
         lastTimeSets ?? [],
         exercise.targetReps,
         exercise.sets,
-        incrementKg
+        incrementKg,
+        (kg) => formatWithUnit(kg, weightUnit)
       )
     : null;
 
@@ -138,10 +153,11 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
         // La virgule décimale est celle qu'on lit partout ailleurs dans l'app —
         // formatWeightForDisplay garde le point parce qu'il sert aussi aux champs
         // de saisie, où la virgule serait rejetée.
-        (kg) => `${formatWeightForDisplay(String(kg), weightUnit).replace('.', ',')} ${weightUnitLabel(weightUnit)}`
+        (kg) => `${formatWeightForDisplay(String(kg), weightUnit).replace('.', ',')} ${weightUnitLabel(weightUnit)}`,
+        barKg ?? 0
       ) ??
       // Première série d'un exercice jamais fait : conseil de départ.
-      (completedCount === 0 && (!lastTimeSets || lastTimeSets.length === 0) ? getStarterCoaching() : null)
+      (!timed && load === 'loaded' && completedCount === 0 && (!lastTimeSets || lastTimeSets.length === 0) ? getStarterCoaching() : null)
     : null;
   // La série qui reçoit le conseil : la première pas encore faite. Pendant le
   // repos elle n'est pas encore « courante », d'où l'index calculé à part.
@@ -168,14 +184,14 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
           : allDone
           ? { border: '1px solid rgba(76,175,80,0.28)' }
           : {}),
-        opacity: allDone && !isActive ? 0.55 : 1,
+        opacity: allDone && !isActive && !restBar ? 0.55 : 1,
         transition: 'border-color 0.3s, opacity 0.3s, background 0.3s',
       }}
     >
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase' }}>
+          <span style={{ color: 'var(--text-secondary)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase' }}>
             {exercise.muscleGroup}
           </span>
           {exercise.isSuperset && (
@@ -184,7 +200,7 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {allDone && <span style={{ color: '#4CAF50', fontSize: 14 }} className="check-pop"><IconCheck size={14} /></span>}
-          <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{restLabel}</span>
+          <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{restLabel}</span>
         </div>
       </div>
 
@@ -203,10 +219,21 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
           {loadSuggestion && (
             <p style={{
               margin: '3px 0 0', fontSize: 11.5, fontWeight: 600, lineHeight: '15px',
-              color: loadSuggestion.kind === 'up' ? '#4CAF50' : 'var(--text-muted)',
+              color: loadSuggestion.kind === 'up' ? 'var(--classic-good)' : 'var(--text-muted)',
             }}>
               {loadSuggestion.kind === 'up' ? '↑ ' : ''}{loadSuggestion.reason}
             </p>
+          )}
+          {loadSuggestion?.kind === 'up' && isActive && (
+            <button type="button" style={useLoadBtn}
+              onClick={() => setFill({
+                idx: currentSetIndex,
+                weight: String(Math.round(loadSuggestion.weight * 100) / 100),
+                reps: String(parseRepRange(exercise.targetReps)?.min ?? ''),
+                n: (fill?.n ?? 0) + 1,
+              })}>
+              Utiliser {formatWithUnit(loadSuggestion.weight, weightUnit)}
+            </button>
           )}
         </div>
       </div>
@@ -214,25 +241,27 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
       {/* Badges cibles */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
         <div style={targetBadge}>
-          <span style={targetLabel}>REPS</span>
+          <span style={targetLabel}>{timed ? 'DURÉE' : 'REPS'}</span>
           <span style={targetValue}>{exercise.targetReps}</span>
         </div>
         <div style={targetBadge}>
           <span style={targetLabel}>SÉRIES</span>
           <span style={targetValue}>{totalSets}</span>
         </div>
-        <div style={{ ...targetBadge, background: 'var(--bg-green-tint)', border: '1px solid var(--border-green-tint)' }}>
-          <span style={{ ...targetLabel, color: '#3a8a3a' }}>RIR</span>
-          <span style={{ ...targetValue, color: '#5dcc5d' }}>{weekData.rir.replace('RIR ', '')}</span>
-        </div>
+        {showRir && (
+          <div style={{ ...targetBadge, background: 'var(--bg-green-tint)', border: '1px solid var(--border-green-tint)' }}>
+            <span style={{ ...targetLabel, color: 'var(--classic-good)' }}>RIR<InfoTip term="RIR" size={12} /></span>
+            <span style={{ ...targetValue, fontSize: rir.length > 12 ? 11 : 14, color: 'var(--classic-good)', textAlign: 'center' }}>{rir.replace('RIR ', '')}</span>
+          </div>
+        )}
         {completedCount > 0 && (
           <div style={{
             ...targetBadge,
             background: allDone ? 'var(--bg-green-tint)' : 'var(--bg-gold-tint)',
             border: allDone ? '1px solid var(--border-green-tint)' : '1px solid var(--border-gold-tint)',
           }}>
-            <span style={{ ...targetLabel, color: allDone ? '#3a8a3a' : '#a07030' }}>FAIT</span>
-            <span style={{ ...targetValue, color: allDone ? '#4CAF50' : '#f5a623' }}>{completedCount}/{totalSets}</span>
+            <span style={{ ...targetLabel, color: 'var(--text-secondary)' }}>FAIT</span>
+            <span style={{ ...targetValue, color: allDone ? 'var(--classic-good)' : 'var(--classic-warn)' }}>{completedCount}/{totalSets}</span>
           </div>
         )}
       </div>
@@ -252,7 +281,8 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
       )}
 
       {/* Séries */}
-      {(isActive || allDone || groupActive) ? (
+      {/* Une carte qui porte le repos reste ouverte, sinon le compte à rebours disparaît. */}
+      {(isActive || allDone || groupActive || restBar) ? (
         <div style={{ display: 'flex', flexDirection: 'column', marginBottom: 12 }}>
           {setEntries.map((entry, idx) => (
             <React.Fragment key={idx}>
@@ -260,15 +290,19 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
               <SetRow
                 setNumber={idx + 1}
                 targetReps={exercise.targetReps}
-                defaultWeight={exercise.defaultWeight ?? ''}
+                defaultWeight={timed ? '' : exercise.defaultWeight ?? ''}
                 entry={entry}
                 isCurrent={isActive && idx === currentSetIndex}
                 onComplete={(e) => onSetComplete(idx, e)}
                 onEdit={onEditSet ? () => onEditSet(idx) : undefined}
-                onWeightStart={onWeightStart ? () => onWeightStart(idx) : undefined}
+                previousEntry={setEntries[idx - 1]}
+                draftKey={`${dayId}:${exercise.id}:${idx}`}
+                stepKg={incrementKg}
+                fill={fill?.idx === idx ? fill : undefined}
                 lastTime={lastTimeSets?.[idx]}
                 previousMaxWeight={previousMaxWeight}
                 barKg={barKg}
+                load={load}
                 coachHint={idx === coachHintSetIdx ? coachHint : null}
                 validateSignal={isActive && idx === currentSetIndex ? validateSignal : undefined}
               />
@@ -278,7 +312,7 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
         </div>
       ) : (
         <div style={{ padding: '8px 0 12px', textAlign: 'center' }}>
-          <span style={{ color: 'var(--text-micro)', fontSize: 13 }}>{totalSets} × {exercise.targetReps}</span>
+          <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{totalSets} × {exercise.targetReps}</span>
           {onSwitchTo && (
             <button onClick={onSwitchTo} style={switchToBtn}>↪ Faire cet exercice maintenant</button>
           )}
@@ -289,13 +323,23 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
       {isActive && !allDone && (
         <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
           {onSkipSet && (
-            <button onClick={onSkipSet} style={actionBtn}>⏭ Passer série</button>
+            <button onClick={onSkipSet} style={actionBtn}>{editing ? '↶ Annuler la modification' : '⏭ Passer série'}</button>
           )}
           {onSkipExercise && (
             <button onClick={onSkipExercise} style={{ ...actionBtn, color: '#b84040' }}>⏩ Passer exercice</button>
           )}
           {onAddSet && (
             <button onClick={onAddSet} style={{ ...actionBtn, color: '#4CAF50' }}>＋ Série</button>
+          )}
+        </div>
+      )}
+
+      {/* Exercice déjà fini rouvert depuis le Programme : sinon plus rien à toucher */}
+      {isActive && allDone && (
+        <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+          {onAddSet && <button onClick={addSetAndFocus} style={{ ...actionBtn, color: '#4CAF50', minHeight: 40 }}>＋ Série</button>}
+          {onSwitchTo && nextOpenId && (
+            <button onClick={() => useWorkoutStore.getState().switchToExercise(nextOpenId)} style={{ ...actionBtn, minHeight: 40 }}>Exercice suivant à faire</button>
           )}
         </div>
       )}
@@ -318,7 +362,7 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
 const targetBadge: React.CSSProperties = { flex: 1, background: 'var(--bg-higher)', borderRadius: 10, padding: '8px 4px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, border: '1px solid var(--border-strong)' };
-const targetLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 9, fontWeight: 700, letterSpacing: 1 };
+const targetLabel: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 9, fontWeight: 700, letterSpacing: 1 };
 const targetValue: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 };
 const actionBtn: React.CSSProperties = {
   flex: 1, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
@@ -331,3 +375,4 @@ const switchToBtn: React.CSSProperties = {
   fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
 };
 
+const useLoadBtn: React.CSSProperties = { alignSelf: 'flex-start', minHeight: 40, padding: '0 14px', borderRadius: 999, border: '1px solid rgba(var(--brand-1-rgb),0.45)', background: 'rgba(var(--brand-1-rgb),0.12)', color: 'var(--brand-1)', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' };
