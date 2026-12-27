@@ -73,7 +73,9 @@ const parseIndoorBikeData = (dv: DataView): Partial<BikeReading> => {
   if (flags & 0x0040) { out.power = dv.getInt16(i, true); i += 2; }
   if (flags & 0x0080) { i += 2; }                                   // puissance moyenne
   if (flags & 0x0100) {                                             // énergie dépensée
-    out.calories = dv.getUint16(i, true);
+    // 0xFFFF veut dire « non disponible » dans la norme, pas 65535 kcal.
+    const kcal = dv.getUint16(i, true);
+    if (kcal !== 0xffff) out.calories = kcal;
     i += 5;                                                         // total + par heure + par minute
   }
   if (flags & 0x0200) { out.hr = dv.getUint8(i); i += 1; }
@@ -89,6 +91,21 @@ export const useBikeSensor = () => {
   // Dernier relevé de pédalier, pour déduire la cadence quand le vélo ne
   // publie que des compteurs cumulés (Cycling Power / CSC).
   const crankRef = useRef<{ revs: number; time: number } | null>(null);
+  const crankIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  const clearCrankIdle = () => {
+    if (crankIdleRef.current != null) clearTimeout(crankIdleRef.current);
+    crankIdleRef.current = null;
+  };
+
+  /** Coupe la liaison à notre initiative (sans le message « déconnecté »). */
+  const release = () => {
+    const device = deviceRef.current;
+    deviceRef.current = null;
+    clearCrankIdle();
+    try { device?.gatt?.disconnect(); } catch { /* déjà déconnecté */ }
+  };
 
   const isSupported = typeof navigator !== 'undefined' && 'bluetooth' in (navigator as any);
 
@@ -104,6 +121,11 @@ export const useBikeSensor = () => {
     const dRevs = (revs - prev.revs + 65536) % 65536;
     const dTime = (time1024 - prev.time + 65536) % 65536;
     if (dTime === 0) return null;
+    // Pédalier arrêté = plus aucun tour : sans ce délai, la dernière cadence restait affichée.
+    if (dRevs > 0) {
+      clearCrankIdle();
+      crankIdleRef.current = setTimeout(() => setReading((r) => ({ ...r, cadence: 0 })), 3000);
+    }
     const rpm = (dRevs * 60) / (dTime / 1024);
     return rpm > 0 && rpm < 250 ? Math.round(rpm) : null;
   };
@@ -111,6 +133,7 @@ export const useBikeSensor = () => {
   const connect = useCallback(async () => {
     if (!isSupported) { setStatus('unsupported'); return; }
     const nav = navigator as any;
+    let chosen = false;
     try {
       setStatus('connecting');
       setError(null);
@@ -118,15 +141,20 @@ export const useBikeSensor = () => {
         filters: [{ services: [FTMS] }, { services: [CYCLING_POWER] }, { services: [CSC] }],
         optionalServices: [FTMS, CYCLING_POWER, CSC, 'heart_rate'],
       });
+      if (!mountedRef.current) return; // écran quitté pendant le choix
+      chosen = true;
       deviceRef.current = device;
       setDeviceName(device.name ?? 'Vélo');
       device.addEventListener('gattserverdisconnected', () => {
+        if (deviceRef.current === device) setError("Le vélo s'est déconnecté. Touche le bouton pour le reconnecter.");
+        clearCrankIdle();
         setStatus('idle');
         setReading(EMPTY);
         crankRef.current = null;
       });
 
       const server = await device.gatt.connect();
+      if (!mountedRef.current) { release(); return; }
       let hooked = false;
 
       // 1. FTMS — le plus complet
@@ -195,19 +223,24 @@ export const useBikeSensor = () => {
       if (!hooked) {
         setError("Ce vélo est connecté mais ne diffuse aucun des profils standards (FTMS, puissance, cadence).");
         setStatus('idle');
-        try { device.gatt.disconnect(); } catch { /* déjà déconnecté */ }
+        release();
         return;
       }
+      if (!mountedRef.current) { release(); return; }
       setStatus('connected');
     } catch (err: any) {
-      // NotFoundError = Léo a simplement fermé la fenêtre de choix.
-      if (err?.name !== 'NotFoundError') setError(err?.message ?? 'Erreur Bluetooth');
+      // NotFoundError avant le choix = fenêtre simplement fermée.
+      if (chosen || err?.name !== 'NotFoundError') {
+        setError('La connexion au vélo a échoué. Rapproche-toi et réessaie.');
+      }
+      release();
       setStatus('idle');
     }
   }, [isSupported]);
 
   const disconnect = useCallback(() => {
-    try { deviceRef.current?.gatt?.disconnect(); } catch { /* déjà déconnecté */ }
+    release();
+    setError(null);
     setStatus(isSupported ? 'idle' : 'unsupported');
     setReading(EMPTY);
     crankRef.current = null;
@@ -216,7 +249,10 @@ export const useBikeSensor = () => {
 
   // Quitter l'écran sans passer par « Terminer » laissait le vélo connecté
   // (batterie, et impossible de le reconnecter ensuite).
-  useEffect(() => () => { try { deviceRef.current?.gatt?.disconnect(); } catch { /* déjà déconnecté */ } }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; release(); };
+  }, []);
 
   return { reading, status, error, deviceName, connect, disconnect, isSupported };
 };

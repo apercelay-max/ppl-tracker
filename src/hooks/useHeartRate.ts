@@ -25,6 +25,7 @@ const disconnectShared = () => {
 
 const connectShared = async () => {
   if (shared.status !== 'idle') return;
+  let chosen = false;
   try {
     patch({ status: 'connecting', error: null });
     const nav = navigator as any;
@@ -32,6 +33,7 @@ const connectShared = async () => {
       filters: [{ services: ['heart_rate'] }],
     });
     sharedDevice = device;
+    chosen = true;
     device.addEventListener('gattserverdisconnected', () => {
       if (sharedDevice === device) patch({ status: 'idle', hr: null });
     });
@@ -47,8 +49,17 @@ const connectShared = async () => {
     });
     await char.startNotifications();
     patch({ status: 'connected' });
+    // Écran quitté pendant le choix de l'appareil : plus personne pour la couper.
+    if (subscribers === 0) disconnectShared();
   } catch (err: any) {
-    patch({ status: 'idle', error: err?.name !== 'NotFoundError' ? (err?.message ?? 'Erreur BLE') : shared.error });
+    // Sans ça, la ceinture reste connectée alors que l'appli la croit libre.
+    if (chosen) { try { sharedDevice?.gatt?.disconnect(); } catch { /* déjà déconnectée */ } }
+    // NotFoundError avant le choix = fenêtre simplement fermée.
+    const cancelled = !chosen && err?.name === 'NotFoundError';
+    patch({
+      status: 'idle', hr: null,
+      error: cancelled ? null : 'La connexion à la ceinture a échoué. Rapproche-toi du capteur et réessaie.',
+    });
   }
 };
 
@@ -78,6 +89,8 @@ export const useHeartRate = () => {
       // simple changement d'onglet : l'ancien écran se démonte juste avant que le
       // nouveau ne se monte.
       if (subscribers === 0) {
+        // Un ancien message d'échec ne doit pas réapparaître à la prochaine visite.
+        shared = { ...shared, error: null };
         idleDisconnectTimer = setTimeout(() => {
           idleDisconnectTimer = null;
           if (subscribers === 0) disconnectShared();

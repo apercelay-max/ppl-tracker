@@ -74,8 +74,9 @@ export const useVoiceCoach = (): void => {
     if (!enabled || !isVoiceSupported()) return;
 
     // Fin de séance (ou abandon) : on remet les compteurs à zéro pour que la
-    // prochaine séance soit annoncée depuis le début.
-    if (!session) {
+    // prochaine séance soit annoncée depuis le début. Une séance finie reste dans
+    // le store : sans le test `isComplete`, elle était réannoncée à chaque ouverture.
+    if (!session || session.isComplete) {
       if (lastDayId.current !== null) {
         lastDayId.current = null;
         lastExIdx.current = null;
@@ -89,11 +90,16 @@ export const useVoiceCoach = (): void => {
     const exercises = workout.exercises ?? [];
 
     // ── Début de séance ──
-    if (lastDayId.current !== session.dayId) {
+    const firstAnnounce = lastDayId.current !== session.dayId;
+    if (firstAnnounce) {
       lastDayId.current = session.dayId;
       lastExIdx.current = null;
       lastSetIdx.current = null;
-      if (full) {
+      // Séance déjà entamée (appli rechargée, coach activé en route) : pas de « C'est parti ».
+      const underway = Object.values(session.exerciseProgress).some((sets) => sets.some((s) => s.completed));
+      if (underway) {
+        // On enchaîne directement sur l'exercice en cours.
+      } else if (full) {
         say(`${sayExerciseName(workout.name)}. ${exercises.length} exercices. C'est parti.`, true);
       } else {
         say(`${sayExerciseName(workout.name)}. C'est parti.`, true);
@@ -116,15 +122,21 @@ export const useVoiceCoach = (): void => {
     const done = session.exerciseProgress[ex.id] ?? [];
     const total = done.length || ex.sets;
 
+    // Machine occupée : l'exercice a pu être remplacé, c'est ce nom-là qu'il faut dire.
+    const replacement = session.exerciseNameOverrides?.[ex.id];
+
     // ── Nouvel exercice ──
     // Le nombre de séries est annoncé dans les DEUX modes, pas seulement en
     // « complet » : savoir combien il en reste est exactement ce qu'on ne peut
     // pas deviner sans regarder l'écran. C'est le cœur de la fonctionnalité,
     // pas du confort.
     if (exChanged) {
-      parts.push(sayExerciseName(ex.name));
+      parts.push(sayExerciseName(replacement ?? ex.name));
       const reps = sayReps(ex.targetReps);
-      parts.push(reps ? `${total} séries de ${reps}` : `${total} séries`);
+      const series = `${total} série${total > 1 ? 's' : ''}`;
+      // « 3 séries de au maximum » ne se dit pas.
+      const sep = /^(au|le) /.test(reps) ? ', ' : ' de ';
+      parts.push(reps ? `${series}${sep}${reps}` : series);
     }
 
     // ── Série à venir ──
@@ -149,7 +161,12 @@ export const useVoiceCoach = (): void => {
 
     let weight = '';
     let source = '';
-    if (done[setIdx]?.weight) {
+    if (replacement) {
+      // Historique, programme et champ prérempli sont ceux de l'exercice d'origine :
+      // seule une série vraiment faite aujourd'hui sur le remplaçant compte.
+      const last = done.slice(0, setIdx).reverse().find((s) => s.completed);
+      if (last?.weight) weight = sayStored(last.weight);
+    } else if (done[setIdx]?.weight) {
       weight = sayStored(done[setIdx].weight);
     } else if (setIdx > 0 && done[setIdx - 1]?.weight) {
       weight = sayStored(done[setIdx - 1].weight);
@@ -163,7 +180,8 @@ export const useVoiceCoach = (): void => {
 
     if (weight) parts.push(full && source ? `${weight}, ${source}` : weight);
 
-    say(`${parts.join('. ')}.`, exChanged);
+    // La première annonce s'ajoute à la file : en coupant, elle avalait « C'est parti ».
+    say(`${parts.join('. ')}.`, exChanged && !firstAnnounce);
   }, [enabled, full, rate, unit, history, session]);
 
   // ── Repos : annonce, jalons, reprise ────────────────────────────────────

@@ -108,6 +108,7 @@ const screenClass = useScreenClass();
                 <button
                   key={t}
                   onClick={() => setType(t)}
+                  aria-pressed={type === t}
                   style={{
                     ...typeBtn,
                     background: type === t ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -122,17 +123,19 @@ const screenClass = useScreenClass();
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
               <span style={{ color: 'var(--text-muted)', fontSize: 12, flex: 1 }}>Durée</span>
-              <button onClick={() => setDuration((d) => Math.max(5, d - 5))} style={stepBtn}>−</button>
+              <button onClick={() => setDuration((d) => Math.max(5, d - 5))} style={stepBtn} aria-label="Diminuer la durée de 5 minutes">−</button>
               <span style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 800, width: 56, textAlign: 'center' }}>{duration} min</span>
-              <button onClick={() => setDuration((d) => Math.min(240, d + 5))} style={stepBtn}>+</button>
+              <button onClick={() => setDuration((d) => Math.min(240, d + 5))} style={stepBtn} aria-label="Augmenter la durée de 5 minutes">+</button>
             </div>
 
             <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 6 }}>Ressenti (facultatif)</p>
-            <div style={{ display: 'flex', gap: 4, marginBottom: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, marginBottom: 14 }}>
               {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
                 <button
                   key={n}
                   onClick={() => setRpe(rpe === n ? null : n)}
+                  aria-label={`Ressenti ${n} sur 10`}
+                  aria-pressed={rpe === n}
                   style={{
                     ...rpeBtn,
                     background: rpe === n ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -167,7 +170,15 @@ const screenClass = useScreenClass();
                     {formatCardioDate(entry.date)} · {entry.durationMin} min · {entry.calories} kcal{entry.rpe ? ` · RPE ${entry.rpe}` : ''}
                   </p>
                 </div>
-                <button onClick={(e) => removeRow(e.currentTarget, '[data-row]', () => deleteCardioEntry(entry.id))} style={deleteBtn} aria-label="Supprimer"><IconClose size={13} /></button>
+                <button
+                  onClick={(e) => {
+                    // Une sortie mesurée ne se refait pas : on confirme, comme pour la muscu.
+                    if (window.confirm('Supprimer cette séance cardio ? Cette action est définitive.')) {
+                      removeRow(e.currentTarget, '[data-row]', () => deleteCardioEntry(entry.id));
+                    }
+                  }}
+                  style={deleteBtn} aria-label="Supprimer cette séance cardio"
+                ><IconClose size={13} /></button>
 
                 {/* Ce que les capteurs ont mesuré. Jusqu'ici c'était enregistré
                     mais affiché nulle part. Chaque tuile n'apparaît que si la
@@ -178,6 +189,9 @@ const screenClass = useScreenClass();
                     <Measure label="Puiss. max" value={entry.stats.maxPower} unit="W" />
                     <Measure label="Cadence" value={entry.stats.avgCadence} unit="rpm" />
                     <Measure label="Distance" value={entry.stats.distanceKm} unit="km" decimals={2} />
+                    {entry.type === 'velo'
+                      ? <Measure label="Vitesse moy." value={entry.stats.avgSpeed} unit="km/h" decimals={1} />
+                      : <PaceMeasure stats={entry.stats} durationMin={entry.durationMin} />}
                     <Measure label="FC moy." value={entry.stats.avgHr} unit="bpm" />
                     <Measure label="FC max" value={entry.stats.maxHr} unit="bpm" />
                   </div>
@@ -224,13 +238,13 @@ const typeBtn: React.CSSProperties = {
   padding: '8px 2px', borderRadius: 10, cursor: 'pointer', border: '1px solid var(--border-strong)',
 };
 const stepBtn: React.CSSProperties = {
-  width: 28, height: 28, borderRadius: 8, flexShrink: 0,
+  width: 40, height: 40, borderRadius: 10, flexShrink: 0,
   background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
   color: 'var(--text-muted)', fontSize: 15, fontWeight: 700, cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
 };
 const rpeBtn: React.CSSProperties = {
-  flex: 1, height: 26, borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer',
+  height: 40, borderRadius: 10, fontSize: 11, fontWeight: 700, cursor: 'pointer',
 };
 const validateBtn: React.CSSProperties = {
   flex: 1, background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',
@@ -246,7 +260,7 @@ const row: React.CSSProperties = {
   borderRadius: 14, padding: '10px 12px',
 };
 const deleteBtn: React.CSSProperties = {
-  width: 26, height: 26, borderRadius: 8, flexShrink: 0,
+  width: 40, height: 40, borderRadius: 10, flexShrink: 0,
   background: 'var(--bg-elevated)', color: 'var(--text-dim)', fontSize: 12, cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
 };
@@ -258,7 +272,7 @@ const liveCta: React.CSSProperties = {
 
 /** Vrai dès qu'au moins une mesure chiffrée existe. */
 const hasMeasures = (st: CardioStats): boolean =>
-  [st.avgPower, st.maxPower, st.avgCadence, st.maxCadence, st.avgSpeed, st.distanceKm, st.avgHr, st.maxHr]
+  [st.avgPower, st.maxPower, st.avgCadence, st.avgSpeed, st.distanceKm, st.avgHr, st.maxHr]
     .some((v) => v != null && v > 0);
 
 const Measure: React.FC<{ label: string; value?: number; unit: string; decimals?: number }> = ({ label, value, unit, decimals = 0 }) => {
@@ -268,6 +282,23 @@ const Measure: React.FC<{ label: string; value?: number; unit: string; decimals?
       <span style={{ color: 'var(--text-dim)', fontSize: 9, fontWeight: 700, letterSpacing: 0.5 }}>{label}</span>
       <span style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 800 }} className="tabular">
         {value.toFixed(decimals)} {unit}
+      </span>
+    </span>
+  );
+};
+
+/** Allure moyenne (marche, course) : la vitesse enregistrée, sinon durée ÷ distance. */
+const PaceMeasure: React.FC<{ stats: CardioStats; durationMin: number }> = ({ stats, durationMin }) => {
+  const sec = stats.avgSpeed
+    ? 3600 / stats.avgSpeed
+    : stats.distanceKm && stats.distanceKm >= 0.05 ? (durationMin * 60) / stats.distanceKm : 0;
+  if (!sec) return null;
+  const total = Math.round(sec);
+  return (
+    <span className="glass-tile" style={measureTile}>
+      <span style={{ color: 'var(--text-dim)', fontSize: 9, fontWeight: 700, letterSpacing: 0.5 }}>Allure moy.</span>
+      <span style={{ color: 'var(--text-secondary)', fontSize: 12, fontWeight: 800 }} className="tabular">
+        {Math.floor(total / 60)}:{String(total % 60).padStart(2, '0')} /km
       </span>
     </span>
   );

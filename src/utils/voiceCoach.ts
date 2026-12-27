@@ -19,6 +19,8 @@
 //  - https://developer.mozilla.org/docs/Web/API/SpeechSynthesis
 //  - https://developer.mozilla.org/docs/Web/API/SpeechSynthesisUtterance
 
+import { kgToLbs } from './weight';
+
 const synth = (): SpeechSynthesis | null =>
   typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null;
 
@@ -150,8 +152,17 @@ export const stopVoice = (): void => {
  *  mal un point décimal en français : on le remplace par une virgule. */
 export const sayWeight = (raw: string | undefined, unitLabel: string): string => {
   const w = (raw ?? '').trim();
-  if (!w) return '';
+  // « — » (exercice sans charge) : rien à dire.
+  if (!/[\p{L}\d]/u.test(w)) return '';
   if (/^(pdc|bw|poids du corps)$/i.test(w)) return 'poids du corps';
+
+  // « PDC+10 » : le lest est écrit en kg dans les programmes, à convertir en mode livres.
+  const lest = w.match(/^(?:pdc|bw)\s*\+\s*(\d+(?:[.,]\d+)?)\s*(?:kg)?$/i);
+  if (lest) {
+    const kg = Number(lest[1].replace(',', '.'));
+    const value = unitLabel === 'livres' ? Math.round(kgToLbs(kg)) : kg;
+    return `poids du corps plus ${String(value).replace('.', ' virgule ')} ${unitLabel}`;
+  }
 
   const n = w.replace(',', '.');
   if (!Number.isFinite(Number(n))) return w;
@@ -160,23 +171,32 @@ export const sayWeight = (raw: string | undefined, unitLabel: string): string =>
   return `${spoken} ${unitLabel}`;
 };
 
-/** « 6-10 » → « 6 à 10 » · « AMRAP » → « au maximum » · « 45 s » → « 45 secondes ». */
+/** « 6-10 » → « 6 à 10 » · « 45 s /jambe » → « 45 secondes par jambe » · « 5+ » →
+ *  « 5 ou plus ». La synthèse lit les tirets et les barres tels quels. */
 export const sayReps = (target: string | undefined): string => {
-  const t = (target ?? '').trim();
+  // « /jambe », « par bras », « /sens ×4 sens » : le côté est traité à part.
+  const t = (target ?? '').trim()
+    .replace(/\s*[×x]\s*(\d+)\s*sens$/i, ', sur $1 sens')
+    .replace(/\s*(?:\/|\bpar\s)\s*(jambe|côté|bras|sens)(?=$|,)/i, ' par $1');
   if (!t) return '';
   if (/^amrap$/i.test(t)) return 'au maximum';
-  if (/^max\s*sec/i.test(t)) return 'le plus longtemps possible';
 
-  const secondes = t.match(/^(\d+)\s*s$/i);
-  if (secondes) return `${secondes[1]} secondes`;
+  const max = t.match(/^max\s*s(?:ec)?(?:\s+tenu)?(.*)$/i);
+  if (max) return `le plus longtemps possible${max[1]}`;
 
-  const parJambe = t.match(/^(\d+)\s*\/\s*jambe$/i);
-  if (parJambe) return `${parJambe[1]} par jambe`;
+  const intervalles = t.match(/^(\d+)\s*[×x]\s*\(\s*(.+?)\s*\/\s*(.+?)\s*\)$/);
+  if (intervalles) {
+    const [, n, a, b] = intervalles;
+    return `${n} fois ${a} puis ${b}`.replace(/\b1 min\b/g, '1 minute').replace(/\bmin\b/g, 'minutes');
+  }
 
-  const fourchette = t.match(/^(\d+)\s*[-–]\s*(\d+)$/);
-  if (fourchette) return `${fourchette[1]} à ${fourchette[2]}`;
-
-  return t;
+  const m = t.match(/^(\d+)(?:\s*[-–]\s*(\d+))?(\+)?\s*(s|sec|min)?((?:[ ,].*)?)$/i);
+  if (!m) return t;
+  const [, from, to, plus, unit, rest] = m;
+  const nombre = to ? `${from} à ${to}` : from;
+  const mot = !unit ? '' : unit.toLowerCase() === 'min' ? ' minute' : ' seconde';
+  const pluriel = mot && Number(to ?? from) > 1 ? 's' : '';
+  return `${nombre}${mot}${pluriel}${plus ? ' ou plus' : ''}${rest}`;
 };
 
 /** « 125 » → « 2 minutes 5 » · « 120 » → « 2 minutes » · « 45 » → « 45 secondes ». */

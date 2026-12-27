@@ -47,6 +47,48 @@ interface Acc { sum: number; n: number; max: number }
 const push = (a: Acc, v: number): Acc => ({ sum: a.sum + v, n: a.n + 1, max: Math.max(a.max, v) });
 const avg = (a: Acc): number | undefined => (a.n ? Math.round(a.sum / a.n) : undefined);
 const EMPTY_ACC: Acc = { sum: 0, n: 0, max: 0 };
+const peak = (a: Acc, v: number | null | undefined): Acc => (v != null && v > a.max ? { ...a, max: v } : a);
+
+/** Le vélo envoie des totaux depuis SON démarrage : on n'additionne que ce qui
+ *  avance pendant que la sortie tourne. `last` = dernier total reçu. */
+interface Counter { last: number | null; total: number; seen: boolean }
+const EMPTY_COUNTER: Counter = { last: null, total: 0, seen: false };
+const count = (c: Counter, v: number, running: boolean): Counter => ({
+  last: v,
+  // Un total qui redescend = vélo redémarré : on garde l'acquis et on repart de là.
+  total: c.total + (running && c.last != null && v > c.last ? v - c.last : 0),
+  seen: c.seen || running,
+});
+/** Au-delà, la valeur du vélo n'est pas crédible : on revient à l'estimation. */
+const MAX_KCAL_PER_MIN = 30;
+
+/** Garde l'écran allumé pendant la sortie : verrouillé, le téléphone suspend la
+ *  page et le GPS s'arrête. Verrou propre à cet écran, pour ne jamais relâcher
+ *  celui d'une séance de musculation. */
+const useKeepScreenOn = (active: boolean) => {
+  useEffect(() => {
+    const wakeLock = (navigator as any).wakeLock;
+    if (!active || !wakeLock) return;
+    let sentinel: any = null;
+    let cancelled = false;
+    const request = async () => {
+      if (document.hidden || (sentinel && !sentinel.released)) return;
+      try {
+        const s = await wakeLock.request('screen');
+        if (cancelled) s.release();
+        else sentinel = s;
+      } catch { /* refusé (batterie faible...) : la sortie continue */ }
+    };
+    request();
+    // Le navigateur relâche le verrou en arrière-plan : on le reprend au retour.
+    document.addEventListener('visibilitychange', request);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', request);
+      sentinel?.release();
+    };
+  }, [active]);
+};
 
 export const ActivityScreen: React.FC<ActivityScreenProps> = ({ mode, onBack }) => {
 const screenClass = useScreenClass();
@@ -55,6 +97,7 @@ const screenClass = useScreenClass();
   const addCardioEntry = useWorkoutStore((s) => s.addCardioEntry);
   const kcalPerHour = useWorkoutStore((s) => s.cardioKcalPerHour[mode]);
   const hapticsEnabled = useWorkoutStore((s) => s.hapticsEnabled);
+  const wakeLockEnabled = useWorkoutStore((s) => s.wakeLockEnabled);
 
   const bike = useBikeSensor();
   const gps = useGpsTrack();
@@ -69,10 +112,13 @@ const screenClass = useScreenClass();
   // elles changent à chaque trame BLE (plusieurs fois par seconde) et n'ont
   // pas besoin de redessiner l'écran — seul le chrono le fait, une fois/s.
   const acc = useRef({ power: EMPTY_ACC, cadence: EMPTY_ACC, speed: EMPTY_ACC, hr: EMPTY_ACC });
-  const distanceRef = useRef<number | null>(null);
-  const bikeCaloriesRef = useRef<number | null>(null);
+  const bikeDistance = useRef<Counter>(EMPTY_COUNTER);
+  const bikeKcal = useRef<Counter>(EMPTY_COUNTER);
+  // Sert seulement à redessiner quand un compteur du vélo avance (ref seule sinon).
+  const [, setCountersTick] = useState(0);
 
   const running = startedAt !== null && pausedAt === null;
+  useKeepScreenOn(wakeLockEnabled && startedAt !== null);
 
   // Chrono
   useEffect(() => {
@@ -84,39 +130,65 @@ const screenClass = useScreenClass();
     return () => clearInterval(id);
   }, [startedAt, pausedAt]);
 
-  // Accumulation des relevés, uniquement quand ça tourne : une pause ne doit
-  // pas faire chuter la puissance moyenne avec une série de zéros.
   // En marche/course, distance et vitesse viennent du GPS ; la puissance et la
   // cadence n'existent pas, leurs tuiles restent donc vides.
   const r = usesGps
-    ? { ...bike.reading, speed: gps.reading.speedKmh, distanceKm: gps.reading.distanceKm || null }
+    ? { ...bike.reading, speed: gps.reading.speedKmh }
     : bike.reading;
+  const hr = heart.hr ?? r.hr;
+
+  // Distance et calories du vélo : suivies même avant le départ et en pause,
+  // pour savoir d'où repartir.
+  useEffect(() => {
+    const { distanceKm, calories } = bike.reading;
+    if (distanceKm != null) bikeDistance.current = count(bikeDistance.current, distanceKm, running);
+    if (calories != null) bikeKcal.current = count(bikeKcal.current, calories, running);
+    setCountersTick((n) => n + 1);
+  }, [running, bike.reading.distanceKm, bike.reading.calories]);
+
+  // Maximums : à chaque trame. Une pause ne compte pas.
+  const latest = useRef({ power: r.power, cadence: r.cadence, speed: r.speed, hr });
+  latest.current = { power: r.power, cadence: r.cadence, speed: r.speed, hr };
   useEffect(() => {
     if (!running) return;
     const a = acc.current;
-    if (r.power != null && r.power > 0) a.power = push(a.power, r.power);
-    if (r.cadence != null && r.cadence > 0) a.cadence = push(a.cadence, r.cadence);
-    if (r.speed != null && r.speed > 0) a.speed = push(a.speed, r.speed);
-    if (r.distanceKm != null) distanceRef.current = r.distanceKm;
-    if (r.calories != null && r.calories > 0) bikeCaloriesRef.current = r.calories;
-  }, [running, r.power, r.cadence, r.speed, r.distanceKm, r.calories]);
+    a.power = peak(a.power, r.power);
+    a.cadence = peak(a.cadence, r.cadence);
+    a.hr = peak(a.hr, hr);
+  }, [running, r.power, r.cadence, hr]);
 
-  const hr = heart.hr ?? r.hr;
+  // Moyennes : un relevé par seconde. Compter les seuls changements de valeur
+  // donnait un poids énorme aux variations et presque aucun aux valeurs stables.
   useEffect(() => {
-    if (!running || hr == null || hr <= 0) return;
-    acc.current.hr = push(acc.current.hr, hr);
-  }, [running, hr]);
+    if (!running) return;
+    const id = setInterval(() => {
+      const a = acc.current;
+      const v = latest.current;
+      for (const k of ['power', 'cadence', 'speed', 'hr'] as const) {
+        const x = v[k];
+        if (x != null && x > 0) a[k] = push(a[k], x);
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [running]);
 
   const durationMin = Math.max(1, Math.round(elapsed / 60000));
-  const estCalories = bikeCaloriesRef.current ?? Math.round((kcalPerHour / 60) * (elapsed / 60000));
+  const measuredKcal = bikeKcal.current.total > 0
+    && bikeKcal.current.total <= MAX_KCAL_PER_MIN * Math.max(1, elapsed / 60000)
+    ? bikeKcal.current.total : undefined;
+  const estCalories = measuredKcal ?? Math.round((kcalPerHour / 60) * (elapsed / 60000));
+  const distanceKm = usesGps
+    ? (gps.reading.distanceKm || null)
+    : (startedAt !== null && bikeDistance.current.seen ? Math.round(bikeDistance.current.total * 100) / 100 : null);
 
   const start = () => {
     setStartedAt(Date.now());
     setPausedAt(null);
     setSaved(false);
     acc.current = { power: EMPTY_ACC, cadence: EMPTY_ACC, speed: EMPTY_ACC, hr: EMPTY_ACC };
-    distanceRef.current = null;
-    bikeCaloriesRef.current = null;
+    // On garde `last` : ce qui a été pédalé avant « Commencer » ne compte pas.
+    bikeDistance.current = { ...bikeDistance.current, total: 0, seen: false };
+    bikeKcal.current = { ...bikeKcal.current, total: 0, seen: false };
     if (usesGps) { gps.reset(); gps.start(); }
     if (hapticsEnabled && navigator.vibrate) navigator.vibrate(20);
   };
@@ -142,20 +214,25 @@ const screenClass = useScreenClass();
       if (!ok) return;
     }
     const a = acc.current;
+    // D'après ce qui a été reçu, pas d'après l'état final : un capteur coupé en
+    // fin de sortie a quand même mesuré.
+    const fromBike = !!(a.power.max || a.cadence.max || a.speed.max || bikeDistance.current.seen || measuredKcal);
     const stats: CardioStats = {
       avgPower: avg(a.power),
       maxPower: a.power.max || undefined,
       avgCadence: avg(a.cadence),
       maxCadence: a.cadence.max || undefined,
-      avgSpeed: avg(a.speed),
-      distanceKm: usesGps ? (gps.reading.distanceKm || undefined) : (distanceRef.current ?? undefined),
+      // Au GPS : distance ÷ temps, plus juste qu'une moyenne des vitesses lissées.
+      avgSpeed: usesGps
+        ? (distanceKm && elapsed > 0 ? Math.round((distanceKm / (elapsed / 3600000)) * 100) / 100 : undefined)
+        : avg(a.speed),
+      distanceKm: distanceKm || undefined,
       avgHr: avg(a.hr),
       maxHr: a.hr.max || undefined,
-      source: usesGps ? (gps.status === 'tracking' ? 'gps' : 'manuel')
-        : bike.status === 'connected' ? 'bluetooth' : 'manuel',
+      source: usesGps ? (distanceKm ? 'gps' : 'manuel') : fromBike ? 'bluetooth' : 'manuel',
       deviceName: usesGps ? undefined : (bike.deviceName ?? undefined),
     };
-    addCardioEntry(mode, durationMin, undefined, stats, bikeCaloriesRef.current ?? undefined);
+    addCardioEntry(mode, durationMin, undefined, stats, measuredKcal);
     setSaved(true);
     bike.disconnect();
     gps.stop();
@@ -196,6 +273,11 @@ const screenClass = useScreenClass();
           <p style={cardLabel}>Capteurs</p>
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             {usesGps ? (
+              gps.status === 'denied' ? (
+                <button onClick={gps.start} style={{ ...connectBtn, color: '#e08a30' }}>
+                  Position refusée · Réessayer
+                </button>
+              ) : (
               <span
                 style={{
                   ...connectBtn,
@@ -207,10 +289,10 @@ const screenClass = useScreenClass();
                 {gps.status === 'tracking'
                   ? `GPS actif${gps.reading.accuracyM != null ? ` · ±${gps.reading.accuracyM} m` : ''}`
                   : gps.status === 'requesting' ? 'Recherche du signal…'
-                  : gps.status === 'denied' ? 'Position refusée'
                   : gps.status === 'unsupported' ? 'GPS indisponible'
                   : 'GPS au départ'}
               </span>
+              )
             ) : (
             <button
               onClick={bike.status === 'connected' ? bike.disconnect : bike.connect}
@@ -231,13 +313,13 @@ const screenClass = useScreenClass();
               style={{
                 ...connectBtn,
                 flex: '0 0 auto',
-                width: 92,
+                minWidth: 92,
                 borderColor: heart.status === 'connected' ? 'rgba(224,48,48,0.5)' : 'var(--border-strong)',
                 color: heart.status === 'connected' ? 'var(--brand-1)' : 'var(--text-secondary)',
                 opacity: heart.isSupported ? 1 : 0.5,
               }}
             >
-              {heart.status === 'connected' ? (<><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 4 }}><IconCheck size={12} /></span>Ceinture</>) : 'Ceinture'}
+              {heart.status === 'connected' ? (<><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 4 }}><IconCheck size={12} /></span>Ceinture</>) : heart.status === 'connecting' ? 'Connexion…' : 'Ceinture'}
             </button>
           </div>
 
@@ -245,6 +327,13 @@ const screenClass = useScreenClass();
             <p style={note}>
               La position s'active au départ, pas avant : inutile de faire tourner le GPS pendant que
               tu lis cet écran. Contrairement au Bluetooth, elle fonctionne sur iPhone.
+            </p>
+          )}
+          {usesGps && (
+            <p style={note}>
+              {wakeLockEnabled
+                ? "Garde l'appli ouverte et l'écran allumé, sinon le GPS s'arrête."
+                : "Active « Garder l'écran allumé » dans les Réglages : écran éteint, le GPS s'arrête."}
             </p>
           )}
           {usesGps && gps.error && <p style={{ ...note, color: '#e08a30' }}>{gps.error}</p>}
@@ -256,6 +345,7 @@ const screenClass = useScreenClass();
             </p>
           )}
           {bike.error && <p style={{ ...note, color: '#e08a30' }}>{bike.error}</p>}
+          {heart.error && <p style={{ ...note, color: '#e08a30' }}>{heart.error}</p>}
         </div>
 
         {/* ── Chrono ── */}
@@ -264,7 +354,7 @@ const screenClass = useScreenClass();
           <p style={chrono} className="tabular">{fmtChrono(elapsed)}</p>
           <p style={{ ...note, marginTop: 2 }}>
             {estCalories} kcal
-            {bikeCaloriesRef.current != null ? ' (mesurées par le vélo)' : ' (estimées)'}
+            {measuredKcal != null ? ' (mesurées par le vélo)' : ' (estimées)'}
           </p>
         </div>
 
@@ -272,7 +362,7 @@ const screenClass = useScreenClass();
         <div style={statsGrid}>
           {usesGps ? (
             <>
-              <Stat label="Distance" value={r.distanceKm} unit="km" decimals={2} />
+              <Stat label="Distance" value={distanceKm} unit="km" decimals={2} />
               <div className="glass-card" style={statTile}>
                 <span style={statLabel}>Allure</span>
                 <span style={statValue} className="tabular">{fmtPace(gps.reading.paceSecPerKm)}</span>
@@ -285,7 +375,7 @@ const screenClass = useScreenClass();
               <Stat label="Puissance" value={r.power} unit="W" />
               <Stat label="Cadence" value={r.cadence} unit="rpm" />
               <Stat label="Vitesse" value={r.speed} unit="km/h" decimals={1} />
-              <Stat label="Distance" value={r.distanceKm} unit="km" decimals={2} />
+              <Stat label="Distance" value={distanceKm} unit="km" decimals={2} />
             </>
           )}
           <Stat label="Fréq. cardiaque" value={hr} unit="bpm" accent />
@@ -296,8 +386,17 @@ const screenClass = useScreenClass();
           <div className="glass-card" style={card}>
             <p style={cardLabel}>Moyennes de la sortie</p>
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <MiniStat label="Puiss. moy." value={avg(acc.current.power)} unit="W" />
-              <MiniStat label="Cad. moy." value={avg(acc.current.cadence)} unit="rpm" />
+              {usesGps ? (
+                <>
+                  <MiniStat label="Allure moy." value={distanceKm && distanceKm >= 0.05 ? fmtPace(Math.round(elapsed / 1000 / distanceKm)) : undefined} unit="/ km" />
+                  <MiniStat label="Vitesse moy." value={distanceKm && elapsed > 0 ? (distanceKm / (elapsed / 3600000)).toFixed(1) : undefined} unit="km/h" />
+                </>
+              ) : (
+                <>
+                  <MiniStat label="Puiss. moy." value={avg(acc.current.power)} unit="W" />
+                  <MiniStat label="Cad. moy." value={avg(acc.current.cadence)} unit="rpm" />
+                </>
+              )}
               <MiniStat label="FC moy." value={avg(acc.current.hr)} unit="bpm" />
             </div>
           </div>
@@ -335,13 +434,13 @@ const Stat: React.FC<{ label: string; value: number | null | undefined; unit: st
   </div>
 );
 
-const MiniStat: React.FC<{ label: string; value?: number; unit: string }> = ({ label, value, unit }) => (
+const MiniStat: React.FC<{ label: string; value?: number | string; unit: string }> = ({ label, value, unit }) => (
   <div className="glass-tile" style={miniTile}>
     <span style={{ color: 'var(--text-dim)', fontSize: 9, fontWeight: 700, letterSpacing: 1 }}>{label}</span>
     <span style={{ color: 'var(--text-secondary)', fontSize: 15, fontWeight: 800, marginTop: 2 }} className="tabular">
       {value == null ? '—' : value}
     </span>
-    <span style={{ color: 'var(--text-micro)', fontSize: 9 }}>{unit}</span>
+    <span style={{ color: 'var(--text-muted)', fontSize: 9 }}>{unit}</span>
   </div>
 );
 
@@ -378,7 +477,7 @@ const statTile: React.CSSProperties = {
 };
 const statLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 9.5, fontWeight: 700, letterSpacing: 0.6, textAlign: 'center' };
 const statValue: React.CSSProperties = { fontSize: 24, fontWeight: 800, letterSpacing: -1, marginTop: 3 };
-const statUnit: React.CSSProperties = { color: 'var(--text-micro)', fontSize: 10, fontWeight: 600 };
+const statUnit: React.CSSProperties = { color: 'var(--text-muted)', fontSize: 10, fontWeight: 600 };
 const miniTile: React.CSSProperties = {
   flex: 1, borderRadius: 17, padding: '9px 4px', display: 'flex', flexDirection: 'column', alignItems: 'center',
 };
