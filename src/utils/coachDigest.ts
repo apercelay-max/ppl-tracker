@@ -10,14 +10,14 @@
 //  1. tout ce qui est chiffré ici sort de utils/training.ts, jamais d'un
 //     calcul improvisé — sinon deux endroits de l'appli donneraient deux
 //     réponses différentes à la même question ;
-//  2. c'est un RÉSUMÉ. L'historique brut de Léo fait ~200 Ko de séries : on
+//  2. c'est un RÉSUMÉ. L'historique brut fait ~200 Ko de séries : on
 //     l'envoie agrégé et arrondi, autour de 2 à 4 Ko. Un digest plus gros
 //     coûte des jetons, ralentit la réponse, et noie l'information utile.
 //
 // Aucun appel réseau ici, aucune dépendance au store : une fonction pure,
 // qu'on peut appeler dans un test avec un historique fabriqué.
 
-import { isPerformedSet } from './weight';
+import { isPerformedSet, isTimedTarget } from './weight';
 import type { BodyWeightEntry, HistoryEntry, WorkoutDay } from '../data/types';
 import type { CoachNewProgram, CoachProgramView, CoachProposal } from './coachPatch';
 import type { TrainingProfile } from './onboardingQuiz';
@@ -34,6 +34,12 @@ import {
   wasSubstituted,
 } from './training';
 import { lookupExercise, primaryGroupOf } from './muscleMap';
+import { calendarDaysSince } from './streak';
+
+/** Plafond de séries par muscle et par semaine à cet âge : le même que celui
+ *  affiché avec les sources et imposé aux programmes proposés (coachPatch.ts).
+ *  Plus bas que le repère du coach local : c'est celui que l'IA doit suivre. */
+export const VOLUME_MAX_ADO = 14;
 
 const DAY_MS = 86400000;
 const WEEK_MS = 7 * DAY_MS;
@@ -193,12 +199,11 @@ export interface CoachAiRequest {
   digest: CoachDigest;
   /** Question libre de l'utilisateur. Obligatoire en mode « chat ». */
   question?: string;
-  /** Programme actuel, en mode « chat » et au premier tour seulement : sans
-   *  lui le coach ne peut rien proposer de modifiable, faute d'identifiants
+  /** Programme actuel, en mode « chat » (le serveur ne le transmet que s'il le
+   *  faut) : sans lui le coach ne peut rien proposer de modifiable, faute d'identifiants
    *  réels. Construit par `utils/coachPatch.buildProgramView`. */
   program?: CoachProgramView;
-  /** Index du catalogue au format « identifiant|Nom », premier tour du chat
-   *  seulement. Le coach doit choisir un exercice DEDANS. */
+  /** Index du catalogue au format « identifiant|Nom », mode « chat ». Le coach doit choisir un exercice DEDANS. */
   catalog?: string[];
   /** Conversation en cours (mode « chat ») : identifiant de l'échange
    *  précédent, renvoyé par l'API. C'est Google qui garde l'historique — on
@@ -230,19 +235,21 @@ export type CoachAiProvider = 'groq' | 'gemini';
  *  commente, il ne recalcule rien (charges comprises). */
 export interface DailyContext {
   firstName?: string;
+  /** Unité réglée dans l'appli : charges et tonnages ci-dessous sont déjà dedans. */
+  unit: 'kg' | 'lbs';
   /** Jour de la semaine, ex. « samedi ». */
   weekday: string;
   week: {
     sessions: number;
     goal?: number;
-    tonnageKg: number;
-    previousTonnageKg: number;
+    tonnage: number;
+    previousTonnage: number;
   };
   /** Séance conseillée aujourd'hui. */
   session?: {
     name: string;
     focus?: string;
-    exercises: Array<{ name: string; sets: number; reps: string; suggestedKg?: number; advice?: string }>;
+    exercises: Array<{ name: string; sets: number; reps: string; suggested?: number }>;
   };
   hoursSinceLastSession?: number;
 }
@@ -330,14 +337,16 @@ const countCompletedSets = (entry: HistoryEntry): number =>
 const fitOf = (lastReps: number | null, target: string | undefined): DigestExercise['fit'] => {
   if (lastReps === null || !target) return undefined;
   const range = parseRepRange(target);
-  if (!range) return undefined;
+  if (!range || isTimedTarget(target)) return undefined; // une durée ne se juge pas comme des répétitions
   if (lastReps < range.min) return 'sous';
+  if (range.openEnded) return 'dans'; // « 5+ » : dépasser le minimum est le but
   if (lastReps > range.max) return 'au-dessus';
   if (lastReps === range.max && range.max !== range.min) return 'haut';
   return 'dans';
 };
 
-/** Nom lisible d'un exercice, quel que soit le programme d'où il vient. */
+/** Nom lisible d'un exercice, quel que soit le programme d'où il vient
+ *  (intégré, importé ou généré). */
 const nameOf = (exerciseId: string): string | null => {
   const indexed = lookupExercise(exerciseId);
   if (indexed) return indexed.name;
@@ -378,6 +387,10 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
   // ont besoin de tout voir (détection de plateau sur le meilleur de tous les
   // temps). Tout le reste se lit sur la fenêtre.
   const windowed = input.history.filter((h) => h.date >= cutoff);
+  // Les moyennes ne portent que sur les semaines depuis la première séance :
+  // sinon quelqu'un qui débute passe pour irrégulier (9 semaines vides).
+  const firstDate = input.history.reduce((min, h) => Math.min(min, h.date), now);
+  const activeWeeks = Math.min(weeks, Math.max(1, Math.ceil((now - firstDate) / WEEK_MS)));
 
   // ── Profil ──
   const profile = input.profile ?? null;
@@ -432,11 +445,14 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
   }
 
   const exercises: DigestExercise[] = [];
-  // Les plus travaillés d'abord : c'est là que se joue la progression.
-  const ordered = Array.from(aggs.values()).sort((a, b) => b.sessions - a.sessions).slice(0, MAX_EXERCISES);
+  // Les plus travaillés d'abord : c'est là que se joue la progression. Les
+  // exercices sans nom sont écartés AVANT la coupe, pour ne pas occuper une place.
+  const ordered = Array.from(aggs.values())
+    .filter((a) => nameOf(a.id) !== null)
+    .sort((a, b) => b.sessions - a.sessions)
+    .slice(0, MAX_EXERCISES);
   for (const agg of ordered) {
-    const name = nameOf(agg.id);
-    if (!name) continue; // exercice inconnu de tous les programmes : rien à en dire
+    const name = nameOf(agg.id) as string;
 
     // Le 1RM estimé se lit sur la fenêtre uniquement, sinon la « tendance »
     // partirait d'une séance vieille de six mois.
@@ -468,7 +484,7 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
 
   // ── Volume par groupe musculaire ──
   const thisWeek = getEffectiveWeeklySets(input.history, 1);
-  const overWindow = getEffectiveWeeklySets(input.history, weeks);
+  const overWindow = getEffectiveWeeklySets(input.history, activeWeeks);
   const thisWeekByGroup = new Map(thisWeek.map((v) => [v.group, v.perWeek]));
   const volume: DigestVolume[] = overWindow.map((v) => ({
     group: v.group,
@@ -477,18 +493,22 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
   }));
 
   // ── Plateaux ──
-  // detectPlateaus lit tout l'historique : un plateau se définit par rapport
-  // au meilleur de TOUS les temps, pas au meilleur des 10 dernières semaines.
+  // detectPlateaus reçoit tout l'historique : il compare au meilleur du dernier
+  // bloc de pratique continue, qui peut dépasser la fenêtre du résumé.
   const plateaus: DigestPlateau[] = detectPlateaus(input.history)
     .slice(0, 4)
     .map((p) => ({ name: p.exerciseName, weeksStuck: p.weeksStuck, bestE1rm: p.bestE1RM }));
 
   // ── Tonnage hebdomadaire et régularité ──
-  const buckets = bucketByWeek(input.history, weeks); // plus ancien → plus récent
+  const buckets = bucketByWeek(input.history, activeWeeks); // plus ancien → plus récent
   const weeklyTonnage = buckets.map((b) => b.tonnage);
   const weeklyGoal = input.weeklySessionGoal;
   const emptyWeeks = buckets.filter((b) => b.sessionCount === 0).length;
-  const weeksBelowGoal = weeklyGoal ? buckets.filter((b) => b.sessionCount < weeklyGoal).length : 0;
+  // La toute première semaine n'est pas finie : elle ne compte pas comme ratée.
+  const firstWeekRunning = now - firstDate < WEEK_MS;
+  const weeksBelowGoal = weeklyGoal && !firstWeekRunning
+    ? buckets.filter((b) => b.sessionCount < weeklyGoal).length
+    : 0;
 
   // Plus longue coupure : on compare la FIN d'une séance au début de la
   // suivante — `date` est l'heure de début, la durée est à part dans
@@ -504,7 +524,7 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
   const last = input.history[0];
   const lastEnd = last ? last.date + (last.durationMs || 0) : now;
   const consistency: DigestConsistency = {
-    sessionsPerWeek: round1(windowed.length / weeks),
+    sessionsPerWeek: round1(windowed.length / activeWeeks),
     weeksBelowGoal,
     emptyWeeks,
     longestGapDays: Math.round(longestGapDays),
@@ -516,7 +536,7 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
   const recentSessions: DigestSession[] = windowed.slice(0, MAX_SESSIONS).map((entry) => {
     const workout = input.resolveWorkout(entry.dayId);
     const session: DigestSession = {
-      daysAgo: Math.max(0, Math.floor((now - entry.date) / DAY_MS)),
+      daysAgo: Math.max(0, calendarDaysSince(entry.date, now)),
       name: workout?.name ?? entry.dayId,
       tonnageKg: Math.round(tonnageOf(entry)),
       sets: countCompletedSets(entry),
@@ -527,7 +547,7 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
   });
 
   const digest: CoachDigest = {
-    windowWeeks: weeks,
+    windowWeeks: activeWeeks,
     sessions: windowed.length,
     athlete,
     exercises,
@@ -540,7 +560,7 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
       volumeMin: COACH_LIMITS.volumeMin,
       volumeGoodMin: COACH_LIMITS.volumeGoodMin,
       volumeGoodMax: COACH_LIMITS.volumeGoodMax,
-      volumeMax: COACH_LIMITS.volumeMax,
+      volumeMax: VOLUME_MAX_ADO,
       perfDropPct: COACH_LIMITS.perfDropPct,
       proteinPerKg: COACH_LIMITS.proteinPerKg,
       proteinMeals: COACH_LIMITS.proteinMeals,

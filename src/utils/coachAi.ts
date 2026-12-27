@@ -8,6 +8,7 @@
 // instantanément et sans réseau. L'IA sert au bilan de fond, qui a le droit
 // de prendre trois secondes.
 
+import { create } from 'zustand';
 import { buildCoachDigest } from './coachDigest';
 import type {
   CoachAiBrief, CoachAiRequest, CoachAiResponse, CoachChatTurn, CoachDigest, CoachDigestInput,
@@ -16,6 +17,9 @@ import type { CoachPatchOp, CoachProgramView, NewProgramPreview, PatchChange } f
 import type { Program } from '../data/programs';
 
 export const COACH_AI_ENDPOINT = '/api/coach';
+
+/** Même limite que api/coach.ts, qui coupe sans le dire au-delà. */
+export const MAX_QUESTION_CHARS = 500;
 
 // ─── Clé d'API saisie dans l'appli ────────────────────────────────────────
 //
@@ -46,6 +50,9 @@ export const readStoredApiKey = (): string => {
   }
 };
 
+/** Prévient l'accueil que la clé a changé. */
+export const COACH_KEY_EVENT = 'ppl-coach-key';
+
 export const writeStoredApiKey = (key: string): void => {
   try {
     const clean = key.trim();
@@ -55,6 +62,7 @@ export const writeStoredApiKey = (key: string): void => {
     // Navigation privée ou stockage plein : on n'a pas de quoi prévenir
     // utilement ici, l'appel suivant dira simplement que la clé manque.
   }
+  window.dispatchEvent(new Event(COACH_KEY_EVENT));
 };
 
 /** Masque une clé pour l'affichage : « AIza…7x4K ». */
@@ -223,7 +231,17 @@ export interface ChatState {
   /** Dernier échange connu de Google. Absent = la prochaine question démarre
    *  une conversation neuve. */
   interactionId?: string;
+  /** Empreinte du programme que cet échange connaît : s'il a changé depuis
+   *  (ici ou ailleurs dans l'appli), on repart d'un échange neuf. */
+  programStamp?: string;
 }
+
+/** Empreinte courte d'un programme envoyé au coach (hachage djb2). */
+export const programStampOf = (program: CoachProgramView): string => {
+  let hash = 5381;
+  for (const char of JSON.stringify(program)) hash = (hash * 33 + char.charCodeAt(0)) | 0;
+  return String(hash);
+};
 
 /** Au-delà, on oublie les plus vieux messages : c'est de l'affichage, et le
  *  contexte réel vit chez Google, pas dans cette liste. */
@@ -270,6 +288,57 @@ export const clearChat = (): void => {
   }
 };
 
+// ─── État de l'écran Coach ────────────────────────────────────────────────
+//
+// Une réponse peut mettre jusqu'à 50 s à arriver, et l'écran a le temps d'être
+// quitté puis rouvert. La conversation et les attentes vivent donc ici, hors du
+// composant : sinon la réponse tombe dans un écran démonté et le suivant
+// réécrit le stockage par-dessus. Rien de tout ça n'est synchronisé.
+
+interface CoachSession {
+  chat: ChatState;
+  /** Texte en cours de saisie ; reçoit aussi la question qui n'est pas partie. */
+  question: string;
+  asking: boolean;
+  chatError: string | null;
+  /** Question à renvoyer avec « Réessayer ». */
+  failedQuestion: string | null;
+  /** Incrémenté par « Effacer » : une réponse qui arrive après n'a plus de question. */
+  epoch: number;
+  brief: CachedBrief | null;
+  briefLoading: boolean;
+  briefError: string | null;
+  needsKey: boolean;
+}
+
+export const useCoachSession = create<CoachSession>(() => ({
+  chat: readChat(),
+  question: '',
+  asking: false,
+  chatError: null,
+  failedQuestion: null,
+  epoch: 0,
+  brief: readCachedBrief(),
+  briefLoading: false,
+  briefError: null,
+  needsKey: false,
+}));
+
+/** Toujours partir de la conversation du moment : pendant l'attente, une
+ *  proposition a pu être traitée, et elle redeviendrait « en attente ». */
+export const commitChat = (update: (prev: ChatState) => ChatState): void => {
+  const chat = update(useCoachSession.getState().chat);
+  useCoachSession.setState({ chat });
+  writeChat(chat);
+};
+
+export const resetChat = (): void => {
+  clearChat();
+  useCoachSession.setState((s) => ({
+    chat: { messages: [] }, asking: false, chatError: null, failedQuestion: null, epoch: s.epoch + 1,
+  }));
+};
+
 interface SendChatOptions {
   digest: CoachDigest;
   question: string;
@@ -277,12 +346,11 @@ interface SendChatOptions {
   /** Les derniers messages AVANT cette question : Groq, qui ne garde aucun historique, en a besoin. */
   history?: CoachChatTurn[];
   apiKey?: string;
-  /** Programme actuel : joint uniquement quand la conversation démarre, sinon
-   *  on le renverrait à chaque message pour rien. Sans lui, le coach ne peut
-   *  proposer aucune modification (il n'a pas les identifiants réels). */
+  /** Programme actuel : sans lui, le coach ne peut proposer aucune
+   *  modification (il n'a pas les identifiants réels). */
   program?: CoachProgramView;
-  /** Index du catalogue (`buildCatalogIndex`), premier tour seulement : sans
-   *  lui le coach ne peut pas désigner un exercice existant. */
+  /** Index du catalogue (`buildCatalogIndex`) : sans lui le coach ne peut pas
+   *  désigner un exercice existant. */
   catalog?: string[];
 }
 
@@ -291,11 +359,11 @@ interface SendChatOptions {
 export const sendChatMessage = async (options: SendChatOptions): Promise<CoachAiResponse> => {
   const { digest, question, previousInteractionId, history, apiKey, program, catalog } = options;
 
+  // Programme et catalogue partent à chaque message : en cours de conversation,
+  // c'est le serveur qui sait s'il faut les transmettre (Google saturé, Groq
+  // prend le relais et n'a rien gardé).
   const first = await requestCoachAi({
-    mode: 'chat', digest, question, previousInteractionId, history, apiKey,
-    // Premier tour seulement.
-    program: previousInteractionId ? undefined : program,
-    catalog: previousInteractionId ? undefined : catalog,
+    mode: 'chat', digest, question, previousInteractionId, history, apiKey, program, catalog,
   });
 
   if (!first.ok && first.code === 'CONVERSATION_PERDUE') {

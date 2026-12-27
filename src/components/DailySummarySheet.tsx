@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import type { DailyBriefState } from '../hooks/useDailyBrief';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
-import { formatWeightForDisplay, weightUnitLabel } from '../utils/weight';
+import { formatWithUnit, kgToLbs, weightUnitLabel } from '../utils/weight';
 import { getMuscleRecoverySummary } from '../utils/training';
 
 interface DailySummarySheetProps {
@@ -31,8 +31,35 @@ export const DailySummarySheet: React.FC<DailySummarySheetProps> = ({ firstName,
   const { cached, plan, loading, error, refresh } = state;
   const daily = cached?.daily;
   const session = plan.context.session;
-  const week = plan.context.week;
-  const kgLabel = (kg: number) => `${formatWeightForDisplay(String(kg), unit)} ${weightUnitLabel(unit)}`;
+  const week = plan.week;
+  const kgLabel = (kg: number) => formatWithUnit(kg, unit);
+  const totalLabel = (kg: number) => Math.round(unit === 'kg' ? kg : kgToLbs(kg)).toLocaleString('fr-FR');
+
+  // Feuille modale : le focus y entre, y reste, Échap la ferme, puis il revient d'où il venait.
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); return; }
+      if (e.key !== 'Tab') return;
+      const buttons = sheetRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+      if (!buttons?.length) return;
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      const inside = sheetRef.current?.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      opener?.focus?.({ preventScroll: true });
+    };
+  }, []);
 
   // Séances par jour de la semaine en cours (lundi → dimanche).
   const perDay = useMemo(() => {
@@ -61,8 +88,8 @@ export const DailySummarySheet: React.FC<DailySummarySheetProps> = ({ firstName,
   const step = (): React.CSSProperties => ({ animationDelay: `${0.15 + 0.1 * n++}s` });
 
   return (
-    <div style={overlay} role="dialog" aria-modal="true" aria-label="Résumé du jour">
-      <button style={closeBtn} onClick={onClose} aria-label="Fermer">✕</button>
+    <div ref={sheetRef} className="daily-sheet" style={overlay} role="dialog" aria-modal="true" aria-label="Résumé du jour">
+      <button ref={closeRef} style={closeBtn} onClick={onClose} aria-label="Fermer">✕</button>
       <div style={scroll}>
         <div style={column}>
           <p className="daily-in" style={{ ...eyebrow, ...step() }}>
@@ -78,8 +105,8 @@ export const DailySummarySheet: React.FC<DailySummarySheetProps> = ({ firstName,
             <h2 style={sub}>Ta semaine</h2>
             <div style={stats}>
               <Stat value={`${week.sessions}${week.goal ? ` / ${week.goal}` : ''}`} label="séances" />
-              <Stat value={`${week.tonnageKg}`} label="kg soulevés" />
-              <Stat value={weightDelta === null ? '—' : `${weightDelta > 0 ? '+' : ''}${weightDelta} %`} label="vs sem. dernière" />
+              <Stat value={totalLabel(week.tonnageKg)} label={`${weightUnitLabel(unit)} soulevés`} />
+              <Stat value={weightDelta === null ? '—' : `${weightDelta > 0 ? '+' : ''}${weightDelta} %`} label="vs sem. d’avant, même jour" />
             </div>
             <div style={dayRow}>
               {DAY_LETTERS.map((l, i) => (
@@ -104,7 +131,7 @@ export const DailySummarySheet: React.FC<DailySummarySheetProps> = ({ firstName,
             {last && lastName && (
               <p style={text}>
                 Dernière séance : {lastName}, {Math.round(last.durationMs / 60000)} min
-                {typeof last.tonnage === 'number' ? `, ${Math.round(last.tonnage)} kg soulevés` : ''}
+                {typeof last.tonnage === 'number' ? `, ${totalLabel(last.tonnage)} ${weightUnitLabel(unit)} soulevés` : ''}
                 {typeof last.rpe === 'number' ? `, ressenti ${last.rpe}/10` : ''}.
               </p>
             )}
@@ -158,9 +185,9 @@ const Stat: React.FC<{ value: string; label: string }> = ({ value, label }) => (
 );
 
 const overlay: React.CSSProperties = { position: 'fixed', inset: 0, background: '#000', zIndex: 1000, display: 'flex', flexDirection: 'column', animation: 'dailyScreenIn 0.45s ease both' };
-const scroll: React.CSSProperties = { flex: 1, overflowY: 'auto', padding: 'calc(env(safe-area-inset-top, 0px) + 36px) 20px calc(env(safe-area-inset-bottom, 0px) + 32px)' };
+const scroll: React.CSSProperties = { flex: 1, overflowY: 'auto', padding: 'calc(env(safe-area-inset-top, 0px) + 44px) 20px calc(env(safe-area-inset-bottom, 0px) + 32px)' };
 const column: React.CSSProperties = { maxWidth: 560, margin: '0 auto' };
-const closeBtn: React.CSSProperties = { position: 'absolute', top: 'calc(env(safe-area-inset-top, 0px) + 14px)', right: 16, zIndex: 2, width: 36, height: 36, borderRadius: 18, border: 'none', background: 'rgba(255,255,255,0.1)', color: '#fff', fontSize: 16 };
+const closeBtn: React.CSSProperties = { position: 'absolute', top: 'calc(env(safe-area-inset-top, 0px) + 10px)', right: 12, zIndex: 2, width: 44, height: 44, borderRadius: 22, border: 'none', background: 'rgba(255,255,255,0.1)', color: '#fff', fontSize: 16 };
 const eyebrow: React.CSSProperties = { color: 'rgba(255,255,255,0.5)', fontSize: 12, fontWeight: 600, letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 6 };
 const title: React.CSSProperties = { color: '#fff', fontSize: 34, fontWeight: 800, letterSpacing: -0.5, lineHeight: 1.1, margin: 0 };
 const lead: React.CSSProperties = { color: 'rgba(255,255,255,0.85)', fontSize: 16, lineHeight: 1.5, margin: '14px 0 26px' };

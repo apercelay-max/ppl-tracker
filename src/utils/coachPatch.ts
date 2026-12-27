@@ -19,6 +19,9 @@
 import type { Exercise, WorkoutDay } from '../data/types';
 import type { Program } from '../data/programs';
 import { parseRepRange } from './training';
+import { baseGroupOf, isMuscleGroup, volumeGroupOf } from './muscleMap';
+import { isTimedTarget } from './weight';
+import { VOLUME_MAX_ADO } from './coachDigest';
 import { findCatalogExercise } from './catalogMatch';
 import { EXERCISE_CATALOG } from '../data/exercisesCatalog';
 import type { CatalogExercise } from '../data/exercisesCatalog';
@@ -50,10 +53,10 @@ export const PATCH_LIMITS = {
   maxOps: 8,
   /** Une séance vidée de ses exercices casserait l'accueil et le cycle. */
   minExercisesPerDay: 2,
-  /** Plafond de séries par groupe musculaire et par SEMAINE. Même repère que
-   *  COACH_LIMITS.volumeMax, appliqué ici à un programme entier proposé par
-   *  le coach. (NSCA / Lloyd et al. 2014) */
-  volumeMaxHebdo: 14,
+  /** Plafond de séries par groupe musculaire et par SEMAINE, appliqué aux
+   *  modifications comme aux programmes entiers proposés par le coach.
+   *  (NSCA / Lloyd et al. 2014) */
+  volumeMaxHebdo: VOLUME_MAX_ADO,
 } as const;
 
 // ─── Ce que le modèle voit du programme ───────────────────────────────────
@@ -108,9 +111,9 @@ export const buildProgramView = (program: Program): CoachProgramView => ({
 // poulie haute », un exercice de biceps. Un mauvais appariement est pire
 // qu'un refus : il mettrait le mauvais exercice dans la séance.
 //
-// L'index pèse environ 12 Ko, envoyé au PREMIER message d'une conversation
-// seulement (ensuite l'échange est gardé côté Google). C'est le prix de
-// l'exactitude, et il est payé une fois.
+// L'index pèse environ 12 Ko. L'appli le joint à chaque message, mais Google ne
+// le reçoit qu'au premier (ensuite l'échange est gardé de son côté). C'est le
+// prix de l'exactitude.
 
 /** Une ligne par exercice : « identifiant|Nom ». */
 export const buildCatalogIndex = (): string[] =>
@@ -143,6 +146,51 @@ export interface CoachProposal {
   raison: string;
   ops: CoachPatchOp[];
 }
+
+// ─── Lecture des valeurs du modèle ────────────────────────────────────────
+
+/** Groq répond en JSON sans schéma imposé : « 4 » ou « 150 s » arrivent parfois
+ *  en texte. NaN = illisible, undefined = rien demandé. */
+const toNumber = (value: unknown): number | undefined => {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  const match = typeof value === 'string' ? /^\s*(\d+(?:[.,]\d+)?)\s*(?:s|sec|secondes?)?\s*$/i.exec(value) : null;
+  return match ? Number(match[1].replace(',', '.')) : NaN;
+};
+
+const toRepsText = (value: unknown): string | undefined =>
+  typeof value === 'number' ? String(value) : typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+
+/** Durée d'un exercice tenu, en secondes. */
+const HOLD_MIN = 10;
+const HOLD_MAX = 90;
+
+const SIDE = String.raw`(?:\s*(?:\/\s*|par\s+)(?:jambe|côté|cote|sens|bras))?`;
+const REPS_PATTERN = new RegExp(String.raw`^(\d+)(?:\s*(?:[-–]|à)\s*(\d+))?(?:\s*(?:reps?|répétitions))?${SIDE}$`, 'i');
+const HOLD_PATTERN = new RegExp(String.raw`^(\d+)(?:\s*(?:[-–]|à)\s*(\d+))?\s*(?:s|sec|secondes?)${SIDE}$`, 'i');
+
+/**
+ * Juge des répétitions proposées. Le texte ENTIER doit être reconnu : lire
+ * seulement le premier nombre laissait passer « 8-12 jusqu'à l'échec ».
+ * `timed` : l'exercice se tient en secondes (gainage, étirement).
+ * Renvoie la raison du refus, ou null si c'est bon.
+ */
+const repsProblem = (text: string, timed: boolean): string | null => {
+  const hold = HOLD_PATTERN.exec(text);
+  const match = hold ?? REPS_PATTERN.exec(text);
+  if (!match) return `« ${text} » n'est pas une fourchette de répétitions acceptée (pas d'échec ni de maximum).`;
+  const min = Number(match[1]);
+  const max = match[2] ? Number(match[2]) : min;
+  if (max < min) return `« ${text} » n'est pas une fourchette de répétitions lisible.`;
+  if (hold) {
+    if (!timed) return `« ${text} » : cet exercice se compte en répétitions, pas en secondes.`;
+    if (min < HOLD_MIN || max > HOLD_MAX) return `« ${text} » : une durée doit rester entre ${HOLD_MIN} et ${HOLD_MAX} s.`;
+    return null;
+  }
+  if (min < PATCH_LIMITS.repsMin) return `${text} descend sous ${PATCH_LIMITS.repsMin} répétitions, ce n'est pas conseillé à ton âge.`;
+  if (max > PATCH_LIMITS.repsMax) return `${text} monte trop haut (plus de ${PATCH_LIMITS.repsMax} répétitions).`;
+  return null;
+};
 
 // ─── Validation ───────────────────────────────────────────────────────────
 
@@ -185,6 +233,76 @@ const isCompound = (ex: Exercise): boolean => {
 const alreadyInDay = (day: WorkoutDay, cat: CatalogExercise): boolean =>
   day.exercises.some((e) => e.id === `cat-${cat.id}` || findCatalogExercise(e.id, e.name)?.id === cat.id);
 
+/** Séries hebdomadaires par groupe, pour le plafond. Les synonymes sont réunis,
+ *  et un exercice « ÉPAULES » du catalogue compte avec les trois faisceaux,
+ *  sinon il suffirait de changer de nom de muscle pour passer le plafond. */
+const volumeByGroup = (program: Program): Record<string, number> => {
+  const totals: Record<string, number> = {};
+  let deltoids = 0;
+  for (const { group: raw, sets } of weeklySetsByGroup(program)) {
+    if (!isMuscleGroup(raw)) continue; // échauffement, cardio, « muscle inconnu » d'un import
+    const group = baseGroupOf(raw); // « … — FINITION » compte dans le même plafond
+    if (group.startsWith('DELTOÏDE')) deltoids += sets;
+    const key = group.startsWith('DELTOÏDE') ? group : volumeGroupOf(group);
+    totals[key] = (totals[key] ?? 0) + sets;
+  }
+  if (totals['ÉPAULES']) totals['ÉPAULES'] += deltoids;
+  return totals;
+};
+
+/** Le refus à afficher si ce changement pousse un muscle au-delà du plafond,
+ *  sinon null. Un programme DÉJÀ au-dessus reste modifiable : on ne refuse que
+ *  ce qui ajoute. */
+const volumeExcess = (before: Program, after: Program): string | null => {
+  const old = volumeByGroup(before);
+  for (const [group, sets] of Object.entries(volumeByGroup(after))) {
+    if (sets > PATCH_LIMITS.volumeMaxHebdo && sets > (old[group] ?? 0)) {
+      return `${group.toLowerCase()} : ${sets} séries sur la semaine, le plafond à ton âge est de ${PATCH_LIMITS.volumeMaxHebdo}.`;
+    }
+  }
+  return null;
+};
+
+/** Deux « reglages » sur le même exercice n'en font qu'un (le dernier gagne),
+ *  pour que la carte n'annonce pas deux « avant → après » contradictoires. */
+const mergeSettings = (ops: CoachPatchOp[]): CoachPatchOp[] => {
+  const merged: CoachPatchOp[] = [];
+  const seen = new Map<string, number>();
+  for (const op of ops) {
+    if (op?.op !== 'reglages') { merged.push(op); continue; }
+    const key = `${op.jourId}|${op.exerciceId}`;
+    const at = seen.get(key);
+    if (at === undefined) { seen.set(key, merged.length); merged.push(op); }
+    else merged[at] = { ...merged[at], ...op };
+  }
+  return merged;
+};
+
+/** Au remplacement, on garde les réglages de l'ancien exercice quand ils
+ *  restent dans les limites : changer de mouvement ne doit pas faire passer un
+ *  débutant à plus de séries et plus lourd sans qu'il l'ait demandé. */
+const inheritedSettings = (old: Exercise, added: Exercise, compound: boolean): Partial<Exercise> => {
+  const patch: Partial<Exercise> = {};
+  const floor = compound ? PATCH_LIMITS.restFloorCompound : PATCH_LIMITS.restMin;
+  patch.restSeconds = Math.min(PATCH_LIMITS.restMax, Math.max(floor, old.restSeconds));
+  // Des secondes et des répétitions ne se comparent pas : valeurs du catalogue.
+  if (isTimedTarget(old.targetReps) || isTimedTarget(added.targetReps)) return patch;
+  if (old.sets >= PATCH_LIMITS.setsMin && old.sets <= PATCH_LIMITS.setsMax) patch.sets = old.sets;
+  const range = parseRepRange(old.targetReps);
+  if (range && range.min >= PATCH_LIMITS.repsMin && range.max <= PATCH_LIMITS.repsMax) patch.targetReps = old.targetReps;
+  return patch;
+};
+
+/** Groupes travaillés et durée estimée d'une séance, à refaire quand elle change. */
+const withDaySummary = (day: WorkoutDay): WorkoutDay => {
+  const seconds = day.exercises.reduce((sum, e) => sum + e.sets * (SECONDS_PER_SET + e.restSeconds), 0);
+  return {
+    ...day,
+    muscleGroups: [...new Set(day.exercises.map((e) => e.muscleGroup))].join(' / '),
+    estimatedDuration: `≈ ${Math.round(WARMUP_MINUTES + seconds / 60)} min`,
+  };
+};
+
 /**
  * Vérifie une proposition contre le programme réel. Ne modifie rien : renvoie
  * les opérations retenues, le « avant → après » à afficher, et les rejets.
@@ -216,10 +334,32 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
     return false;
   };
 
-  for (const op of proposed.slice(0, PATCH_LIMITS.maxOps)) {
+  // Le programme tel qu'il serait après les opérations déjà retenues : le
+  // plafond se vérifie sur leur SOMME, pas sur chacune isolément.
+  let working = program;
+  const tryOp = (candidate: CoachPatchOp): string | null => {
+    const next = applyOps(working, [candidate]);
+    const excess = volumeExcess(working, next);
+    if (excess === null) working = next;
+    return excess;
+  };
+
+  // Retraits et remplacements d'abord : un réglage sur un exercice qui disparaît
+  // serait annoncé sur la carte sans jamais exister.
+  const touched = new Set<string>();
+  const kept8 = mergeSettings(proposed.slice(0, PATCH_LIMITS.maxOps));
+  const ordered = [...kept8.filter((op) => op?.op !== 'reglages'), ...kept8.filter((op) => op?.op === 'reglages')];
+
+  for (const op of ordered) {
     const day = findDay(program, op?.jourId ?? '');
     if (!day) {
       rejets.push(`Séance inconnue (${op?.jourId ?? '?'}) : modification ignorée.`);
+      continue;
+    }
+    const exerciseId = op.op === 'ajouter' ? undefined : op.exerciceId;
+    if (exerciseId !== undefined && touched.has(`${day.id}|${exerciseId}`)) {
+      const name = findExercise(day, exerciseId)?.name ?? exerciseId;
+      rejets.push(`${name} : déjà retiré ou remplacé dans cette proposition, le reste est ignoré.`);
       continue;
     }
 
@@ -231,33 +371,40 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
       }
       const kept: CoachPatchOp = { op: 'reglages', jourId: day.id, exerciceId: ex.id };
       let any = false;
+      const rejetsBefore = rejets.length;
+      const series = toNumber(op.series);
+      const reps = toRepsText(op.reps);
+      const reposS = toNumber(op.reposS);
+      if (Number.isNaN(series)) rejets.push(`${ex.name} : nombre de séries illisible (« ${op.series} »).`);
+      if (Number.isNaN(reposS)) rejets.push(`${ex.name} : temps de repos illisible (« ${op.reposS} »).`);
 
-      if (typeof op.series === 'number' && Math.round(op.series) !== ex.sets) {
-        const s = Math.round(op.series);
+      if (series !== undefined && !Number.isNaN(series) && Math.round(series) !== ex.sets) {
+        const s = Math.round(series);
         if (s < PATCH_LIMITS.setsMin || s > PATCH_LIMITS.setsMax) {
           rejets.push(`${ex.name} : ${s} séries, c'est hors des limites (${PATCH_LIMITS.setsMin}-${PATCH_LIMITS.setsMax}).`);
         } else {
-          kept.series = s; any = true;
-          changes.push({ jour: day.name, exercice: ex.name, champ: 'séries', avant: String(ex.sets), apres: String(s) });
+          const excess = tryOp({ op: 'reglages', jourId: day.id, exerciceId: ex.id, series: s });
+          if (excess) {
+            rejets.push(`${ex.name} : ${excess}`);
+          } else {
+            kept.series = s; any = true;
+            changes.push({ jour: day.name, exercice: ex.name, champ: 'séries', avant: String(ex.sets), apres: String(s) });
+          }
         }
       }
 
-      if (typeof op.reps === 'string' && op.reps.trim() !== '' && op.reps !== ex.targetReps) {
-        const range = parseRepRange(op.reps);
-        if (!range) {
-          rejets.push(`${ex.name} : « ${op.reps} » n'est pas une fourchette de répétitions lisible.`);
-        } else if (range.min < PATCH_LIMITS.repsMin) {
-          rejets.push(`${ex.name} : ${op.reps} descend sous ${PATCH_LIMITS.repsMin} répétitions, ce n'est pas conseillé à ton âge.`);
-        } else if (range.max > PATCH_LIMITS.repsMax) {
-          rejets.push(`${ex.name} : ${op.reps} monte trop haut (plus de ${PATCH_LIMITS.repsMax} répétitions).`);
+      if (reps !== undefined && reps !== ex.targetReps) {
+        const problem = repsProblem(reps, isTimedTarget(ex.targetReps) || findCatalogExercise(ex.id, ex.name)?.pattern === 'Gainage');
+        if (problem) {
+          rejets.push(`${ex.name} : ${problem}`);
         } else {
-          kept.reps = op.reps.trim(); any = true;
+          kept.reps = reps; any = true;
           changes.push({ jour: day.name, exercice: ex.name, champ: 'répétitions', avant: ex.targetReps, apres: kept.reps });
         }
       }
 
-      if (typeof op.reposS === 'number' && Math.round(op.reposS) !== ex.restSeconds) {
-        const r = Math.round(op.reposS);
+      if (reposS !== undefined && !Number.isNaN(reposS) && Math.round(reposS) !== ex.restSeconds) {
+        const r = Math.round(reposS);
         const floor = isCompound(ex) ? PATCH_LIMITS.restFloorCompound : PATCH_LIMITS.restMin;
         if (r < floor) {
           rejets.push(
@@ -273,7 +420,13 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
         }
       }
 
-      if (any) ops.push(kept);
+      if (any) {
+        ops.push(kept);
+        working = applyOps(working, [kept]);
+      } else if (rejets.length === rejetsBefore) {
+        // Sans ça, le coach annonce un changement et rien ne s'affiche.
+        rejets.push(`${ex.name} : déjà réglé comme ça.`);
+      }
       continue;
     }
 
@@ -296,6 +449,8 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
 
       if (op.op === 'retirer') {
         removedPerDay.set(day.id, alreadyRemoved + 1);
+        touched.add(`${day.id}|${ex.id}`);
+        working = applyOps(working, [{ op: 'retirer', jourId: day.id, exerciceId: ex.id }]);
         ops.push({ op: 'retirer', jourId: day.id, exerciceId: ex.id });
         changes.push({ jour: day.name, exercice: ex.name, champ: 'retiré de la séance' });
         continue;
@@ -310,8 +465,24 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
         rejets.push(`${cat.name} est déjà dans ${day.name} : remplacement ignoré.`);
         continue;
       }
+      const excess = tryOp({ op: 'remplacer', jourId: day.id, exerciceId: ex.id, catalogueId: cat.id });
+      if (excess) {
+        rejets.push(`${cat.name} : ${excess}`);
+        continue;
+      }
+      touched.add(`${day.id}|${ex.id}`);
       ops.push({ op: 'remplacer', jourId: day.id, exerciceId: ex.id, catalogueId: cat.id });
       changes.push({ jour: day.name, exercice: ex.name, champ: 'remplacé par', apres: cat.name });
+      // Ce qui change en plus du mouvement : à voir AVANT d'appliquer.
+      const added = findDay(working, day.id)?.exercises.find((e) => e.id === `cat-${cat.id}`);
+      if (added) {
+        const diff = (champ: string, avant: string, apres: string) => {
+          if (avant !== apres) changes.push({ jour: day.name, exercice: cat.name, champ, avant, apres });
+        };
+        diff('séries', String(ex.sets), String(added.sets));
+        diff('répétitions', ex.targetReps, added.targetReps);
+        diff('repos', `${ex.restSeconds} s`, `${added.restSeconds} s`);
+      }
       continue;
     }
 
@@ -325,8 +496,21 @@ export const validateProposal = (program: Program, proposal: CoachProposal): Val
         rejets.push(`${cat.name} est déjà dans ${day.name} : ajout ignoré.`);
         continue;
       }
+      if ((findDay(working, day.id)?.exercises.length ?? 0) >= NEW_PROGRAM_LIMITS.exercicesParJourMax) {
+        rejets.push(`${day.name} : déjà ${NEW_PROGRAM_LIMITS.exercicesParJourMax} exercices, la séance serait trop longue avec ${cat.name}.`);
+        continue;
+      }
+      const excess = tryOp({ op: 'ajouter', jourId: day.id, catalogueId: cat.id });
+      if (excess) {
+        rejets.push(`${cat.name} : ${excess}`);
+        continue;
+      }
       ops.push({ op: 'ajouter', jourId: day.id, catalogueId: cat.id });
-      changes.push({ jour: day.name, exercice: cat.name, champ: 'ajouté à la séance' });
+      const added = findDay(working, day.id)?.exercises.find((e) => e.id === `cat-${cat.id}`);
+      changes.push({
+        jour: day.name, exercice: cat.name, champ: 'ajouté à la séance',
+        apres: added ? `(${added.sets}×${added.targetReps}, ${added.restSeconds} s de repos)` : undefined,
+      });
       continue;
     }
 
@@ -383,16 +567,22 @@ export const applyOps = (program: Program, ops: CoachPatchOp[]): Program => {
           const added = day.exercises.find((e) => e.id === `cat-${cat.id}`);
           if (!added) return day;
           const slot = day.exercises.findIndex((e) => e.id === op.exerciceId);
+          const fitted = slot < 0 ? added
+            : { ...added, ...inheritedSettings(day.exercises[slot], added, cat.type === 'Polyarticulaire') };
           const without = day.exercises.filter((e) => e.id !== op.exerciceId && e.id !== added.id);
-          if (slot < 0) return { ...day, exercises: [...without, added] };
-          return { ...day, exercises: [...without.slice(0, slot), added, ...without.slice(slot)] };
+          if (slot < 0) return { ...day, exercises: [...without, fitted] };
+          return { ...day, exercises: [...without.slice(0, slot), fitted, ...without.slice(slot)] };
         }),
       };
       continue;
     }
   }
 
-  return next;
+  // Seules les séances dont les exercices ou les réglages ont changé.
+  return {
+    ...next,
+    workouts: next.workouts.map((day) => (program.workouts.includes(day) ? day : withDaySummary(day))),
+  };
 };
 
 // ─── Programme « ajusté par le coach » ────────────────────────────────────
@@ -410,13 +600,20 @@ export const coachProgramIdFor = (baseId: string): string =>
 
 export const isCoachProgram = (id: string): boolean => id.startsWith(COACH_PROGRAM_PREFIX);
 
-/** Nom de base, sans le suffixe du coach — pour ne pas empiler
- *  « · ajusté par le coach · ajusté par le coach ». */
+/** Nom de base, sans le suffixe du coach (numéro compris) — pour ne pas
+ *  empiler « · ajusté par le coach · ajusté par le coach ». */
 const COACH_SUFFIX = ' · ajusté par le coach';
+const COACH_SUFFIX_PATTERN = / · ajusté par le coach(?: \(\d+\))?/g;
 
-export const buildCoachProgram = (base: Program, ops: CoachPatchOp[]): Program => {
+/** `existingIds` : les programmes déjà dans la liste. En repartant de
+ *  l'original, on ne doit pas écraser une version déjà ajustée. */
+export const buildCoachProgram = (base: Program, ops: CoachPatchOp[], existingIds: string[] = []): Program => {
   const applied = applyOps(base, ops);
-  const derivedId = coachProgramIdFor(base.id);
+  let derivedId = coachProgramIdFor(base.id);
+  let copy = 1;
+  if (derivedId !== base.id) {
+    while (existingIds.includes(derivedId)) derivedId = `${coachProgramIdFor(base.id)}-${++copy}`;
+  }
   // Nouveaux identifiants de séance quand on part d'un AUTRE programme : getWorkout()
   // retrouve une séance par son id, et il rendrait la version d'origine (intégrée ou
   // non modifiée) au lieu de la version ajustée — la séance démarrerait sans les
@@ -435,11 +632,13 @@ export const buildCoachProgram = (base: Program, ops: CoachPatchOp[]): Program =
           applied.workouts.map((w, i) => [`${derivedId}-j${i + 1}`, applied.dayTypeLabels?.[w.id] ?? `J${i + 1}`])
         ),
       };
-  const cleanName = base.name.replace(COACH_SUFFIX, '');
+  const cleanName = base.name.replace(COACH_SUFFIX_PATTERN, '');
+  // Un programme ajusté sur place garde son numéro.
+  const number = derivedId === base.id ? Number(/ \((\d+)\)$/.exec(base.name)?.[1] ?? 1) : copy;
   return {
     ...patched,
     id: derivedId,
-    name: `${cleanName}${COACH_SUFFIX}`,
+    name: `${cleanName}${COACH_SUFFIX}${number > 1 ? ` (${number})` : ''}`,
     focusLabel: base.focusLabel,
     shortDescription: base.shortDescription,
     source: `Dérivé de « ${cleanName} », modifié sur proposition du coach IA et validé par toi.`,
@@ -574,34 +773,38 @@ export const validateNewProgram = (proposal: CoachNewProgram): ValidatedNewProgr
         rejets.push(`${str(jour?.nom) || `Séance ${i + 1}`} : exercice introuvable dans le catalogue (${str(wanted?.catalogueId) || '?'}), ignoré.`);
         continue;
       }
-      const before = program;
+      const exId = `cat-${cat.id}`;
+      // Deux fois le même exercice : le second écraserait les réglages du premier.
+      if (program.workouts[i].exercises.some((e) => e.id === exId)) {
+        rejets.push(`${cat.name} était en double dans ${program.workouts[i].name}, gardé une seule fois.`);
+        continue;
+      }
       program = addCatalogExerciseToWorkout(program, dayId, cat);
-      if (program === before) continue; // déjà présent dans la séance
 
       // Réglages demandés, chacun ramené dans les limites — ici on CORRIGE au
       // lieu de rejeter : un exercice tout neuf sans réglage valide n'a pas de
       // valeur « avant » à conserver, et la valeur par défaut du catalogue est
       // toujours acceptable. Chaque correction est signalée.
-      const exId = `cat-${cat.id}`;
       const patch: Partial<Exercise> = {};
 
-      if (typeof wanted.series === 'number') {
-        const s = Math.min(PATCH_LIMITS.setsMax, Math.max(PATCH_LIMITS.setsMin, Math.round(wanted.series)));
-        if (s !== Math.round(wanted.series)) rejets.push(`${cat.name} : ${Math.round(wanted.series)} séries ramenées à ${s}.`);
+      const series = toNumber(wanted.series);
+      if (series !== undefined && !Number.isNaN(series)) {
+        const s = Math.min(PATCH_LIMITS.setsMax, Math.max(PATCH_LIMITS.setsMin, Math.round(series)));
+        if (s !== Math.round(series)) rejets.push(`${cat.name} : ${Math.round(series)} séries ramenées à ${s}.`);
         patch.sets = s;
       }
-      if (typeof wanted.reps === 'string' && wanted.reps.trim() !== '') {
-        const range = parseRepRange(wanted.reps);
-        if (!range || range.min < PATCH_LIMITS.repsMin || range.max > PATCH_LIMITS.repsMax) {
-          rejets.push(`${cat.name} : « ${wanted.reps} » hors des repères (${PATCH_LIMITS.repsMin} à ${PATCH_LIMITS.repsMax} répétitions), fourchette du catalogue gardée.`);
-        } else {
-          patch.targetReps = wanted.reps.trim();
-        }
+      const reps = toRepsText(wanted.reps);
+      if (reps !== undefined) {
+        const defaults = program.workouts[i].exercises.find((e) => e.id === exId)?.targetReps ?? '';
+        const problem = repsProblem(reps, isTimedTarget(defaults) || cat.pattern === 'Gainage');
+        if (problem) rejets.push(`${cat.name} : ${problem} Valeur du catalogue gardée.`);
+        else patch.targetReps = reps;
       }
-      if (typeof wanted.reposS === 'number') {
+      const reposS = toNumber(wanted.reposS);
+      if (reposS !== undefined && !Number.isNaN(reposS)) {
         const floor = cat.type === 'Polyarticulaire' ? PATCH_LIMITS.restFloorCompound : PATCH_LIMITS.restMin;
-        const r = Math.min(PATCH_LIMITS.restMax, Math.max(floor, Math.round(wanted.reposS)));
-        if (r !== Math.round(wanted.reposS)) rejets.push(`${cat.name} : repos de ${Math.round(wanted.reposS)} s ramené à ${r} s.`);
+        const r = Math.min(PATCH_LIMITS.restMax, Math.max(floor, Math.round(reposS)));
+        if (r !== Math.round(reposS)) rejets.push(`${cat.name} : repos de ${Math.round(reposS)} s ramené à ${r} s.`);
         patch.restSeconds = r;
       }
 
@@ -648,20 +851,7 @@ export const validateNewProgram = (proposal: CoachNewProgram): ValidatedNewProgr
   }
 
   // ── Finitions : groupes travaillés et durée estimée ──
-  program = {
-    ...program,
-    dayAccents,
-    dayTypeLabels,
-    workouts: program.workouts.map((d) => {
-      const groupes = [...new Set(d.exercises.map((e) => e.muscleGroup))];
-      const seconds = d.exercises.reduce((sum, e) => sum + e.sets * (SECONDS_PER_SET + e.restSeconds), 0);
-      return {
-        ...d,
-        muscleGroups: groupes.join(' / '),
-        estimatedDuration: `≈ ${Math.round(WARMUP_MINUTES + seconds / 60)} min`,
-      };
-    }),
-  };
+  program = { ...program, dayAccents, dayTypeLabels, workouts: program.workouts.map(withDaySummary) };
 
   const apercu: NewProgramPreview[] = program.workouts.map((d) => ({
     jour: d.name,

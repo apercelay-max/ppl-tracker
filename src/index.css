@@ -2447,3 +2447,6 @@ html[data-points="on"] .pr-svg {
 /* opacity et non visibility : l'en-tête reste accessible à VoiceOver. */
 .px-head[data-state="off"]::before, .px-head[data-state="off"] .px-head-content { opacity: 0; }
 .px-head[data-state="off"] .px-head-safe { opacity: 1; }
+
+/* Coach et résumé du jour : le focus au clavier doit se voir (outline retiré globalement plus haut). */
+.coach-screen :focus-visible, .daily-sheet button:focus-visible { outline: 2px solid var(--brand-1) !important; outline-offset: 2px; }

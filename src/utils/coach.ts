@@ -23,9 +23,10 @@
 // Chaque constante porte sa source : si un jour tu changes un chiffre,
 // tu sais ce que tu contredis.
 
-import { isPerformedSet } from './weight';
+import { formatWithUnit, isPerformedSet, isTimedTarget } from './weight';
 import type { HistoryEntry, SetEntry, WorkoutDay } from '../data/types';
-import { computeTonnage, parseRepRange, detectPlateaus, getEffectiveWeeklySets, suggestNextLoad } from './training';
+import { computeTonnage, parseRepRange, detectPlateaus, getDirectSetsByHead, getEffectiveWeeklySets, suggestNextLoad } from './training';
+import { calendarDaysSince } from './streak';
 
 export const COACH_LIMITS = {
   /** Séries effectives / muscle / semaine — sous ce seuil, c'est trop peu pour progresser. (NSCA, Lloyd 2014) */
@@ -61,10 +62,11 @@ export interface CoachTip {
   tone: CoachTone;
 }
 
-/** Arrondi propre à un incrément de salle (2,5 kg à la barre, 1 kg aux haltères…). */
-const roundTo = (kg: number, increment: number, mode: 'down' | 'up'): number => {
-  const steps = kg / increment;
-  const rounded = (mode === 'down' ? Math.floor(steps) : Math.ceil(steps)) * increment;
+/** Arrondi propre à un incrément de salle (2,5 kg à la barre, 1 kg aux haltères…).
+ *  Compté à partir de `baseKg` : avec une barre de 8 kg, 27,5 ne se charge pas. */
+const roundTo = (kg: number, increment: number, mode: 'down' | 'up', baseKg = 0): number => {
+  const steps = (kg - baseKg) / increment;
+  const rounded = baseKg + (mode === 'down' ? Math.floor(steps) : Math.ceil(steps)) * increment;
   return Math.round(rounded * 100) / 100;
 };
 
@@ -94,15 +96,17 @@ const numericReps = (entry: SetEntry): number | null => {
  *
  * `formatKg` est fourni par l'appelant pour que le poids s'affiche dans
  * l'unité choisie (kg ou lbs) sans que ce module ait à la connaître.
+ * `baseKg` est le poids de la barre (0 pour les haltères et les machines).
  */
 export const getSetCoaching = (
   sets: SetEntry[],
   targetReps: string,
   incrementKg: number,
-  formatKg: (kg: number) => string
+  formatKg: (kg: number) => string,
+  baseKg = 0
 ): CoachTip | null => {
   const range = parseRepRange(targetReps);
-  if (!range || !isFinite(incrementKg) || incrementKg <= 0) return null;
+  if (!range || isTimedTarget(targetReps) || !isFinite(incrementKg) || incrementKg <= 0) return null;
 
   // Plus rien à faire sur cet exercice : un conseil de charge n'aurait plus
   // de série sur laquelle s'appliquer.
@@ -132,8 +136,10 @@ export const getSetCoaching = (
     if (!hasWeight) {
       return { text: `${head} pour ${range.min} minimum. Réduis la charge ou repose-toi plus longtemps.`, tone: 'down' };
     }
-    let target = roundTo(weight * (1 - COACH_LIMITS.loadDownPct / 100), incrementKg, 'down');
+    let target = roundTo(weight * (1 - COACH_LIMITS.loadDownPct / 100), incrementKg, 'down', baseKg);
     if (target >= weight) target = weight - incrementKg;
+    // Jamais sous la barre : la barre à vide, sinon c'est le repos qu'il faut allonger.
+    if (target < baseKg) target = baseKg < weight ? baseKg : 0;
     if (target <= 0) return { text: `${head} pour ${range.min} minimum. Allonge le repos avant la série suivante.`, tone: 'down' };
     return { text: `${head} pour ${range.min} minimum → descends à ${formatKg(target)} pour tenir la fourchette.`, tone: 'down' };
   }
@@ -143,12 +149,13 @@ export const getSetCoaching = (
     return { text: `${head}, il en manque 1. Garde la même charge et soigne la descente.`, tone: 'hold' };
   }
 
+  // « 5+ » : dépasser la cible est le but, les deux conseils « au-dessus » se taisent.
   // ── Largement au-dessus → la charge est trop légère, on monte (Helms) ──
-  if (reps >= range.max + COACH_LIMITS.repsOverToAct) {
+  if (!range.openEnded && reps >= range.max + COACH_LIMITS.repsOverToAct) {
     if (!hasWeight) {
       return { text: `${head} pour ${range.max} visées : ajoute de la charge ou ralentis le mouvement.`, tone: 'up' };
     }
-    let target = roundTo(weight * (1 + COACH_LIMITS.loadUpPct / 100), incrementKg, 'up');
+    let target = roundTo(weight * (1 + COACH_LIMITS.loadUpPct / 100), incrementKg, 'up', baseKg);
     if (target <= weight) target = weight + incrementKg;
     return { text: `${head} pour ${range.max} visées → monte à ${formatKg(target)} dès maintenant.`, tone: 'up' };
   }
@@ -156,7 +163,7 @@ export const getSetCoaching = (
   // ── 1 à 2 reps au-dessus → on finit la séance à cette charge ──
   // La montée se fait à la séance SUIVANTE : changer de charge en cours de
   // série fausse la comparaison entre les séries de la même séance.
-  if (reps > range.max) {
+  if (!range.openEnded && reps > range.max) {
     return { text: `${head}, au-dessus de la fourchette. Garde cette charge aujourd'hui, tu monteras la prochaine fois.`, tone: 'hold' };
   }
 
@@ -196,7 +203,7 @@ export const getNextTimeSuggestion = (
 ): CoachTip | null => {
   const range = parseRepRange(targetReps);
   if (!range || !isFinite(incrementKg) || incrementKg <= 0) return null;
-  const suggestion = suggestNextLoad(sets.filter(isPerformedSet), targetReps, plannedSets, incrementKg);
+  const suggestion = suggestNextLoad(sets.filter(isPerformedSet), targetReps, plannedSets, incrementKg, formatKg);
   if (!suggestion) return null;
   const weight = Math.round(suggestion.weight * 100) / 100;
   if (suggestion.kind === 'up') {
@@ -220,11 +227,13 @@ export interface CoachBrief {
 }
 
 const agoLabel = (ts: number): string => {
-  const days = Math.floor((Date.now() - ts) / 86400000);
+  const days = calendarDaysSince(ts);
   if (days <= 0) return "aujourd'hui";
   if (days === 1) return 'hier';
   return `il y a ${days} j`;
 };
+
+const groupLabel = (group: string): string => group.charAt(0) + group.slice(1).toLowerCase();
 
 const countCompletedSets = (entry: HistoryEntry): number =>
   Object.values(entry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isPerformedSet).length, 0);
@@ -249,7 +258,7 @@ const readLoadFit = (entry: HistoryEntry, workout: WorkoutDay | undefined): { to
     // fourchette n'est plus celle du programme, on ne le juge pas.
     if (entry.exerciseNameOverrides?.[exercise.id]) continue;
     const range = parseRepRange(exercise.targetReps);
-    if (!range) continue;
+    if (!range || isTimedTarget(exercise.targetReps)) continue;
     const done = sets.filter((s) => s.completed).map(numericReps).filter((r): r is number => r !== null);
     if (done.length === 0) continue;
 
@@ -267,7 +276,8 @@ const readLoadFit = (entry: HistoryEntry, workout: WorkoutDay | undefined): { to
  */
 export const getCoachBrief = (
   history: HistoryEntry[],
-  resolveWorkout: (dayId: string) => WorkoutDay | undefined
+  resolveWorkout: (dayId: string) => WorkoutDay | undefined,
+  formatKg: (kg: number) => string = formatWithUnit
 ): CoachBrief | null => {
   const last = history[0];
   if (!last) return null;
@@ -290,20 +300,21 @@ export const getCoachBrief = (
       if (pct < 0) tonnageDropPct = -pct;
     }
   }
-  const recap = `${name}, ${agoLabel(last.date)} : ${sets} ${serieLabel(sets)}, ${tonnage.toLocaleString('fr-FR')} kg${deltaLabel}.`;
+  const recap = `${name}, ${agoLabel(last.date)} : ${sets} ${serieLabel(sets)}, ${formatKg(tonnage)}${deltaLabel}.`;
 
   // ── Ligne 2 et 3 : un seul point, le plus prioritaire ──
 
   // 1. Sur-volume : le seul cas où continuer comme ça abîme quelque chose.
   const volume = getEffectiveWeeklySets(history, 1);
   // Séries DIRECTES uniquement : les muscles synergistes (épaules sur un développé)
-  // ne sont pas du volume dédié, et le repère est le même que sur le Dashboard (10–20).
-  const overloaded = volume.find((v) => v.directPerWeek > COACH_LIMITS.volumeMax);
+  // ne sont pas du volume dédié. Comptées faisceau par faisceau d'épaule : le seuil
+  // vaut pour UN muscle, et les trois additionnés le dépassaient sur le programme Strict.
+  const overloaded = getDirectSetsByHead(history, 1).find((v) => v.directPerWeek > COACH_LIMITS.volumeMax);
   if (overloaded) {
     return {
       recap,
       focus: `Trop de volume sur ${overloaded.group.toLowerCase()} : ${fr(overloaded.directPerWeek)} ${serieLabel(overloaded.directPerWeek)} directes cette semaine, au-delà de ${COACH_LIMITS.volumeMax} la récupération ne suit plus.`,
-      action: `Coupe une série d'isolation sur ce groupe aujourd'hui.`,
+      action: `${groupLabel(overloaded.group)} : coupe une série d'isolation aujourd'hui.`,
       tone: 'warn',
     };
   }
@@ -353,12 +364,16 @@ export const getCoachBrief = (
   }
 
   // 6. Sous-volume : moins urgent, mais c'est ce qui bloque la progression.
-  const underworked = volume.filter((v) => v.perWeek < COACH_LIMITS.volumeMin).sort((a, b) => a.perWeek - b.perWeek)[0];
+  // Pas avant une semaine de recul : après une seule séance, presque tout muscle
+  // est « sous le minimum » sans que ce soit un problème.
+  const underworked = calendarDaysSince(history[history.length - 1].date) >= 7
+    ? volume.filter((v) => v.perWeek < COACH_LIMITS.volumeMin).sort((a, b) => a.perWeek - b.perWeek)[0]
+    : undefined;
   if (underworked) {
     return {
       recap,
-      focus: `${underworked.group.charAt(0) + underworked.group.slice(1).toLowerCase()} : ${fr(underworked.perWeek)} ${serieLabel(underworked.perWeek)} cette semaine, il en faut au moins ${COACH_LIMITS.volumeMin}.`,
-      action: `Ajoute 1 à 2 séries sur ce groupe dès que ta séance le permet.`,
+      focus: `${groupLabel(underworked.group)} : ${fr(underworked.perWeek)} ${serieLabel(underworked.perWeek)} cette semaine, il en faut au moins ${COACH_LIMITS.volumeMin}.`,
+      action: `${groupLabel(underworked.group)} : ajoute 1 à 2 séries dès que ta séance le permet.`,
       tone: 'hold',
     };
   }

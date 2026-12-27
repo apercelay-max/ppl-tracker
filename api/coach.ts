@@ -51,6 +51,8 @@ interface ApiRequest {
   method?: string;
   /** Vercel parse déjà le JSON quand Content-Type: application/json. */
   body?: unknown;
+  /** En-têtes HTTP, noms en minuscules. */
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 interface ApiResponse {
@@ -92,7 +94,7 @@ const DEFAULT_MODEL = 'gemini-3.5-flash';
 const DEFAULT_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
 /** Statuts pour lesquels changer de modèle a une chance de régler le problème. */
-const RETRYABLE_STATUS = new Set([429, 500, 503]);
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504, 529]);
 
 /** Au-delà, ce n'est plus un digest : c'est quelqu'un qui pousse l'historique
  *  brut (ou n'importe quoi d'autre) dans la fonction. Un digest normal fait
@@ -108,6 +110,60 @@ const MAX_QUESTION_CHARS = 500;
 /** Délai avant abandon. Une fonction Vercel gratuite a une limite d'exécution
  *  courte : mieux vaut couper nous-mêmes et rendre un message clair. */
 const TIMEOUT_MS = 12_000;
+
+// ─── Protection des clés du serveur ────────────────────────────────────────
+//
+// Sans contrôle, cette adresse serait un accès gratuit à l'IA pour n'importe
+// quel script, payé avec le quota de tout le monde. Ces deux barrières arrêtent
+// les abus simples seulement : l'en-tête Origin se falsifie, et la mémoire est
+// propre à chaque instance de la fonction. La vraie protection serait une règle
+// de limitation sur /api/coach dans le pare-feu Vercel.
+
+const header = (req: ApiRequest, name: string): string => {
+  const value = req.headers?.[name];
+  return (Array.isArray(value) ? value[0] : value) ?? '';
+};
+
+/** La demande vient-elle d'une page de ce site ? */
+const fromOwnSite = (req: ApiRequest): boolean => {
+  const origin = /^https?:\/\/([^/]+)$/.exec(header(req, 'origin'))?.[1];
+  return origin !== undefined
+    && (origin === header(req, 'host') || origin === header(req, 'x-forwarded-host'));
+};
+
+const RATE_PER_MINUTE = 10;
+const RATE_PER_DAY = 100;
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+const hits = new Map<string, number[]>();
+
+/** Compte une demande pour cette adresse IP ; faux quand elle en a trop fait. */
+const allowRequest = (req: ApiRequest, now = Date.now()): boolean => {
+  const ip = header(req, 'x-forwarded-for').split(',')[0].trim() || 'inconnue';
+  // Purge des adresses inactives, pour que la mémoire ne grossisse pas sans fin.
+  if (hits.size > 1000) {
+    for (const [key, times] of hits) if (now - times[times.length - 1] > DAY_MS) hits.delete(key);
+  }
+  const times = (hits.get(ip) ?? []).filter((t) => now - t < DAY_MS);
+  const allowed = times.length < RATE_PER_DAY && times.filter((t) => now - t < MINUTE_MS).length < RATE_PER_MINUTE;
+  if (allowed) times.push(now);
+  if (times.length > 0) hits.set(ip, times);
+  return allowed;
+};
+
+// Plafonds par champ : le seul total laisserait remplir un champ avec 40 Ko de
+// texte libre. Larges par rapport à l'usage réel (digest 2 à 5 Ko, programme 5 à
+// 10 Ko, catalogue 225 lignes).
+const MAX_DIGEST_BYTES = 10_000;
+const MAX_DAILY_BYTES = 6_000;
+const MAX_PROGRAM_BYTES = 30_000;
+const MAX_CATALOG_LINES = 400;
+
+/** Les seuls champs du digest transmis au modèle (ceux de `CoachDigest`). */
+const DIGEST_KEYS = [
+  'windowWeeks', 'sessions', 'athlete', 'program', 'exercises', 'volume', 'plateaus',
+  'weeklyTonnage', 'recentSessions', 'consistency', 'limits',
+];
 
 // ─── Prompt système ────────────────────────────────────────────────────────
 //
@@ -434,6 +490,7 @@ const parseBrief = (text: string): CoachAiBrief | null => {
 
   const points: CoachAiPoint[] = [];
   for (const candidate of raw.points) {
+    if (!candidate || typeof candidate !== 'object') continue;
     const p = candidate as { titre?: unknown; constat?: unknown; action?: unknown; priorite?: unknown };
     if (typeof p.titre !== 'string' || typeof p.constat !== 'string' || typeof p.action !== 'string') continue;
     const priorite: CoachAiPriority =
@@ -466,6 +523,16 @@ const parseDaily = (text: string): CoachAiDaily | null => {
   return daily.resume && daily.semaine && daily.seance ? daily : null;
 };
 
+/** Un bilan ou un résumé illisible compte comme un échec : on essaie le modèle suivant. */
+const isUsable = (mode: CoachAiMode, text: string): boolean => {
+  if (mode === 'brief') return (parseBrief(text)?.points.length ?? 0) > 0;
+  if (mode === 'daily') return parseDaily(text) !== null;
+  return true;
+};
+
+const incompleteMessage = (mode: CoachAiMode): string =>
+  `Le ${mode === 'daily' ? 'résumé du jour' : 'bilan'} est revenu incomplet. Réessaie dans un instant.`;
+
 /**
  * Réponse du mode « chat » : du texte, et parfois une proposition de
  * modification du programme. Si le modèle a répondu en texte brut malgré le
@@ -479,6 +546,14 @@ const parseChat = (
   try {
     parsed = JSON.parse(text);
   } catch {
+    // Un modèle bavard peut écrire une phrase avant ou après un JSON complet.
+    try {
+      parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    } catch {
+      parsed = undefined;
+    }
+  }
+  if (parsed === undefined) {
     // JSON invalide = réponse presque toujours coupée par le budget de
     // jetons. On récupère le champ "reponse" s'il a eu le temps de s'écrire,
     // et on le dit franchement plutôt que d'afficher du JSON à moitié écrit.
@@ -495,22 +570,30 @@ const parseChat = (
     // Du JSON coupé avant « reponse » : l'afficher tel quel montrerait des
     // accolades à l'utilisateur.
     return {
-      reponse: text.trim().startsWith('{')
+      reponse: /^\s*[[{]/.test(text)
         ? 'Ma réponse a été coupée en route. Redemande, ou pose une question plus précise.'
         : text,
     };
   }
+  const NO_ANSWER = 'Je n’ai pas réussi à répondre. Repose ta question.';
   // `null`, un nombre ou une chaîne sont du JSON valide : pas d'objet à lire.
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { reponse: typeof parsed === 'string' && parsed.trim() !== '' ? parsed : text };
+    return { reponse: typeof parsed === 'string' && parsed.trim() !== '' ? parsed : NO_ANSWER };
   }
   const raw = parsed as { reponse?: unknown; proposition?: unknown; nouveauProgramme?: unknown };
-  const hasProposal = (typeof raw.proposition === 'object' && raw.proposition !== null)
-    || (typeof raw.nouveauProgramme === 'object' && raw.nouveauProgramme !== null);
-  // Réponse vide mais proposition présente : ne jamais afficher le JSON brut.
-  const reponse = typeof raw.reponse === 'string' && raw.reponse.trim() !== ''
-    ? raw.reponse
-    : hasProposal ? 'Voici ce que je te propose.' : text;
+  // Groq ne garantit pas la forme : liste de phrases, ou texte rangé sous un autre nom.
+  const readReponse = (): string => {
+    if (typeof raw.reponse === 'string') return raw.reponse.trim();
+    if (Array.isArray(raw.reponse)) {
+      return raw.reponse.filter((line): line is string => typeof line === 'string').join('\n').trim();
+    }
+    const texts = Object.values(raw).filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+    return texts.length === 1 ? texts[0].trim() : '';
+  };
+  const written = readReponse();
+  // Sans texte : « voici ce que je te propose » seulement s'il y a bien une carte.
+  const fallback = (hasProposal: boolean): string =>
+    written || (hasProposal ? 'Voici ce que je te propose.' : NO_ANSWER);
 
   // Programme complet : transmis tel quel, c'est `validateNewProgram` côté
   // appli qui décide s'il tient debout (volume hebdomadaire compris).
@@ -527,7 +610,7 @@ const parseChat = (
   const p = raw.proposition as {
     titre?: unknown; raison?: unknown; reglages?: unknown; echanges?: unknown; ops?: unknown;
   } | undefined;
-  if (!p || typeof p !== 'object') return { reponse, nouveauProgramme };
+  if (!p || typeof p !== 'object') return { reponse: fallback(nouveauProgramme !== undefined), nouveauProgramme };
 
   // Les deux tableaux du schéma sont remis à plat dans la liste d'opérations
   // que l'appli sait valider. `ops` est encore accepté au cas où le modèle
@@ -539,13 +622,13 @@ const parseChat = (
   }
   if (Array.isArray(p.echanges)) ops.push(...p.echanges);
   if (Array.isArray(p.ops)) ops.push(...p.ops);
-  if (ops.length === 0) return { reponse, nouveauProgramme };
+  if (ops.length === 0) return { reponse: fallback(nouveauProgramme !== undefined), nouveauProgramme };
 
   // On ne filtre rien de plus ici : c'est `utils/coachPatch.validateProposal`,
   // côté appli, qui confronte chaque opération au programme réel et aux
   // limites. Le serveur ne connaît pas le programme, il ne peut pas juger.
   return {
-    reponse,
+    reponse: fallback(true),
     nouveauProgramme,
     proposition: {
       titre: typeof p.titre === 'string' ? p.titre : 'Modification proposée',
@@ -623,6 +706,7 @@ const cleanHistory = (raw: unknown): ChatTurn[] => {
   if (!Array.isArray(raw)) return [];
   const turns: ChatTurn[] = [];
   for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
     const t = item as { role?: unknown; text?: unknown };
     if ((t.role !== 'moi' && t.role !== 'coach') || typeof t.text !== 'string') continue;
     const text = t.text.trim().slice(0, MAX_HISTORY_CHARS);
@@ -776,15 +860,20 @@ const callGroq = async (apiKey: string, ctx: CallContext): Promise<CallOutcome> 
           : { ok: false, provider: 'groq', status: 502, code: 'ERREUR_MODELE', message: 'Impossible de joindre le coach IA. Vérifie ta connexion et réessaie.' };
         break; // modèle suivant
       }
-      clearTimeout(timer);
 
+      // Le minuteur reste armé jusqu'au bout : un corps qui cale après les
+      // en-têtes bloquerait sinon la fonction sans jamais passer au secours.
       if (res.ok) {
         let parsed: unknown;
         try {
           parsed = await res.json();
         } catch {
-          failure = { ok: false, provider: 'groq', status: 502, code: 'REPONSE_VIDE', message: 'Le coach IA a renvoyé une réponse illisible. Réessaie.' };
+          failure = controller.signal.aborted
+            ? { ok: false, provider: 'groq', status: 504, code: 'DELAI_DEPASSE', message: TIMEOUT_MESSAGE }
+            : { ok: false, provider: 'groq', status: 502, code: 'REPONSE_VIDE', message: 'Le coach IA a renvoyé une réponse illisible. Réessaie.' };
           break;
+        } finally {
+          clearTimeout(timer);
         }
         const content = (parsed as { choices?: Array<{ message?: { content?: unknown } }> })?.choices?.[0]?.message?.content;
         const text = typeof content === 'string' ? cleanModelText(content) : '';
@@ -793,10 +882,15 @@ const callGroq = async (apiKey: string, ctx: CallContext): Promise<CallOutcome> 
           failure = { ok: false, provider: 'groq', status: 502, code: 'REPONSE_VIDE', message: 'Le coach IA n’a rien répondu cette fois. Réessaie.' };
           break;
         }
+        if (!isUsable(ctx.mode, text)) {
+          failure = { ok: false, provider: 'groq', status: 502, code: 'REPONSE_VIDE', message: incompleteMessage(ctx.mode) };
+          break;
+        }
         return { ok: true, provider: 'groq', model, text };
       }
 
       const detail = await readErrorMessage(res);
+      clearTimeout(timer);
       if (res.status === 400 && jsonMode && /response_format|json/i.test(detail)) {
         jsonMode = false;
         continue;
@@ -861,20 +955,25 @@ const callGemini = async (apiKey: string, ctx: CallContext): Promise<CallOutcome
   }
 
   // ── Appel, avec bascule sur un modèle de secours en cas de forte demande ──
-  let upstream: Response | undefined;
-  let model = primaryModel;
-  let timedOut = false;
+  // La réponse est lue DANS la boucle, minuteur encore armé : un corps qui cale
+  // ou qui revient illisible doit aussi faire essayer le modèle suivant.
+  let failure: Extract<CallOutcome, { ok: false }> = {
+    ok: false, provider: 'gemini', status: 502, code: 'ERREUR_MODELE', message: 'Impossible de joindre le coach IA. Vérifie ta connexion et réessaie.',
+  };
+  const emptyAnswer = (message: string): Extract<CallOutcome, { ok: false }> =>
+    ({ ok: false, provider: 'gemini', status: 502, code: 'REPONSE_VIDE', message });
+
   for (let i = 0; i < models.length; i++) {
-    model = models[i];
+    if (i > 0 && Date.now() > ctx.deadline) break;
+    const model = models[i];
     payload.model = model;
-    const last = i === models.length - 1;
     const controller = new AbortController();
     const timer: ReturnType<typeof setTimeout> = setTimeout(
       () => controller.abort(),
       Math.max(1500, Math.min(TIMEOUT_MS, ctx.deadline - Date.now()))
     );
     try {
-      upstream = await fetch(GEMINI_URL, {
+      const upstream = await fetch(GEMINI_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -884,74 +983,87 @@ const callGemini = async (apiKey: string, ctx: CallContext): Promise<CallOutcome
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
+
+      // ── Erreurs renvoyées par Google ──
+      if (!upstream.ok) {
+        // Le corps d'erreur de l'API a la forme { error: { code, message, status } }.
+        const detail = await readErrorMessage(upstream);
+        const status = upstream.status;
+
+        if (ctx.continuing && (status === 400 || status === 403 || status === 404)) {
+          // L'échange précédent a expiré ou n'existe plus. Le client repart d'une
+          // conversation neuve avec le digest, sans rien demander à l'utilisateur.
+          return { ok: false, provider: 'gemini', status: 409, code: 'CONVERSATION_PERDUE', message: 'La conversation précédente a expiré. On repart de zéro.', final: true };
+        }
+        // Un 400 ne parle de la clé que s'il le dit : sinon on pousserait à changer une clé valable.
+        if (status === 401 || status === 403 || (status === 400 && /api[ _]?key/i.test(detail))) {
+          return { ok: false, provider: 'gemini', status: 502, code: 'CLE_INVALIDE', message: 'Cette clé est refusée par Google. Vérifie celle de l’écran Coach, ou GEMINI_API_KEY dans les réglages Vercel.' };
+        }
+        if (status === 400) {
+          return { ok: false, provider: 'gemini', status: 502, code: 'ERREUR_MODELE', message: 'Le coach IA a refusé cette demande. Réessaie dans un instant.' };
+        }
+        if (status === 429) {
+          // Mesuré : ce 429 est le plus souvent la limite PAR MINUTE, pas le
+          // quota du jour — une requête normale repasse quelques dizaines de
+          // secondes plus tard. Le message ne doit donc pas annoncer une panne
+          // jusqu'à demain.
+          failure = { ok: false, provider: 'gemini', status: 429, code: 'QUOTA_DEPASSE', message: QUOTA_MESSAGE };
+        } else if (status === 408 || status === 504) {
+          failure = { ok: false, provider: 'gemini', status: 504, code: 'DELAI_DEPASSE', message: TIMEOUT_MESSAGE };
+        } else {
+          failure = {
+            ok: false, provider: 'gemini', status: 502, code: 'ERREUR_MODELE',
+            message: `Le coach IA a renvoyé une erreur${detail ? ` : ${safeDetail(detail)}` : ''}.`,
+          };
+        }
+        // 404 : le modèle a été retiré par Google, le secours existe toujours.
+        if (RETRYABLE_STATUS.has(status) || status === 404) continue;
+        break;
+      }
+
+      // ── Lecture de la réponse ──
+      const parsedUpstream: unknown = await upstream.json();
+      const text = extractText(parsedUpstream);
+      if (text === '') {
+        // Arrive quand le modèle s'est arrêté sur un filtre de sécurité ou a
+        // épuisé son budget de jetons avant d'écrire quoi que ce soit.
+        failure = emptyAnswer('Le coach IA n’a rien répondu cette fois. Réessaie.');
+        continue;
+      }
+      if (!isUsable(ctx.mode, text)) {
+        failure = emptyAnswer(incompleteMessage(ctx.mode));
+        continue;
+      }
+      const interactionId = (parsedUpstream as { id?: unknown })?.id;
+      return { ok: true, provider: 'gemini', model, text, interactionId: typeof interactionId === 'string' ? interactionId : undefined };
     } catch (error) {
+      if (controller.signal.aborted || (error as { name?: string })?.name === 'AbortError') {
+        failure = { ok: false, provider: 'gemini', status: 504, code: 'DELAI_DEPASSE', message: TIMEOUT_MESSAGE };
+      } else if (error instanceof SyntaxError) {
+        failure = emptyAnswer('Le coach IA a renvoyé une réponse illisible. Réessaie.');
+      }
+      // Sinon : coupure réseau, le message par défaut (ou le précédent) reste juste.
+    } finally {
       clearTimeout(timer);
-      upstream = undefined;
-      timedOut = (error as { name?: string })?.name === 'AbortError';
-      if (last || Date.now() > ctx.deadline) break;
-      continue;
     }
-    clearTimeout(timer);
-    if (upstream.ok || last || !RETRYABLE_STATUS.has(upstream.status) || Date.now() > ctx.deadline) break;
   }
-
-  if (!upstream) {
-    if (timedOut) {
-      return { ok: false, provider: 'gemini', status: 504, code: 'DELAI_DEPASSE', message: TIMEOUT_MESSAGE };
-    }
-    return { ok: false, provider: 'gemini', status: 502, code: 'ERREUR_MODELE', message: 'Impossible de joindre le coach IA. Vérifie ta connexion et réessaie.' };
-  }
-
-  // ── Erreurs renvoyées par Google ──
-  if (!upstream.ok) {
-    // Le corps d'erreur de l'API a la forme { error: { code, message, status } }.
-    const detail = await readErrorMessage(upstream);
-
-    if (ctx.continuing && (upstream.status === 400 || upstream.status === 403 || upstream.status === 404)) {
-      // L'échange précédent a expiré ou n'existe plus. Le client repart d'une
-      // conversation neuve avec le digest, sans rien demander à l'utilisateur.
-      return { ok: false, provider: 'gemini', status: 409, code: 'CONVERSATION_PERDUE', message: 'La conversation précédente a expiré. On repart de zéro.', final: true };
-    }
-    if (upstream.status === 400 || upstream.status === 401 || upstream.status === 403) {
-      return { ok: false, provider: 'gemini', status: 502, code: 'CLE_INVALIDE', message: 'Cette clé est refusée par Google. Vérifie celle de l’écran Coach, ou GEMINI_API_KEY dans les réglages Vercel.' };
-    }
-    if (upstream.status === 429) {
-      // Mesuré : ce 429 est le plus souvent la limite PAR MINUTE, pas le
-      // quota du jour — une requête normale repasse quelques dizaines de
-      // secondes plus tard. Le message ne doit donc pas annoncer une panne
-      // jusqu'à demain.
-      return { ok: false, provider: 'gemini', status: 429, code: 'QUOTA_DEPASSE', message: QUOTA_MESSAGE };
-    }
-    if (upstream.status === 504) {
-      return { ok: false, provider: 'gemini', status: 504, code: 'DELAI_DEPASSE', message: TIMEOUT_MESSAGE };
-    }
-    return {
-      ok: false, provider: 'gemini', status: 502, code: 'ERREUR_MODELE',
-      message: `Le coach IA a renvoyé une erreur${detail ? ` : ${safeDetail(detail)}` : ''}.`,
-    };
-  }
-
-  // ── Lecture de la réponse ──
-  let parsedUpstream: unknown;
-  try {
-    parsedUpstream = await upstream.json();
-  } catch {
-    return { ok: false, provider: 'gemini', status: 502, code: 'REPONSE_VIDE', message: 'Le coach IA a renvoyé une réponse illisible. Réessaie.' };
-  }
-
-  const text = extractText(parsedUpstream);
-  if (text === '') {
-    // Arrive quand le modèle s'est arrêté sur un filtre de sécurité ou a
-    // épuisé son budget de jetons avant d'écrire quoi que ce soit.
-    return { ok: false, provider: 'gemini', status: 502, code: 'REPONSE_VIDE', message: 'Le coach IA n’a rien répondu cette fois. Réessaie.' };
-  }
-  const interactionId = (parsedUpstream as { id?: unknown })?.id;
-  return { ok: true, provider: 'gemini', model, text, interactionId: typeof interactionId === 'string' ? interactionId : undefined };
+  return failure;
 };
 
 // ─── Handler ───────────────────────────────────────────────────────────────
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
+  try {
+    await handleCoach(req, res);
+  } catch (error) {
+    // Sans ça, Vercel répond une erreur 500 en HTML que l'appli ne sait pas lire.
+    // Rien de la demande (ni la clé) n'est recopié dans le journal ni dans la réponse.
+    console.error('coach:', (error as { name?: string })?.name ?? 'erreur');
+    fail(res, 502, 'ERREUR_MODELE', 'Le coach IA n’a pas pu répondre. Réessaie dans un instant.');
+  }
+}
+
+async function handleCoach(req: ApiRequest, res: ApiResponse): Promise<void> {
   // Ce n'est pas une ressource à mettre en cache : le digest change à chaque
   // séance, et un bilan périmé serait faux.
   res.setHeader('Cache-Control', 'no-store');
@@ -1028,11 +1140,36 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     return;
   }
 
+  // ── Taille de chaque champ ──
+  const rawDigest = body.digest as Record<string, unknown>;
+  const digestJson = JSON.stringify(Object.fromEntries(
+    DIGEST_KEYS.filter((key) => key in rawDigest).map((key) => [key, rawDigest[key]])
+  ));
+  const dailyJson = mode === 'daily' ? JSON.stringify(body.daily) : '';
+  const programText = mode === 'chat' && body.program && typeof body.program === 'object' ? JSON.stringify(body.program) : '';
+  if (byteLength(digestJson) > MAX_DIGEST_BYTES || byteLength(dailyJson) > MAX_DAILY_BYTES
+    || byteLength(programText) > MAX_PROGRAM_BYTES) {
+    fail(res, 413, 'CORPS_TROP_GROS', 'Les données envoyées au coach sont trop volumineuses.');
+    return;
+  }
+
   // La conversation en cours, pour les fournisseurs qui n'en gardent aucune (Groq).
   const turns = cleanHistory(body.history);
   const heavy = mode === 'chat' && needsProgramContext(question);
 
-  const chain = buildChain({ clientKey, continuing, heavy });
+  // Les clés du serveur ne servent qu'à l'appli elle-même. Ailleurs, seule la
+  // clé apportée par la demande est utilisée — sinon une fausse clé suffirait à
+  // retomber sur celles du serveur.
+  const trusted = fromOwnSite(req);
+  const chain = buildChain({ clientKey, continuing, heavy }).filter((link) => trusted || link.fromApp);
+  if (!trusted && chain.length === 0) {
+    fail(res, 403, 'REQUETE_INVALIDE', 'Cette adresse ne répond qu’à l’appli PPL Tracker.');
+    return;
+  }
+  if (chain.length > 0 && !allowRequest(req)) {
+    fail(res, 429, 'QUOTA_DEPASSE', QUOTA_MESSAGE);
+    return;
+  }
   if (chain.length === 0) {
     fail(
       res,
@@ -1044,17 +1181,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   }
 
   // ── Construction de la demande ──
-  const digestJson = JSON.stringify(body.digest);
-  // Le programme n'est joint qu'au premier tour, comme le digest : les
-  // tours suivants s'appuient sur l'échange gardé par Google.
-  const programJson = body.program && typeof body.program === 'object'
-    ? `\n\nProgramme actuel (identifiants à utiliser tels quels) :\n${JSON.stringify(body.program)}`
+  // L'appli joint le programme à chaque message, mais Google ne le reçoit qu'au
+  // premier tour, comme le digest : ensuite il est dans l'échange qu'il garde.
+  const programJson = programText
+    ? `\n\nProgramme actuel (identifiants à utiliser tels quels) :\n${programText}`
     : '';
   // Catalogue des exercices disponibles, au format « identifiant|Nom ». Le
   // coach doit choisir DANS cette liste : un nom libre ne serait pas
   // retrouvable de façon fiable côté appli.
-  const catalogJson = Array.isArray(body.catalog) && body.catalog.length > 0
-    ? `\n\nExercices disponibles, au format identifiant|Nom (choisis dedans, par identifiant) :\n${(body.catalog as unknown[]).join('\n')}`
+  const catalog = Array.isArray(body.catalog)
+    ? body.catalog
+        .filter((line): line is string => typeof line === 'string' && line.length <= 120 && /^[^|\s]+\|[^\n]+$/.test(line))
+        .slice(0, MAX_CATALOG_LINES)
+    : [];
+  const catalogJson = catalog.length > 0
+    ? `\n\nExercices disponibles, au format identifiant|Nom (choisis dedans, par identifiant) :\n${catalog.join('\n')}`
     : '';
 
   let input: string;
@@ -1064,22 +1205,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       + 'Ne cite que des chiffres présents dans ce résumé.';
   } else if (mode === 'daily') {
     input = `Résumé d'entraînement (chiffres déjà calculés par l'application) :\n${digestJson}\n\n`
-      + `Contexte d'aujourd'hui, avec la séance conseillée et les charges déjà choisies par l'application :\n${JSON.stringify(body.daily)}\n\n`
+      + `Contexte d'aujourd'hui, avec la séance conseillée et les charges déjà choisies par l'application :\n${dailyJson}\n\n`
       + 'Rédige le résumé du jour, en texte brut (pas de markdown), avec ces champs : '
       + '"resume" (2 phrases, tu l\'accueilles par son prénom s\'il est présent), '
-      + '"semaine" (2 phrases sur les stats de la semaine : séances faites, objectif, tonnage comparé à la semaine précédente), '
+      + '"semaine" (2 phrases sur les stats de la semaine : séances faites, objectif, tonnage comparé à la semaine précédente au même moment), '
       + '"seance" (1 à 2 phrases : pourquoi cette séance aujourd\'hui, d\'après le temps de récupération), '
-      + '"poids" (1 à 2 phrases sur les charges conseillées ; cite uniquement les "suggestedKg" fournis, ne calcule aucune charge), '
+      + '"poids" (1 à 2 phrases sur les charges conseillées ; cite uniquement les "suggested" fournis, ne calcule et ne convertis aucune charge), '
       + '"conseil" (1 seul conseil concret pour aujourd\'hui, 140 caractères au maximum : il s\'affiche seul sur l\'écran d\'accueil). '
-      + 'Ne cite que des chiffres présents dans ces données.';
+      + 'Ne cite que des chiffres présents dans ces données. '
+      + 'Les charges et les tonnages du contexte du jour sont dans l\'unité "unit" : écris toujours cette unité. '
+      + 'Le résumé d\'entraînement, lui, est en kg : si "unit" vaut "lbs", ne cite aucune charge ni aucun tonnage venu du résumé.';
   } else if (continuing) {
     // Suite de conversation chez Google : le digest et les consignes sont déjà
     // dans l'échange qu'il a gardé. Les renvoyer coûterait des jetons à
     // chaque message pour rien.
     input = question;
   } else {
-    input = `${CHAT_GUARD}\n\nRésumé d'entraînement (chiffres déjà calculés par l'application) :\n${digestJson}${programJson}${catalogJson}\n\n`
-      + `Question de l'utilisateur :\n${question}`;
+    // Échange neuf chez Google alors que la conversation a peut-être commencé
+    // ailleurs (Groq, identifiant expiré) : sans les derniers messages, « le »
+    // ou « celui-là » ne désigneraient plus rien.
+    input = `${CHAT_GUARD}\n\nRésumé d'entraînement (chiffres déjà calculés par l'application) :\n${digestJson}${programJson}${catalogJson}`
+      + `${historyBlock(turns)}\n\nQuestion de l'utilisateur :\n${question}`;
   }
 
   // Groq ne garde rien : chaque demande de chat embarque le digest et les derniers messages. Le
@@ -1090,14 +1236,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     : input;
 
   const ctx: CallContext = {
-    mode, input, groqInput, continuing, previousId, heavy, deadline: Date.now() + TOTAL_BUDGET_MS,
+    mode, input, groqInput, continuing, previousId,
+    // Sans programme joint, ne pas demander à Groq des modifications : il inventerait des identifiants.
+    heavy: heavy && programJson !== '',
+    deadline: Date.now() + TOTAL_BUDGET_MS,
   };
 
   // ── Appel : le premier fournisseur qui répond gagne ──
   let outcome: CallOutcome | undefined;
+  // Panne passagère déjà rencontrée (quota, délai) : voir plus bas.
+  let transient: Extract<CallOutcome, { ok: false }> | undefined;
   for (const link of chain) {
     outcome = link.provider === 'groq' ? await callGroq(link.key, ctx) : await callGemini(link.key, ctx);
     if (outcome.ok) break;
+    if (outcome.code === 'QUOTA_DEPASSE' || outcome.code === 'DELAI_DEPASSE') transient = outcome;
+    // Une mauvaise clé de SECOURS côté serveur ne doit pas transformer « attends
+    // une minute » en « clé refusée » : l'utilisateur ne peut rien y faire.
+    else if (outcome.code === 'CLE_INVALIDE' && !link.fromApp && transient) outcome = transient;
     // Deux cas où l'on s'arrête net : la conversation Google a expiré (le client repart de zéro), ou la
     // clé saisie dans l'appli est refusée — on le dit, au lieu de basculer discrètement sur celle du serveur.
     if (outcome.final || (link.fromApp && outcome.code === 'CLE_INVALIDE')) break;
@@ -1124,7 +1279,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   if (mode === 'daily') {
     const daily = parseDaily(text);
     if (!daily) {
-      fail(res, 502, 'REPONSE_VIDE', 'Le résumé du jour est revenu incomplet. Réessaie.');
+      fail(res, 502, 'REPONSE_VIDE', incompleteMessage(mode));
       return;
     }
     const answer: CoachAiResponse = { ok: true, mode: 'daily', model, provider, daily };
@@ -1133,8 +1288,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   }
 
   const brief = parseBrief(text);
-  if (!brief || brief.points.length === 0) {
-    fail(res, 502, 'REPONSE_VIDE', 'Le bilan est revenu incomplet (réponse coupée). Réessaie ; si ça recommence, c’est le budget de jetons qu’il faut remonter.');
+  if (!brief) {
+    fail(res, 502, 'REPONSE_VIDE', incompleteMessage(mode));
     return;
   }
   const answer: CoachAiResponse = { ok: true, mode: 'brief', model, provider, brief };

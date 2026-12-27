@@ -11,12 +11,13 @@ import {
 } from '../utils/coachPatch';
 import type { CoachAiPriority, CoachAiResponse } from '../utils/coachDigest';
 import { getCoachBrief } from '../utils/coach';
+import { formatWithUnit } from '../utils/weight';
 import { AVERTISSEMENTS, REGLES_SOURCEES, SOURCES, sourceById } from '../data/referentiels';
 import {
-  clearChat, maskApiKey, readCachedBrief, readChat, readStoredApiKey, requestCoachAi,
-  sendChatMessage, writeCachedBrief, writeChat, writeStoredApiKey,
+  MAX_QUESTION_CHARS, commitChat, maskApiKey, programStampOf, readStoredApiKey, requestCoachAi, resetChat,
+  sendChatMessage, useCoachSession, writeCachedBrief, writeStoredApiKey,
 } from '../utils/coachAi';
-import type { CachedBrief, ChatNewProgram, ChatProposal, ChatState } from '../utils/coachAi';
+import type { CachedBrief, ChatNewProgram, ChatProposal } from '../utils/coachAi';
 import { useScreenClass } from '../hooks/useScreenClass';
 import { WordReveal } from '../components/WordReveal';
 
@@ -57,6 +58,7 @@ const screenClass = useScreenClass();
   const bodyWeightHistory = useWorkoutStore((s) => s.bodyWeightHistory);
   const weeklySessionGoal = useWorkoutStore((s) => s.weeklySessionGoal);
   const activeProgramId = useWorkoutStore((s) => s.activeProgramId);
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const customPrograms = useWorkoutStore((s) => s.customPrograms);
   const upsertCustomProgram = useWorkoutStore((s) => s.upsertCustomProgram);
   const setActiveProgram = useWorkoutStore((s) => s.setActiveProgram);
@@ -64,24 +66,25 @@ const screenClass = useScreenClass();
   const [apiKey, setApiKey] = useState<string>(readStoredApiKey);
   const [keyDraft, setKeyDraft] = useState('');
   const [keyOpen, setKeyOpen] = useState(false);
-  const [cached, setCached] = useState<CachedBrief | null>(readCachedBrief);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [needsKey, setNeedsKey] = useState(false);
-  const [question, setQuestion] = useState('');
-  const [chat, setChat] = useState<ChatState>(readChat);
-  const [asking, setAsking] = useState(false);
+  // La conversation et les attentes vivent hors de l'écran (voir coachAi.ts).
+  const {
+    brief: cached, briefLoading: loading, briefError, needsKey, question, chat, asking, chatError, failedQuestion,
+  } = useCoachSession();
+  const setQuestion = (value: string) => useCoachSession.setState({ question: value });
   // Nombre de messages déjà là à l'ouverture : seules les réponses ARRIVÉES ensuite
   // s'écrivent mot à mot, l'historique s'affiche d'un bloc.
   const initialMessageCount = useRef(chat.messages.length);
-  // Dernier état de la conversation. Les gestionnaires lisent celui-ci plutôt que
-  // `chat` : pendant l'attente d'une réponse, le `chat` capturé au clic serait
-  // périmé et la réponse écraserait une proposition traitée entre-temps (qui
-  // redeviendrait « en attente » et pourrait être appliquée deux fois).
-  const chatRef = useRef<ChatState>(chat);
-  // Incrémenté par « Effacer » : une réponse qui arrive après n'a plus de question.
-  const chatEpoch = useRef(0);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  // Conversation vidée : les réponses suivantes redeviennent « neuves ».
+  if (chat.messages.length === 0) initialMessageCount.current = 0;
+  // Annonce aux lecteurs d'écran : la seule dernière réponse, en un bloc (pas mot à mot).
+  const lastMessage = chat.messages[chat.messages.length - 1];
+  const announcement = lastMessage?.role === 'coach' && chat.messages.length > initialMessageCount.current
+    ? `Le coach : ${lastMessage.text}${lastMessage.proposition || lastMessage.nouveauProgramme ? ' Une proposition est à lire.' : ''}`
+    : '';
+  const clearConversation = () => {
+    if (window.confirm('Effacer toute la conversation ? Les propositions en attente seront perdues.')) resetChat();
+  };
   // Fin de la liste des messages : on y descend à chaque nouveau message,
   // sinon la réponse arrive hors de l'écran sur un téléphone.
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -113,7 +116,10 @@ const screenClass = useScreenClass();
 
   // Repère de secours : le coach local, celui qui tourne sans réseau. Il
   // reste affiché sous le bilan IA — c'est lui qui parle pendant la séance.
-  const localBrief = useMemo(() => getCoachBrief(history, getWorkout), [history]);
+  const localBrief = useMemo(
+    () => getCoachBrief(history, getWorkout, (kg) => formatWithUnit(kg, weightUnit)),
+    [history, weightUnit]
+  );
 
   // Questions rapides tirées des données : un plateau s'il y en a un, la régularité si l'objectif
   // n'est pas tenu, puis des valeurs sûres. Quatre au plus : davantage, ce serait un menu, pas un raccourci.
@@ -135,58 +141,58 @@ const screenClass = useScreenClass();
 
   const staleBrief = cached !== null && cached.sessions !== history.length;
 
-  const handleResponse = (response: CoachAiResponse): boolean => {
-    if (response.ok) { setError(null); setNeedsKey(false); return true; }
-    setError(response.message);
-    setNeedsKey(response.code === 'CLE_MANQUANTE' || response.code === 'CLE_INVALIDE');
-    if (response.code === 'CLE_MANQUANTE' || response.code === 'CLE_INVALIDE') setKeyOpen(true);
+  /** Range l'erreur d'une réponse à côté de ce qui l'a provoquée. */
+  const handleResponse = (response: CoachAiResponse, where: 'briefError' | 'chatError'): boolean => {
+    if (response.ok) { useCoachSession.setState({ [where]: null, needsKey: false }); return true; }
+    useCoachSession.setState({
+      [where]: response.message,
+      needsKey: response.code === 'CLE_MANQUANTE' || response.code === 'CLE_INVALIDE',
+    });
     return false;
   };
 
-  const commitChat = (update: (prev: ChatState) => ChatState) => {
-    const next = update(chatRef.current);
-    chatRef.current = next;
-    setChat(next);
-    writeChat(next);
-  };
+  useEffect(() => { if (needsKey) setKeyOpen(true); }, [needsKey]);
 
   const generate = async () => {
-    if (loading) return;
-    setLoading(true);
-    setError(null);
+    if (useCoachSession.getState().briefLoading) return;
+    useCoachSession.setState({ briefLoading: true, briefError: null });
     try {
       const response = await requestCoachAi({ mode: 'brief', digest, apiKey: apiKey || undefined });
-      if (handleResponse(response) && response.ok && response.mode === 'brief') {
+      if (handleResponse(response, 'briefError') && response.ok && response.mode === 'brief') {
         const fresh: CachedBrief = {
           brief: response.brief,
           at: Date.now(),
           model: response.model,
           sessions: history.length,
         };
-        setCached(fresh);
+        useCoachSession.setState({ brief: fresh });
         writeCachedBrief(fresh);
       }
     } catch {
-      setError('Le bilan n’a pas pu être généré. Réessaie dans un instant.');
+      useCoachSession.setState({ briefError: 'Le bilan n’a pas pu être généré. Réessaie dans un instant.' });
     } finally {
-      setLoading(false);
+      useCoachSession.setState({ briefLoading: false });
     }
   };
 
   // `override` : une question rapide (les pastilles sous la conversation) part tout de suite, sans
   // passer par le champ de texte, qu'on laisse tel quel s'il contenait un brouillon.
   const ask = async (override?: string) => {
-    const clean = (override ?? question).trim();
-    if (!clean || asking) return;
+    const state = useCoachSession.getState();
+    const clean = (override ?? state.question).trim();
+    if (!clean || state.asking) return;
 
     // Le message part à l'écran tout de suite : attendre la réponse pour
     // l'afficher donnerait l'impression que le bouton n'a rien fait.
     const mineAt = Date.now();
-    const epoch = chatEpoch.current;
-    const previousInteractionId = chatRef.current.interactionId;
+    const epoch = state.epoch;
+    const stale = () => useCoachSession.getState().epoch !== epoch;
+    // L'échange gardé par Google ne connaît que le programme de son premier tour.
+    const programStamp = programStampOf(programView);
+    const previousInteractionId = state.chat.programStamp === programStamp ? state.chat.interactionId : undefined;
     // Les derniers messages AVANT cette question : Groq, qui ne garde aucun historique, en a besoin
     // pour suivre la conversation (Google, lui, la garde de son côté).
-    const history = chatRef.current.messages.slice(-6).map((m) => ({ role: m.role, text: m.text }));
+    const history = state.chat.messages.slice(-6).map((m) => ({ role: m.role, text: m.text }));
     commitChat((prev) => ({
       ...prev,
       messages: [...prev.messages, { role: 'moi', text: clean, at: mineAt }],
@@ -195,8 +201,17 @@ const screenClass = useScreenClass();
       setQuestion('');
       chatInputRef.current?.focus();
     }
-    setAsking(true);
-    setError(null);
+    useCoachSession.setState({ asking: true, chatError: null, failedQuestion: null });
+
+    // Échec : la question restée sans réponse repart dans le champ, au lieu
+    // de rester seule dans la conversation (et d'être retapée en double).
+    const giveBack = () => {
+      commitChat((prev) => ({
+        ...prev,
+        messages: prev.messages.filter((m) => !(m.role === 'moi' && m.at === mineAt && m.text === clean)),
+      }));
+      useCoachSession.setState((s) => ({ question: s.question || clean, failedQuestion: clean }));
+    };
 
     try {
       const response = await sendChatMessage({
@@ -210,9 +225,9 @@ const screenClass = useScreenClass();
       });
 
       // Conversation effacée pendant l'attente : la réponse n'a plus de question.
-      if (epoch !== chatEpoch.current) return;
+      if (stale()) return;
 
-      if (handleResponse(response) && response.ok && response.mode === 'chat') {
+      if (handleResponse(response, 'chatError') && response.ok && response.mode === 'chat') {
         // La proposition du modèle est confrontée au programme RÉEL avant
         // d'être affichée : identifiants, limites ado, séance qui se viderait.
         // Ce qui s'affiche ensuite est donc vrai par construction, même si le
@@ -254,28 +269,19 @@ const screenClass = useScreenClass();
             { role: 'coach', text: response.reponse, at: Date.now(), proposition, nouveauProgramme },
           ],
           interactionId: response.interactionId,
+          programStamp,
         }));
       } else {
-        // Échec : la question restée sans réponse repart dans le champ, au lieu
-        // de rester seule dans la conversation (et d'être retapée en double).
-        commitChat((prev) => ({
-          ...prev,
-          messages: prev.messages.filter((m) => !(m.role === 'moi' && m.at === mineAt && m.text === clean)),
-        }));
-        setQuestion((current) => current || clean);
+        giveBack();
       }
     } catch {
-      if (epoch !== chatEpoch.current) return;
-      setError('Le message n’a pas pu partir. Réessaie dans un instant.');
-      commitChat((prev) => ({
-        ...prev,
-        messages: prev.messages.filter((m) => !(m.role === 'moi' && m.at === mineAt && m.text === clean)),
-      }));
-      setQuestion((current) => current || clean);
+      if (stale()) return;
+      useCoachSession.setState({ chatError: 'Le message n’a pas pu partir. Réessaie dans un instant.' });
+      giveBack();
     } finally {
       // Après « Effacer », resetChat a déjà remis `asking` à zéro (et une autre
       // question a pu partir depuis).
-      if (epoch === chatEpoch.current) setAsking(false);
+      if (!stale()) useCoachSession.setState({ asking: false });
     }
   };
 
@@ -303,26 +309,17 @@ const screenClass = useScreenClass();
     }));
   };
 
-  // Le programme montré au coach date du début de la conversation. Quand le
-  // programme actif change d'identifiants, on repart d'un échange neuf : le
-  // prochain message renvoie le programme à jour, sinon le coach proposerait des
-  // séances et des exercices qui n'existent plus.
-  const forgetConversationProgram = () => {
-    commitChat((prev) => ({ ...prev, interactionId: undefined }));
-  };
-
   const applyProgram = (index: number) => {
-    const proposed = chatRef.current.messages[index]?.nouveauProgramme?.program;
+    const proposed = useCoachSession.getState().chat.messages[index]?.nouveauProgramme?.program;
     if (!proposed) return;
     // Nouveau programme : il s'ajoute à la liste, il ne remplace rien.
     upsertCustomProgram(proposed);
     setActiveProgram(proposed.id);
     settleProgram(index, 'appliquee');
-    forgetConversationProgram();
   };
 
   const applyProposal = (index: number) => {
-    const proposition = chatRef.current.messages[index]?.proposition;
+    const proposition = useCoachSession.getState().chat.messages[index]?.proposition;
     if (!proposition || proposition.ops.length === 0) return;
 
     // Le programme actif a pu changer depuis la proposition (autre programme
@@ -333,7 +330,10 @@ const screenClass = useScreenClass();
       titre: proposition.titre, raison: proposition.raison, ops: proposition.ops,
     });
     if (current.ops.length === 0) {
-      setError('Ton programme a changé depuis cette proposition : elle ne s’applique plus. Redemande au coach.');
+      useCoachSession.setState({
+        chatError: 'Ton programme a changé depuis cette proposition : elle ne s’applique plus. Redemande au coach.',
+        failedQuestion: null,
+      });
       settleProposal(index, 'refusee');
       return;
     }
@@ -341,36 +341,35 @@ const screenClass = useScreenClass();
     // Un programme intégré n'est pas modifiable (il vit dans le code) : on
     // fabrique un programme personnalisé dérivé, à l'id stable, et l'original
     // reste dans la liste pour pouvoir y revenir.
-    const updated = buildCoachProgram(activeProgram, current.ops);
+    const updated = buildCoachProgram(activeProgram, current.ops, customPrograms.map((p) => p.id));
     upsertCustomProgram(updated);
-    if (activeProgramId !== updated.id) {
-      setActiveProgram(updated.id);
-      // Nouveau programme actif, donc nouveaux identifiants de séance.
-      forgetConversationProgram();
-    }
+    if (activeProgramId !== updated.id) setActiveProgram(updated.id);
     settleProposal(index, 'appliquee');
-  };
-
-  const resetChat = () => {
-    chatEpoch.current += 1;
-    clearChat();
-    chatRef.current = { messages: [] };
-    setChat(chatRef.current);
-    setAsking(false);
-    setError(null);
   };
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [chat.messages.length, asking]);
 
+  // L'erreur doit être vue : la conversation peut faire plusieurs écrans.
+  const chatErrorRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    chatErrorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [chatError]);
+
+  const retry = () => {
+    // Le champ peut avoir reçu un autre texte depuis : on renvoie bien la question ratée.
+    if (failedQuestion === null) return;
+    if (question.trim() === failedQuestion) void ask();
+    else void ask(failedQuestion);
+  };
+
   const saveKey = () => {
     const clean = keyDraft.trim();
     writeStoredApiKey(clean);
     setApiKey(clean);
     setKeyDraft('');
-    setNeedsKey(false);
-    setError(null);
+    useCoachSession.setState({ needsKey: false, briefError: null, chatError: null });
   };
 
   const clearKey = () => {
@@ -382,7 +381,7 @@ const screenClass = useScreenClass();
   const digestKo = (digestSizeBytes(digest) / 1024).toFixed(1).replace('.', ',');
 
   return (
-    <div className={screenClass} style={container}>
+    <div className={`${screenClass} coach-screen`} style={container}>
       <div style={scroll}>
 
         <div style={headerRow}>
@@ -449,9 +448,9 @@ const screenClass = useScreenClass();
           <p style={hintLine}>Enregistre au moins une séance : sans données, il n'y a rien à analyser.</p>
         )}
 
-        {error && (
-          <div style={errorCard}>
-            <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45 }}>{error}</p>
+        {briefError && (
+          <div style={errorCard} role="alert">
+            <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45 }}>{briefError}</p>
           </div>
         )}
 
@@ -459,11 +458,12 @@ const screenClass = useScreenClass();
         <div style={chatHeaderRow}>
           <p style={{ ...sectionLabel, margin: 0 }}>PARLER AU COACH</p>
           {chat.messages.length > 0 && (
-            <button type="button" onClick={resetChat} style={linkBtn}>Effacer</button>
+            <button type="button" onClick={clearConversation} style={{ ...linkBtn, padding: '0 8px' }}>Effacer</button>
           )}
         </div>
 
         <div style={card}>
+          <p aria-live="polite" style={srOnly}>{announcement}</p>
           {chat.messages.length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.5 }}>
               Pose-lui ce que tu veux : il a tes stats sous les yeux, et il se souvient de ce qui
@@ -492,7 +492,7 @@ const screenClass = useScreenClass();
                             {jour.jour}{jour.duree ? ` · ${jour.duree}` : ''}
                           </span>
                           {jour.focus && (
-                            <span style={{ color: 'var(--text-dim)', fontSize: 11.5 }}>{jour.focus}</span>
+                            <span style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>{jour.focus}</span>
                           )}
                           {jour.exercices.map((ligne) => (
                             <span key={ligne} style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.45 }}>
@@ -516,7 +516,7 @@ const screenClass = useScreenClass();
                       {message.nouveauProgramme.rejets.length > 0 && (
                         <div style={rejectBlock}>
                           {message.nouveauProgramme.rejets.map((rejet, r) => (
-                            <p key={r} style={{ color: 'var(--text-dim)', fontSize: 11.5, lineHeight: 1.4 }}>
+                            <p key={r} style={{ color: 'var(--text-muted)', fontSize: 11.5, lineHeight: 1.4 }}>
                               {message.nouveauProgramme?.program ? 'Ajusté : ' : 'Refusé : '}{rejet}
                             </p>
                           ))}
@@ -525,7 +525,7 @@ const screenClass = useScreenClass();
 
                       {message.nouveauProgramme.statut === 'en-attente' && message.nouveauProgramme.program ? (
                         <>
-                          <p style={{ color: 'var(--text-dim)', fontSize: 11.5, lineHeight: 1.4, marginTop: 10 }}>
+                          <p style={{ color: 'var(--text-muted)', fontSize: 11.5, lineHeight: 1.4, marginTop: 10 }}>
                             Ce programme s'ajoutera à ta liste et deviendra le programme actif. Aucun de tes
                             programmes actuels n'est modifié ni supprimé.
                           </p>
@@ -539,7 +539,7 @@ const screenClass = useScreenClass();
                           </div>
                         </>
                       ) : (
-                        <p style={{ color: 'var(--text-dim)', fontSize: 11.5, marginTop: 10 }}>
+                        <p style={{ color: 'var(--text-muted)', fontSize: 11.5, marginTop: 10 }}>
                           {message.nouveauProgramme.statut === 'appliquee' ? 'Programme ajouté et activé.'
                             : message.nouveauProgramme.statut === 'refusee' ? 'Refusé, rien n’a changé.'
                             : 'Ce programme ne respecte pas les repères, il n’est pas applicable.'}
@@ -573,7 +573,7 @@ const screenClass = useScreenClass();
                       {message.proposition.rejets.length > 0 && (
                         <div style={rejectBlock}>
                           {message.proposition.rejets.map((rejet, r) => (
-                            <p key={r} style={{ color: 'var(--text-dim)', fontSize: 11.5, lineHeight: 1.4 }}>
+                            <p key={r} style={{ color: 'var(--text-muted)', fontSize: 11.5, lineHeight: 1.4 }}>
                               Pas appliqué : {rejet}
                             </p>
                           ))}
@@ -583,7 +583,7 @@ const screenClass = useScreenClass();
                       {message.proposition.statut === 'en-attente' && message.proposition.ops.length > 0 ? (
                         <>
                           {!isCoachProgram(activeProgramId) && (
-                            <p style={{ color: 'var(--text-dim)', fontSize: 11.5, lineHeight: 1.4, marginTop: 10 }}>
+                            <p style={{ color: 'var(--text-muted)', fontSize: 11.5, lineHeight: 1.4, marginTop: 10 }}>
                               « {activeProgram.name} » restera dans ta liste de programmes, intact. Le cycle
                               repartira à la première séance.
                             </p>
@@ -598,7 +598,7 @@ const screenClass = useScreenClass();
                           </div>
                         </>
                       ) : (
-                        <p style={{ color: 'var(--text-dim)', fontSize: 11.5, marginTop: 10 }}>
+                        <p style={{ color: 'var(--text-muted)', fontSize: 11.5, marginTop: 10 }}>
                           {message.proposition.statut === 'appliquee' ? 'Appliqué à ton programme.'
                             : message.proposition.statut === 'refusee' ? 'Refusé, rien n’a changé.'
                             : 'Rien d’applicable là-dedans.'}
@@ -610,7 +610,7 @@ const screenClass = useScreenClass();
               ))}
               {asking && (
                 <div style={bubbleCoachWrap}>
-                  <div style={{ ...bubbleCoach, color: 'var(--text-dim)' }} role="status" aria-label="Le coach réfléchit">
+                  <div style={{ ...bubbleCoach, color: 'var(--text-muted)' }} role="status" aria-label="Le coach réfléchit">
                     <span className="think-dots" aria-hidden="true"><i /><i /><i /></span>
                   </div>
                 </div>
@@ -631,14 +631,30 @@ const screenClass = useScreenClass();
             </div>
           )}
 
+          {chatError && (
+            <div ref={chatErrorRef} style={errorCard} role="alert">
+              <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45 }}>{chatError}</p>
+              {failedQuestion !== null && (
+                <button type="button" onClick={retry} disabled={asking} style={linkBtn}>Réessayer</button>
+              )}
+            </div>
+          )}
+
           <textarea
             ref={chatInputRef}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="Pourquoi mon développé couché stagne ?"
+            aria-label="Ta question au coach"
+            maxLength={MAX_QUESTION_CHARS}
             rows={2}
             style={{ ...textareaStyle, marginTop: chat.messages.length === 0 ? 12 : 14 }}
           />
+          {question.length >= 400 && (
+            <p style={{ ...hintLine, textAlign: 'right', margin: '4px 2px 0' }}>
+              {question.length} / {MAX_QUESTION_CHARS} caractères
+            </p>
+          )}
           <button
             type="button"
             onClick={() => { void ask(); }}
@@ -719,7 +735,7 @@ const screenClass = useScreenClass();
               {REGLES_SOURCEES.map((regle) => (
                 <div key={regle.regle} style={regleRow}>
                   <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.4 }}>{regle.regle}</p>
-                  <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>
+                  <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
                     {regle.sourceIds.map((id) => sourceById(id)?.organisme.split(' (')[0]).filter(Boolean).join(' · ')}
                   </p>
                 </div>
@@ -731,7 +747,7 @@ const screenClass = useScreenClass();
                   <a href={source.url} target="_blank" rel="noreferrer" style={sourceTitleLink}>
                     {source.titre}
                   </a>
-                  <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>
+                  <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
                     {source.organisme} · {source.date}
                     {source.reference ? ` · ${source.reference}` : ''}
                     {source.acces === 'payant' ? ' · article payant' : ''}
@@ -761,6 +777,7 @@ const screenClass = useScreenClass();
                   value={keyDraft}
                   onChange={(e) => setKeyDraft(e.target.value)}
                   placeholder={apiKey ? maskApiKey(apiKey) : 'gsk_… ou AIza…'}
+                  aria-label="Clé d’API"
                   autoComplete="off"
                   spellCheck={false}
                   style={inputStyle}
@@ -784,7 +801,7 @@ const screenClass = useScreenClass();
               <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 600 }}>
                 {apiKey ? `Clé enregistrée · ${maskApiKey(apiKey)}` : 'Aucune clé dans l’appli'}
               </span>
-              <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>
+              <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                 {apiKey ? 'Modifier' : 'Ajouter'}
               </span>
             </button>
@@ -800,6 +817,9 @@ const screenClass = useScreenClass();
   );
 };
 
+const srOnly: React.CSSProperties = {
+  position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap',
+};
 const container: React.CSSProperties = { height: '100dvh', overflowY: 'auto' };
 const scroll: React.CSSProperties = { maxWidth: 480, margin: '0 auto', padding: '0 16px 112px' };
 const headerRow: React.CSSProperties = {
@@ -808,7 +828,7 @@ const headerRow: React.CSSProperties = {
   borderBottom: '1px solid var(--border-subtle)', marginBottom: 18,
 };
 const backBtn: React.CSSProperties = {
-  width: 38, height: 38, borderRadius: 12, background: 'var(--bg-elevated)',
+  width: 44, height: 44, borderRadius: 12, background: 'var(--bg-elevated)',
   border: '1px solid var(--border)', color: 'var(--text-primary)', fontSize: 18, flexShrink: 0,
 };
 const title: React.CSSProperties = { color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 };
@@ -828,17 +848,17 @@ const priorityDot: React.CSSProperties = {
   width: 8, height: 8, borderRadius: 4, flexShrink: 0, marginTop: 5,
 };
 const metaLine: React.CSSProperties = {
-  color: 'var(--text-dim)', fontSize: 11, marginTop: 12,
+  color: 'var(--text-muted)', fontSize: 11, marginTop: 12,
 };
 const hintLine: React.CSSProperties = {
-  color: 'var(--text-dim)', fontSize: 11.5, lineHeight: 1.45, margin: '8px 2px 0',
+  color: 'var(--text-muted)', fontSize: 11.5, lineHeight: 1.45, margin: '8px 2px 0',
 };
 const errorCard: React.CSSProperties = {
   background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
   borderRadius: 14, padding: '12px 14px', marginTop: 10,
 };
 const primaryBtn: React.CSSProperties = {
-  width: '100%', marginTop: 6,
+  width: '100%', marginTop: 6, minHeight: 44,
   background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',
   borderRadius: 10, padding: '11px 14px', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer',
 };
@@ -849,17 +869,17 @@ const inputStyle: React.CSSProperties = {
 const textareaStyle: React.CSSProperties = {
   width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
   borderRadius: 10, padding: '10px 12px', color: 'var(--text-primary)', fontSize: 14,
-  fontFamily: 'inherit', resize: 'vertical', outline: 'none',
+  fontFamily: 'inherit', resize: 'vertical',
 };
 const iconBtn: React.CSSProperties = {
-  width: 38, height: 38, borderRadius: 10, flexShrink: 0,
+  width: 44, height: 44, borderRadius: 10, flexShrink: 0,
   background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
   color: 'var(--text-primary)', cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
 };
 const linkBtn: React.CSSProperties = {
-  background: 'transparent', border: 'none', padding: '10px 0 0',
-  color: 'var(--text-dim)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline',
+  background: 'transparent', border: 'none', padding: '10px 0 0', minHeight: 44,
+  color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline',
 };
 const chatHeaderRow: React.CSSProperties = {
   display: 'flex', alignItems: 'baseline', justifyContent: 'space-between',
@@ -896,7 +916,7 @@ const changeRow: React.CSSProperties = {
   marginTop: 10, paddingTop: 9, borderTop: '1px solid var(--border-subtle)',
 };
 const changeDay: React.CSSProperties = {
-  color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1,
+  color: 'var(--text-muted)', fontSize: 10, fontWeight: 700, letterSpacing: 1,
   textTransform: 'uppercase',
 };
 const rejectBlock: React.CSSProperties = {
@@ -904,22 +924,22 @@ const rejectBlock: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', gap: 3,
 };
 const applyBtn: React.CSSProperties = {
-  flex: 1, background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',
+  flex: 1, minHeight: 44, background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',
   borderRadius: 10, padding: '10px 12px', color: '#fff',
   fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
 };
 const refuseBtn: React.CSSProperties = {
-  flex: 1, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
+  flex: 1, minHeight: 44, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
   borderRadius: 10, padding: '10px 12px', color: 'var(--text-muted)',
   fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
 };
 const chipRow: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 };
 const chipBtn: React.CSSProperties = {
   background: 'rgba(var(--brand-1-rgb), 0.10)', border: '1px solid rgba(var(--brand-1-rgb), 0.35)', borderRadius: 999,
-  padding: '8px 13px', color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.25, cursor: 'pointer', textAlign: 'left',
+  minHeight: 44, padding: '8px 13px', color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.25, cursor: 'pointer', textAlign: 'left',
 };
 const suggestBtn: React.CSSProperties = {
-  width: '100%', marginTop: 8, background: 'transparent',
+  width: '100%', marginTop: 8, minHeight: 44, background: 'transparent',
   border: '1px solid var(--border-strong)', borderRadius: 10, padding: '9px 12px',
   color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer',
 };
@@ -939,5 +959,5 @@ const sourceTitleLink: React.CSSProperties = {
 };
 const keyRow: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-  width: '100%', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
+  width: '100%', minHeight: 44, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
 };
