@@ -14,6 +14,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-27-corrections-moteur',
+    title: 'Plein de bugs corrigés',
+    items: [
+      'Tes données sont mieux protégées : une sauvegarde abîmée est réparée, et un appareil resté ouvert n’écrase plus le cloud.',
+      'Récupération, volume, records et conseils de charge sont plus justes, y compris avec un programme importé.',
+      'L’import (CSV, texte, JSON) lit mieux les dates, les poids et les noms d’exercices.',
+      'Cardio : distance et allure plus fiables, et l’écran reste allumé pendant une sortie si tu as activé ce réglage.',
+      'Coach : ses propositions respectent mieux les limites, et une erreur se corrige avec « Réessayer ».',
+    ],
+  },
+  {
     id: '2026-12-23-barre-balayage',
     title: 'La barre de séance se range d’un geste',
     items: [
