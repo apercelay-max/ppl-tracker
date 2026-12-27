@@ -24,6 +24,7 @@ import { useAuth } from './useAuth';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
 import { fetchBinomeState, isBinomeAvailable, logSession, type BinomeState } from '../lib/binome';
+import { isSyncResolved } from '../lib/sync';
 
 interface BinomeStore {
   state: BinomeState | null;
@@ -79,18 +80,23 @@ export const clearPendingInvite = (): void => {
 // ─── Séances déjà envoyées ─────────────────────────────────────────────────
 //
 // Par utilisateur : deux comptes sur le même téléphone ne partagent pas cette
-// liste. Le serveur déduplique aussi (unique user_id + session_key) — cette
-// liste locale évite surtout de renvoyer 50 appels à chaque ouverture.
+// liste. Elle ne vaut que pour le binôme en cours (`depuis`) : quitter un binôme
+// efface l'activité côté serveur, il faut donc tout renvoyer au suivant. Le
+// serveur déduplique aussi (unique user_id + session_key) — cette liste locale
+// évite surtout de renvoyer 50 appels à chaque ouverture.
 
 const LOGGED_CAP = 200;
 const loggedKey = (userId: string) => `ppl-binome-logged:${userId}`;
 
-const readLogged = (userId: string): Set<string> => {
-  try { return new Set(JSON.parse(localStorage.getItem(loggedKey(userId)) ?? '[]') as string[]); }
+const readLogged = (userId: string, depuis: string): Set<string> => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(loggedKey(userId)) ?? 'null');
+    return new Set(saved?.depuis === depuis ? (saved.ids as string[]) : []);
+  }
   catch { return new Set(); }
 };
-const writeLogged = (userId: string, ids: Set<string>): void => {
-  try { localStorage.setItem(loggedKey(userId), JSON.stringify([...ids].slice(-LOGGED_CAP))); }
+const writeLogged = (userId: string, depuis: string, ids: Set<string>): void => {
+  try { localStorage.setItem(loggedKey(userId), JSON.stringify({ depuis, ids: [...ids].slice(-LOGGED_CAP) })); }
   catch { /* stockage plein : le serveur dédupliquera */ }
 };
 
@@ -102,7 +108,8 @@ const FOCUS_THROTTLE_MS = 30_000;
 export const useBinomeSync = (): void => {
   const { user } = useAuth();
   const history = useWorkoutStore((s) => s.history);
-  const enBinome = useBinomeStore((s) => s.state?.connecte === true && s.state.en_binome === true);
+  const etat = useBinomeStore((s) => s.state);
+  const depuis = etat?.connecte && etat.en_binome ? etat.depuis : null;
 
   const sending = useRef(false);
   const lastFocusRefresh = useRef(0);
@@ -131,11 +138,13 @@ export const useBinomeSync = (): void => {
   }, [user?.id]);
 
   // ── Envoi des séances ──
-  const sendPending = useCallback(async (userId: string) => {
-    if (sending.current) return;
+  const sendPending = useCallback(async (userId: string, depuis: string) => {
+    // Tant que le choix de synchro n'est pas fait, les séances de l'appareil
+    // peuvent être celles d'un autre compte : rien ne part au binôme.
+    if (sending.current || !isSyncResolved(userId)) return;
     sending.current = true;
     try {
-      const logged = readLogged(userId);
+      const logged = readLogged(userId, depuis);
       const cutoff = Date.now() - SHARE_WINDOW_MS;
       // Du plus ancien au plus récent : si l'envoi s'interrompt, ce qui reste
       // à envoyer est la fin de la liste, pas des trous au milieu.
@@ -158,7 +167,7 @@ export const useBinomeSync = (): void => {
         logged.add(entry.id);
         if (r.data) added = true;
       }
-      writeLogged(userId, logged);
+      writeLogged(userId, depuis, logged);
       if (added) await refreshBinome();
     } finally {
       sending.current = false;
@@ -168,8 +177,10 @@ export const useBinomeSync = (): void => {
   // Déclenché quand une séance s'ajoute à l'historique, et à l'entrée en
   // binôme — ce qui remplit les anneaux dès l'association avec les séances des
   // 7 derniers jours au lieu de les laisser vides jusqu'à la prochaine.
+  // `etat` change à chaque rafraîchissement : c'est ce qui relance un envoi
+  // resté en attente (réseau coupé, choix de synchro fait entre-temps).
   useEffect(() => {
-    if (!user || !enBinome) return;
-    void sendPending(user.id);
-  }, [user?.id, enBinome, history.length, history[0]?.id, sendPending]);
+    if (!user || !depuis) return;
+    void sendPending(user.id, depuis);
+  }, [user?.id, etat, history.length, history[0]?.id, sendPending]);
 };

@@ -16,7 +16,7 @@ const INCREMENTS = [1, 1.25, 2, 2.5, 5];
 // vide) et seule une valeur valide est enregistrée. Sans ça, un champ contrôlé
 // directement par le nombre du store réécrivait « 7, » en « 7 » : impossible de
 // taper une décimale ni d'effacer le dernier chiffre.
-const BarWeightField: React.FC<{ value: number; onCommit: (v: number) => void }> = ({ value, onCommit }) => {
+const BarWeightField: React.FC<{ value: number; label: string; onCommit: (v: number) => void }> = ({ value, label, onCommit }) => {
   const [text, setText] = useState(String(value));
   useEffect(() => {
     // Valeur changée ailleurs (synchro, autre salle) : on suit, sauf si le texte tapé la représente déjà.
@@ -26,6 +26,7 @@ const BarWeightField: React.FC<{ value: number; onCommit: (v: number) => void }>
     <input
       type="text"
       inputMode="decimal"
+      aria-label={label}
       value={text}
       onChange={(e) => {
         setText(e.target.value);
@@ -82,9 +83,9 @@ export const GymsSettings: React.FC = () => {
         const machines = gym.machines ?? [];
         return (
           <div key={gym.id} style={{ ...carte, borderColor: active ? 'rgba(var(--brand-1-rgb),0.4)' : 'var(--border)' }}>
-            <button onClick={() => setOpenId(ouverte ? null : gym.id)} style={enTete}>
+            <button onClick={() => setOpenId(ouverte ? null : gym.id)} aria-expanded={ouverte} style={enTete}>
               <span style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
-                <span style={nomSalle}>{gym.name}</span>
+                <span style={nomSalle}>{gym.name.trim() || 'Salle sans nom'}</span>
                 <span style={resume}>
                   {gym.plates.length > 0 ? `${gym.plates.length} tailles de disques` : 'disques non renseignés'}
                   {' · '}{gym.availableEquipment.length} types de matériel
@@ -101,6 +102,9 @@ export const GymsSettings: React.FC = () => {
                 <input
                   value={gym.name}
                   onChange={(e) => updateGym(gym.id, { name: e.target.value })}
+                  // Vide pendant la saisie, mais jamais en quittant : le choix de salle afficherait une ligne blanche.
+                  onBlur={() => updateGym(gym.id, { name: gym.name.trim() || 'Ma salle' })}
+                  aria-label="Nom de la salle"
                   placeholder="Basic-Fit République, salle de l'hôtel…"
                   style={champ}
                 />
@@ -112,6 +116,7 @@ export const GymsSettings: React.FC = () => {
                       <p style={champLabel}>{titre}</p>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <BarWeightField
+                          label={`${titre} en kg`}
                           value={gym[cle]}
                           onCommit={(v) => updateGym(gym.id, { [cle]: v } as Partial<Gym>)}
                         />
@@ -128,6 +133,7 @@ export const GymsSettings: React.FC = () => {
                     return (
                       <button
                         key={disque}
+                        aria-pressed={on}
                         onClick={() => updateGym(gym.id, {
                           plates: on ? gym.plates.filter((v) => v !== disque) : [...gym.plates, disque],
                         })}
@@ -145,6 +151,7 @@ export const GymsSettings: React.FC = () => {
                     <button
                       key={inc}
                       onClick={() => updateGym(gym.id, { otherIncrementKg: inc })}
+                      aria-pressed={gym.otherIncrementKg === inc}
                       style={puce(gym.otherIncrementKg === inc)}
                     >
                       {String(inc).replace('.', ',')} kg
@@ -162,6 +169,7 @@ export const GymsSettings: React.FC = () => {
                     return (
                       <button
                         key={eq}
+                        aria-pressed={on}
                         onClick={() => updateGym(gym.id, {
                           availableEquipment: on
                             ? gym.availableEquipment.filter((e) => e !== eq)
@@ -186,6 +194,7 @@ export const GymsSettings: React.FC = () => {
                     onChange={(e) => setMachineDrafts((d) => ({ ...d, [gym.id]: e.target.value }))}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); ajouterMachine(gym); } }}
                     placeholder="Ajouter une machine"
+                    aria-label="Ajouter une machine"
                     style={{ ...champ, marginBottom: 0, flex: 1 }}
                   />
                   <button onClick={() => ajouterMachine(gym)} style={boutonAjout}>Ajouter</button>
@@ -208,6 +217,8 @@ export const GymsSettings: React.FC = () => {
                 )}
                 <button
                   onClick={() => updateGym(gym.id, { machinesListComplete: !gym.machinesListComplete })}
+                  role="switch"
+                  aria-checked={!!gym.machinesListComplete}
                   style={ligneToggle(!!gym.machinesListComplete)}
                 >
                   <span style={{ flex: 1, textAlign: 'left' }}>
@@ -256,7 +267,7 @@ export const GymsSettings: React.FC = () => {
 
       <button onClick={ajouterSalle} style={boutonAjouterSalle}>＋ Ajouter une salle</button>
 
-      <button onClick={() => setPlateHelperEnabled(!plateHelperEnabled)} style={ligneToggle(plateHelperEnabled)}>
+      <button onClick={() => setPlateHelperEnabled(!plateHelperEnabled)} role="switch" aria-checked={plateHelperEnabled} style={ligneToggle(plateHelperEnabled)}>
         <span style={{ flex: 1, textAlign: 'left' }}>
           <span style={toggleTitre}>Aide au chargement</span>
           <span style={toggleAide}>

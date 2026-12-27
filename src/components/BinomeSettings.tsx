@@ -40,18 +40,24 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
   const [pendingCode, setPendingCode] = useState<string | null>(getPendingInvite);
   const [inviter, setInviter] = useState<string | null>(null);
   const [inviteChecked, setInviteChecked] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteTry, setInviteTry] = useState(0);
 
   // Qui invite ? On ne le demande qu'une fois connecté : le serveur l'exige.
   useEffect(() => {
     if (!signedIn || !pendingCode) return;
     let cancelled = false;
+    setInviteChecked(false);
+    setInviteError(null);
     previewInvite(pendingCode).then((r) => {
       if (cancelled) return;
       setInviteChecked(true);
-      setInviter(r.ok && r.data ? r.data.inviteur : null);
+      // Une panne réseau ne dit rien sur l'invitation : on ne la déclare pas périmée.
+      if (!r.ok) setInviteError(r.message);
+      else setInviter(r.data?.inviteur ?? null);
     });
     return () => { cancelled = true; };
-  }, [signedIn, pendingCode]);
+  }, [signedIn, pendingCode, inviteTry]);
 
   if (!available) return null;
 
@@ -193,6 +199,12 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
         {header}
         {!inviteChecked ? (
           <p style={help}>Vérification de l'invitation…</p>
+        ) : inviteError ? (
+          <>
+            <p style={errorText}>{inviteError}</p>
+            <button onClick={() => setInviteTry((n) => n + 1)} style={primaryBtn}>Réessayer</button>
+            <button onClick={ignoreInvite} style={secondaryBtn}>Ignorer l'invitation</button>
+          </>
         ) : inviter ? (
           <>
             <p style={highlight}>{inviter} t'invite à être son binôme.</p>
@@ -237,7 +249,8 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
 
   const share = async () => {
     if (!link) return;
-    const text = `On s'entraîne en binôme sur PPL Tracker ? ${link}`;
+    // Le lien part dans `url` seulement : répété dans le texte, il s'affiche deux fois.
+    const text = "On s'entraîne en binôme sur PPL Tracker ?";
     // Partage natif d'abord (feuille iOS/Android : Messages, WhatsApp…), puis
     // presse-papiers, puis rien : le lien reste affiché et sélectionnable.
     if (navigator.share) {

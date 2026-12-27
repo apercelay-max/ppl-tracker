@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { DataIcon } from '../components/DataIcon';
-import { useWorkoutStore } from '../store/workoutStore';
+import { useWorkoutStore, useStorageStatus } from '../store/workoutStore';
+import { getLocalSnapshot } from '../lib/sync';
+import { calendarDaysSince } from '../utils/streak';
 import { ACCENT_PRESETS, GYM_PRESETS } from '../data/accents';
 import { HOME_SECTION_META } from '../data/homeSectionMeta';
 import { ICON_SHAPE_RADIUS, ICON_SHAPE_LABEL, ICON_SIZE_LABEL } from '../data/iconPrefs';
@@ -42,6 +44,49 @@ function urlBase64ToUint8Array(base64String: string) {
   }
   return outputArray;
 }
+
+const pushSupported = () => 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
+// L'abonnement du navigateur survit à la déconnexion : on retient pour quel compte il a été pris.
+const PUSH_USER_KEY = 'ppl-push-user';
+const readPushUser = (): string | null => { try { return localStorage.getItem(PUSH_USER_KEY); } catch { return null; } };
+
+// Excel en français n'enregistre pas ses CSV en UTF-8 : lu tel quel, chaque
+// accent était détruit et les colonnes « Séries » / « Répétitions » perdues.
+const decodeText = (buffer: ArrayBuffer): string => {
+  const [a, b] = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+  if (a === 0xff && b === 0xfe) return new TextDecoder('utf-16le').decode(buffer);
+  if (a === 0xfe && b === 0xff) return new TextDecoder('utf-16be').decode(buffer);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+  catch { return new TextDecoder('windows-1252').decode(buffer); }
+};
+
+// Nombre de séances d'une sauvegarde, ou null si le fichier n'en est pas
+// vraiment une : écrit tel quel, il vidait l'appli ou l'empêchait de démarrer.
+const backupSessionCount = (raw: string): number | null => {
+  try {
+    const state = JSON.parse(raw)?.state;
+    if (!state || !Array.isArray(state.history)) return null;
+    const lists = ['cardioHistory', 'bodyWeightHistory', 'customPrograms'];
+    return lists.every((k) => state[k] == null || Array.isArray(state[k])) ? state.history.length : null;
+  } catch {
+    return null;
+  }
+};
+
+// Interrupteur des Réglages : son nom et son état sont annoncés par les lecteurs
+// d'écran. data-switch / data-on pilotent le glissement de la pastille (index.css).
+const Switch: React.FC<{ label: string; checked: boolean; onToggle: () => void; style?: React.CSSProperties }> = ({ label, checked, onToggle, style }) => (
+  <button
+    onClick={onToggle}
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    data-switch data-on={String(checked)}
+    style={{ ...switchTrack, background: checked ? 'var(--brand-1)' : 'var(--bg-elevated)', ...style }}
+  >
+    <span style={switchThumb} />
+  </button>
+);
 
 // Métadonnées d'affichage des onglets de la barre de navigation — même liste
 // que TABS dans NavBar.tsx (sans "Réglages", qui reste toujours affiché et
@@ -144,31 +189,40 @@ donnees: { label: 'Données & compte', Icon: IconSave, desc: 'Export, import, sa
 const CATEGORY_ORDER: CategoryId[] = ['seance', 'apparence', 'objectifs', 'donnees'];
 
 // Mots-clés utilisés par la recherche (barre en haut des Réglages) pour
-// retrouver une catégorie à partir d'un mot qui n'apparaît pas forcément
-// dans son nom affiché (ex: "repos" → Séance, "couleur" → Apparence). Pas
-// besoin d'être exhaustif : l'objectif est de retomber sur la bonne
-// catégorie pour les mots que Léo taperait naturellement.
+// retrouver une catégorie : tous les titres et libellés affichés dans la page,
+// plus les mots qu'on taperait naturellement. À compléter avec chaque réglage.
 const CATEGORY_KEYWORDS: Record<CategoryId, string[]> = {
 seance: [
-'programme', 'entrainement', 'repos', 'minuteur', 'temps', 'chrono', 'bip', 'son', 'volume',
-'vibration', 'haptique', 'muscle', 'muscles sollicites', 'schema corps', 'exercice', 'serie',
+'programme', 'entrainement', 'repos', 'temps de repos', 'par exercice', 'minuteur', 'chrono', 'bip', 'son',
+'volume', 'vibration', 'haptique', 'muscle', 'muscles sollicites', 'schema corps', 'exercice', 'serie',
+'unite de poids', 'kg', 'kilos', 'kilogrammes', 'lbs', 'livres', 'balance', 'menu de changement',
+'notification', 'recuperation', 'mes salles', 'salle', 'materiel', 'disques', 'barre', 'machines',
+'aide au chargement', 'valider en secouant', 'secouer', 'secousse', 'coach vocal', 'voix', 'vocal',
+'vitesse', 'annoncer', 'haute voix', 'garder l ecran allume', 'veille',
 ],
 apparence: [
-'couleur', 'accent', 'theme', 'sombre', 'clair', 'amoled', 'noir', 'texte', 'police', 'taille',
-'icone', 'forme', 'contraste', 'accessibilite', 'lisibilite', 'navigation', 'barre', 'onglet',
-'accueil', 'ecran d accueil', 'bloc', 'ordre', 'animation', 'ultra', 'confetti', 'feu artifice',
-'etincelle', 'transition', 'rebond', 'glissement', 'zoom', 'rotation', 'salle de sport', 'gym',
+'couleur', 'accent', 'theme', 'mode sombre', 'clair', 'systeme', 'amoled', 'noir pur', 'texte', 'police',
+'taille du texte', 'icone', 'forme', 'contraste eleve', 'accessibilite', 'lisibilite', 'navigation',
+'barre de menus', 'barre de navigation', 'onglet', 'position', 'accueil', 'ecran d accueil', 'bloc', 'widget',
+'ordre', 'animation reduite', 'effet au defilement', 'recul', 'balancoire', 'ultra', 'confettis',
+'feu d artifice', 'etincelles', 'transition', 'rebond', 'glissement', 'zoom', 'rotation',
+'salle de sport', 'gym', 'marque', 'style de l interface', 'nouveau', 'classique', 'sport pro', 'epure',
+'mode simplifie', 'reglages avances', 'personnalisation',
 ],
 objectifs: [
-'badge', 'recompense', 'calorie', 'kcal', 'objectif', 'hebdo', 'semaine', 'cardio', 'velo',
+'badge', 'recompense', 'calorie', 'kcal', 'objectif', 'hebdo', 'seances par semaine', 'cardio', 'velo',
 'marche', 'course',
 ],
 donnees: [
-'export', 'import', 'sauvegarde', 'backup', 'fichier', 'excel', 'csv', 'json', 'compte',
-'connexion', 'inscription', 'synchro', 'synchronisation', 'cloud', 'appareil', 'deconnexion',
-'quiz', 'demarrage', 'questionnaire', 'profil', 'niveau', 'blessure',
+'export', 'exporter', 'import', 'importer', 'sauvegarde', 'backup', 'copies de secours', 'restaurer',
+'fichier', 'excel', 'csv', 'json', 'strong', 'hevy', 'fitbod', 'historique', 'compte', 'connexion',
+'connecter', 'inscription', 'synchro', 'synchronisation', 'cloud', 'appareil', 'deconnexion', 'deconnecter',
+'binome', 'invitation', 'partenaire', 'quiz', 'demarrage', 'questionnaire', 'profil', 'niveau', 'blessure',
 ],
 };
+
+// Petits mots ignorés par la recherche : « taille du texte » = « taille » + « texte ».
+const SEARCH_STOP_WORDS = new Set(['de', 'du', 'des', 'le', 'la', 'les', 'd', 'l', 'a', 'au', 'aux', 'un', 'une', 'et', 'en', 'mon', 'ma', 'mes']);
 
 // Libellé + couleur affichés dans la catégorie Compte, selon l'état de la
 // synchro en cours (voir hooks/useCloudSync.ts pour la logique).
@@ -178,7 +232,7 @@ checking: { label: 'Vérification...', color: 'var(--text-dim)' },
 conflict: { label: 'Choix à faire...', color: '#f5a623' },
 syncing: { label: 'Synchro en cours...', color: 'var(--text-dim)' },
 synced: { label: 'Synchronisé', color: '#4CAF50' },
-error: { label: 'Erreur de synchro — nouvelle tentative au prochain changement', color: '#e03030' },
+error: { label: 'Pas encore envoyé — on réessaie dès que le réseau revient', color: '#e03030' },
 };
 
 const formatSyncTime = (ts: number | null | undefined): string | null => {
@@ -194,7 +248,8 @@ return new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-di
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ initialCategory, onBack, onOpenAccount, onRestartQuiz, syncStatus, lastSyncedAt }) => {
 const screenClass = useScreenClass();
 const { user, loading: authLoading } = useAuth();
-const handleSignOut = () => { supabase?.auth.signOut(); };
+// « local » : sans ça, Supabase déconnecte aussi tous les autres appareils du compte.
+const handleSignOut = () => { supabase?.auth.signOut({ scope: 'local' }); };
 const accentTheme = useWorkoutStore((s) => s.accentTheme);
 const setAccentTheme = useWorkoutStore((s) => s.setAccentTheme);
 const customAccentColor = useWorkoutStore((s) => s.customAccentColor);
@@ -272,6 +327,8 @@ const setActiveProgram = useWorkoutStore((s) => s.setActiveProgram);
 const customPrograms = useWorkoutStore((s) => s.customPrograms);
 const addCustomProgram = useWorkoutStore((s) => s.addCustomProgram);
 const removeCustomProgram = useWorkoutStore((s) => s.removeCustomProgram);
+const wakeLockEnabled = useWorkoutStore((s) => s.wakeLockEnabled);
+const setWakeLockEnabled = useWorkoutStore((s) => s.setWakeLockEnabled);
 const badgesEnabled = useWorkoutStore((s) => s.badgesEnabled);
 const setBadgesEnabled = useWorkoutStore((s) => s.setBadgesEnabled);
 const voiceCoachEnabled = useWorkoutStore((s) => s.voiceCoachEnabled);
@@ -295,8 +352,41 @@ const [backups, setBackups] = useState<BackupMeta[]>([]);
 const [lastExportAt, setLastExportAt] = useState<number | null>(() => getLastExportAt());
 useEffect(() => { void listBackups().then(setBackups); }, []);
 const [pushStatus, setPushStatus] = useState<'idle' | 'requesting' | 'enabled' | 'denied' | 'unsupported' | 'error'>('idle');
+const [pushDisabling, setPushDisabling] = useState(false);
+// Déjà activées lors d'une visite précédente : on le montre au lieu de reproposer.
+useEffect(() => {
+  setPushStatus('idle');
+  if (!user || !pushSupported() || Notification.permission !== 'granted') return;
+  let cancelled = false;
+  navigator.serviceWorker.getRegistration()
+    .then((registration) => registration?.pushManager.getSubscription())
+    .then((subscription) => {
+      const owner = readPushUser();
+      if (!cancelled && subscription && (owner === null || owner === user.id)) setPushStatus('enabled');
+    })
+    .catch(() => {});
+  return () => { cancelled = true; };
+}, [user?.id]);
+const disablePushNotifications = async () => {
+  setPushDisabling(true);
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    if (subscription) {
+      const { endpoint } = subscription;
+      if (!(await subscription.unsubscribe())) throw new Error('unsubscribe');
+      // Si la ligne reste côté serveur, elle est morte : il la supprime au prochain envoi raté.
+      await supabase?.from('push_subscriptions').delete().eq('endpoint', endpoint);
+    }
+    try { localStorage.removeItem(PUSH_USER_KEY); } catch { /* rien */ }
+    setPushStatus('idle');
+  } catch {
+    setPushStatus('error');
+  }
+  setPushDisabling(false);
+};
 const enablePushNotifications = async () => {
-  if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+  if (!pushSupported()) {
     setPushStatus('unsupported');
     return;
   }
@@ -318,6 +408,12 @@ const enablePushNotifications = async () => {
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('sw-timeout')), 10_000)),
     ]);
     let subscription = await registration.pushManager.getSubscription();
+    // Abonnement pris par un autre compte sur ce téléphone : on en refait un neuf.
+    const owner = readPushUser();
+    if (subscription && owner && owner !== user.id) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -338,6 +434,7 @@ const enablePushNotifications = async () => {
       setPushStatus('error');
       return;
     }
+    try { localStorage.setItem(PUSH_USER_KEY, user.id); } catch { /* rien */ }
     setPushStatus('enabled');
   } catch (err) {
     setPushStatus('error');
@@ -358,15 +455,21 @@ setCollapsedCategories((c) => ({ ...c, [id]: !c[id] }));
 const normalizeSearch = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 const [settingsQuery, setSettingsQuery] = useState('');
 const normalizedQuery = normalizeSearch(settingsQuery.trim());
+// Mot par mot et sans le pluriel : toute la phrase d'un bloc ne trouvait presque rien.
+const queryWords = normalizedQuery.split(/[^a-z0-9]+/)
+.filter((w) => w && !SEARCH_STOP_WORDS.has(w))
+.map((w) => (w.length > 2 ? w.replace(/[sx]$/, '') : w));
 const categoryMatchesQuery = (id: CategoryId) => {
 if (!normalizedQuery) return true;
 const meta = CATEGORY_META[id];
 const haystack = normalizeSearch([meta.label, meta.desc, ...CATEGORY_KEYWORDS[id]].join(' '));
-return haystack.includes(normalizedQuery);
+return queryWords.length
+? queryWords.every((w) => haystack.includes(w))
+: haystack.includes(normalizedQuery);
 };
 const visibleCategoryCount = CATEGORY_ORDER.filter(categoryMatchesQuery).length;
 
-// Navigation rapide entre catégories (demande de Léo) : sur écran large/
+// Navigation rapide entre catégories : sur écran large/
 // horizontal (tablette, ordi navigateur), une vraie barre latérale à
 // gauche liste les 4 catégories et fait défiler jusqu'à la bonne section.
 // Sur téléphone (écran étroit/vertical), on remplace le scroll par des
@@ -422,7 +525,10 @@ return !collapsedCategories[id];
 // dans un fichier JSON, pour pouvoir le garder au chaud ou le remettre
 // sur un autre téléphone.
 const handleExport = () => {
-const raw = localStorage.getItem('ppl-tracker-store');
+// Stockage plein : la copie enregistrée est périmée, on exporte ce qui est en mémoire.
+const raw = useStorageStatus.getState().full
+? JSON.stringify({ state: getLocalSnapshot(), version: 0 })
+: localStorage.getItem('ppl-tracker-store');
 if (!raw) return;
 const blob = new Blob([raw], { type: 'application/json' });
 const url = URL.createObjectURL(blob);
@@ -474,13 +580,14 @@ const r = importHistory(result.program, result.entries);
 setTimeout(() => { void listBackups().then(setBackups); }, 800);
 const parts = [`${r.added} séance(s) ajoutée(s) depuis ${SOURCE_LABEL[result.source]}`];
 if (r.duplicates) parts.push(`${r.duplicates} déjà présente(s)`);
-if (r.dropped) parts.push(`${r.dropped} plus ancienne(s) non gardée(s) (l'historique est limité aux 1 500 dernières séances)`);
+const notKept = r.dropped - r.evicted;
+if (notKept) parts.push(`${notKept} plus ancienne(s) non gardée(s) (l'historique est limité aux 1 500 dernières séances)`);
+if (r.evicted) parts.push(`${r.evicted} séance(s) déjà enregistrée(s) sortie(s) de l'historique (limité aux 1 500 dernières)`);
 setImportMsg(parts.join(' · ') + '.');
 };
 
-const daysAgo = (t: number) => Math.floor((Date.now() - t) / 86400000);
-const agoLabel = (t: number) => { const d = daysAgo(t); return d <= 0 ? "aujourd'hui" : d === 1 ? 'hier' : `il y a ${d} jours`; };
-const exportStale = history.length > 0 && (lastExportAt === null || daysAgo(lastExportAt) >= 30);
+const agoLabel = (t: number) => { const d = calendarDaysSince(t); return d <= 0 ? "aujourd'hui" : d === 1 ? 'hier' : `il y a ${d} jours`; };
+const exportStale = history.length > 0 && (lastExportAt === null || calendarDaysSince(lastExportAt) >= 30);
 
 const handleRestoreBackup = async (b: BackupMeta) => {
 const when = new Date(b.savedAt).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -499,13 +606,23 @@ if (!rawText) {
 setImportMsg('Sauvegarde détectée mais illisible — réessaie.');
 return;
 }
+const sessions = backupSessionCount(rawText);
+if (sessions === null) {
+setImportMsg("Import impossible — ce fichier n'est pas une sauvegarde PPL Tracker valide. Rien n'a été modifié.");
+return;
+}
 const ok = window.confirm(
-'Ce fichier est une sauvegarde PPL Tracker. L\'importer va remplacer toutes tes données actuelles (séances, historique, réglages...) par celles du fichier. Continuer ?'
+`Ce fichier est une sauvegarde PPL Tracker : ${sessions} séance(s) dans le fichier, ${history.length} sur cet appareil. L'importer va remplacer toutes tes données actuelles (séances, historique, réglages...) par celles du fichier. Continuer ?`
 );
 if (!ok) return;
 // Copie de l'état actuel avant de l'écraser : la restauration reste réversible.
 void saveBackup('safety', 'Avant restauration d\'une sauvegarde').then(() => {
+try {
 localStorage.setItem('ppl-tracker-store', rawText);
+} catch {
+setImportMsg("Pas assez de place sur ce téléphone pour cette sauvegarde. Rien n'a été modifié.");
+return;
+}
 window.location.reload();
 });
 return;
@@ -546,19 +663,19 @@ parseExcelWorkbook(file)
 .catch(() => setImportMsg("Import impossible — le fichier Excel n'a pas pu être lu."));
 return;
 }
-const reader = new FileReader();
-reader.onload = () => {
+file.arrayBuffer().then(
+(buffer) => {
 try {
-const text = String(reader.result ?? '');
+const text = decodeText(buffer);
 if (detectHistorySource(text)) { finishHistoryImport(text, file.name); return; }
 const result = parseImportedFile(file.name, text);
 finishImport(result, text, file.name);
 } catch {
 setImportMsg("Import impossible — ce fichier n'a pas pu être analysé.");
 }
-};
-reader.onerror = () => setImportMsg("Import impossible — le fichier n'a pas pu être lu.");
-reader.readAsText(file);
+},
+() => setImportMsg("Import impossible — le fichier n'a pas pu être lu."),
+);
 };
 
 // Ce que contient chaque catégorie, en valeurs actuelles plutôt qu'en
@@ -578,7 +695,7 @@ THEME_MODES.find((m) => m.id === themeMode)?.label,
 `accent ${String(accentLabel).toLowerCase()}`,
 `style ${uiStyle === 'epure' ? 'épuré' : uiStyle}`,
 ].filter(Boolean).join(' · '),
-objectifs: `${weeklySessionGoal} séances par semaine · ${caloriesPerHour} kcal/h`,
+objectifs: `${weeklySessionGoal} séance${weeklySessionGoal > 1 ? 's' : ''} par semaine · ${caloriesPerHour} kcal/h`,
 donnees: exportStale
 ? (lastExportAt === null ? 'Jamais exporté : pense à faire une sauvegarde.' : `Dernier export ${agoLabel(lastExportAt)} : pense à sauvegarder.`)
 : syncStatus && syncStatus !== 'idle'
@@ -586,18 +703,28 @@ donnees: exportStale
 : 'Export, import, sauvegarde, quiz de démarrage.',
 };
 
-// Petit composant de tête de catégorie, réutilisé pour chacune des 4 classes.
-const CategoryHeader: React.FC<{ id: CategoryId }> = ({ id }) => {
+// Tête de catégorie. Appelée comme une fonction : un composant déclaré ici serait
+// recréé à chaque rendu, et le bouton perdrait le focus clavier.
+// Elle ne se replie qu'en paysage, hors recherche : ailleurs, pas de flèche.
+const renderCategoryHeader = (id: CategoryId) => {
 const meta = CATEGORY_META[id];
 const collapsed = !!collapsedCategories[id];
-return (
-<button onClick={() => toggleCategory(id)} style={categoryHeaderBtn}>
+const content = (
+<>
 <meta.Icon size={18} />
 <div style={{ flex: 1, textAlign: 'left' }}>
 <p style={categoryHeaderLabel}>{meta.label}</p>
 <p style={categoryHeaderDesc}>{CATEGORY_SUMMARY[id] || meta.desc}</p>
 </div>
-<span style={{ color: 'var(--text-dim)', fontSize: 12, transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 0.15s' }}>▾</span>
+</>
+);
+if (!isLandscape || normalizedQuery !== '') {
+return <div style={{ ...categoryHeaderBtn, cursor: 'default' }}>{content}</div>;
+}
+return (
+<button onClick={() => toggleCategory(id)} aria-expanded={!collapsed} style={categoryHeaderBtn}>
+{content}
+<span aria-hidden style={{ color: 'var(--text-dim)', fontSize: 12, transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 0.15s' }}>▾</span>
 </button>
 );
 };
@@ -628,7 +755,7 @@ background: !collapsedCategories[id] ? 'var(--bg-elevated)' : 'transparent',
 : { ...scroll, paddingBottom: navBarEnabled ? 112 : 40 }}
 >
 <div style={headerRow}>
-<button onClick={onBack} className="glass-icon" style={backBtn}>←</button>
+<button onClick={onBack} className="glass-icon" style={backBtn} aria-label="Retour">←</button>
 <div>
 <h1 style={titleStyle}>Réglages</h1>
 <p style={subtitleStyle}>Personnalise l'appli</p>
@@ -641,11 +768,12 @@ background: !collapsedCategories[id] ? 'var(--bg-elevated)' : 'transparent',
 <input
 value={settingsQuery}
 onChange={(e) => setSettingsQuery(e.target.value)}
+aria-label="Rechercher un réglage"
 placeholder="Rechercher un réglage (ex: repos, couleur, export...)"
 style={settingsSearchInput}
 />
 {settingsQuery !== '' && (
-<button onClick={() => setSettingsQuery('')} style={settingsSearchClear}><IconClose size={14} /></button>
+<button onClick={() => setSettingsQuery('')} style={settingsSearchClear} aria-label="Effacer la recherche"><IconClose size={14} /></button>
 )}
 </div>
 
@@ -683,7 +811,7 @@ Aucune catégorie ne correspond à "{settingsQuery}".
 {/* ═══ Catégorie : Séance (programme, repos, minuteur, muscles) ═══ */}
 {shouldShowCategory('seance') && (
 <div style={categoryWrapper} ref={(el) => { categoryRefs.current.seance = el; }}>
-<CategoryHeader id="seance" />
+{renderCategoryHeader('seance')}
 {isBodyVisible('seance') && (
 <div style={categoryBody}>
 {/* Unité de poids */}
@@ -696,6 +824,7 @@ Les poids déjà enregistrés sont convertis automatiquement à l'affichage.
 <button
 key={opt.id}
 onClick={() => setWeightUnit(opt.id)}
+aria-pressed={weightUnit === opt.id}
 style={{
 ...restBtn,
 background: weightUnit === opt.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -717,6 +846,7 @@ Comportement du bouton balance en haut de l'écran de séance.
 <button
 key={opt.id}
 onClick={() => setWeightUnitToggleStyle(opt.id)}
+aria-pressed={weightUnitToggleStyle === opt.id}
 style={{
 ...restBtn,
 background: weightUnitToggleStyle === opt.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -740,6 +870,7 @@ return (
 <div key={program.id} style={{ display: 'flex', alignItems: 'stretch', gap: 6 }}>
 <button
 onClick={() => setActiveProgram(program.id)}
+aria-pressed={isActive}
 style={{
 ...programCard,
 border: isActive ? '2px solid var(--brand-1)' : '2px solid transparent',
@@ -761,6 +892,7 @@ if (ok) removeCustomProgram(program.id);
 }}
 style={programDeleteBtn}
 title="Supprimer ce programme importé"
+aria-label={`Supprimer le programme ${program.name}`}
 ><IconClose size={14} /></button>
 )}
 </div>
@@ -778,6 +910,7 @@ Utilisé quand tu commences une série sans temps personnalisé. Tu peux toujour
 <button
 key={opt.seconds}
 onClick={() => setDefaultRestSeconds(opt.seconds)}
+aria-pressed={defaultRestSeconds === opt.seconds}
 style={{
 ...restBtn,
 background: defaultRestSeconds === opt.seconds ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -798,17 +931,11 @@ color: defaultRestSeconds === opt.seconds ? '#fff' : 'var(--text-muted)',
 Joue un bip quand le repos se termine, en plus de la vibration/notification.
 </p>
 </div>
-<button
-onClick={() => setBeepEnabled(!beepEnabled)}
-data-switch data-on={String(!!(beepEnabled))}
-style={{
-...switchTrack,
-background: beepEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: beepEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Bip de fin de repos"
+checked={beepEnabled}
+onToggle={() => setBeepEnabled(!beepEnabled)}
+/>
 </div>
 {beepEnabled && (
 <>
@@ -817,6 +944,7 @@ justifyContent: beepEnabled ? 'flex-end' : 'flex-start',
 <button
 key={t.id}
 onClick={() => setBeepTone(t.id)}
+aria-pressed={beepTone === t.id}
 style={{
 ...restBtn,
 flex: '1 1 30%',
@@ -836,6 +964,7 @@ color: beepTone === t.id ? '#fff' : 'var(--text-muted)',
 </div>
 <input
 type="range"
+aria-label="Volume du bip"
 min={0}
 max={100}
 step={5}
@@ -858,17 +987,11 @@ style={{ width: '100%', accentColor: 'var(--brand-1)' }}
 Petite vibration à chaque série validée, fin de repos et fin de séance.
 </p>
 </div>
-<button
-onClick={() => setHapticsEnabled(!hapticsEnabled)}
-data-switch data-on={String(!!(hapticsEnabled))}
-style={{
-...switchTrack,
-background: hapticsEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: hapticsEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Vibrations"
+checked={hapticsEnabled}
+onToggle={() => setHapticsEnabled(!hapticsEnabled)}
+/>
 </div>
 
 {/* Notifications de récupération */}
@@ -880,18 +1003,41 @@ justifyContent: hapticsEnabled ? 'flex-end' : 'flex-start',
       Reçois une notification (même appli fermée) quand un groupe musculaire est prêt à être retravaillé.
     </p>
   </div>
-  <button
-    onClick={enablePushNotifications}
-    disabled={pushStatus === 'requesting' || pushStatus === 'enabled'}
-    style={{
-      ...restBtn,
-      alignSelf: 'flex-start',
-      background: pushStatus === 'enabled' ? 'var(--brand-1)' : 'var(--bg-elevated)',
-      color: pushStatus === 'enabled' ? '#fff' : 'var(--text-muted)',
-    }}
-  >
-    {pushStatus === 'enabled' ? '✓ Activées' : pushStatus === 'requesting' ? 'Activation...' : 'Activer les notifications'}
-  </button>
+  {!isSupabaseConfigured ? (
+    <p style={{ color: 'var(--text-dim)', fontSize: 11, lineHeight: '15px' }}>
+      Les notifications ne sont pas disponibles pour le moment.
+    </p>
+  ) : !user && !authLoading ? (
+    <>
+      <p style={{ color: 'var(--text-dim)', fontSize: 11, lineHeight: '15px' }}>
+        Il faut un compte pour recevoir ces notifications.
+      </p>
+      <button onClick={onOpenAccount} style={{ ...restBtn, flex: 'none', alignSelf: 'flex-start', padding: '10px 14px', background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}>
+        Se connecter / créer un compte
+      </button>
+    </>
+  ) : (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      <button
+        onClick={enablePushNotifications}
+        disabled={authLoading || pushStatus === 'requesting' || pushStatus === 'enabled'}
+        style={{
+          ...restBtn,
+          flex: 'none',
+          padding: '10px 14px',
+          background: pushStatus === 'enabled' ? 'var(--brand-1)' : 'var(--bg-elevated)',
+          color: pushStatus === 'enabled' ? '#fff' : 'var(--text-muted)',
+        }}
+      >
+        {pushStatus === 'enabled' ? '✓ Activées' : pushStatus === 'requesting' ? 'Activation...' : 'Activer les notifications'}
+      </button>
+      {pushStatus === 'enabled' && (
+        <button onClick={disablePushNotifications} disabled={pushDisabling} style={{ ...restBtn, flex: 'none', padding: '10px 14px', background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}>
+          {pushDisabling ? 'Un instant...' : 'Désactiver'}
+        </button>
+      )}
+    </div>
+  )}
   {pushStatus === 'denied' && (
     <p style={{ color: 'var(--text-dim)', fontSize: 11, lineHeight: '15px' }}>
       Permission refusée. Active les notifications pour ce site dans les réglages de ton navigateur.
@@ -918,18 +1064,25 @@ justifyContent: hapticsEnabled ? 'flex-end' : 'flex-start',
 Le corps face/dos affiché en début de séance avec les muscles travaillés.
 </p>
 </div>
-<button
-onClick={() => setBodyDiagramEnabled(!bodyDiagramEnabled)}
-data-switch data-on={String(!!(bodyDiagramEnabled))}
-style={{
-...switchTrack,
-background: bodyDiagramEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: bodyDiagramEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Schéma muscles sollicités"
+checked={bodyDiagramEnabled}
+onToggle={() => setBodyDiagramEnabled(!bodyDiagramEnabled)}
+/>
 </div>
+
+{/* Le même réglage que le bouton soleil de l'accueil et de la séance. */}
+{'wakeLock' in navigator && (
+<div style={{ ...toggleRow, marginBottom: 20 }}>
+<div style={{ flex: 1 }}>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Garder l'écran allumé</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
+Le téléphone ne se met pas en veille pendant une séance.
+</p>
+</div>
+<Switch label="Garder l'écran allumé" checked={wakeLockEnabled} onToggle={() => setWakeLockEnabled(!wakeLockEnabled)} />
+</div>
+)}
 
 {/* Mes salles : matériel par salle, sert au calcul des disques pendant la
 séance et aux remplacements quand un exercice n'est pas faisable ici. */}
@@ -946,8 +1099,10 @@ séance et aux remplacements quand un exercice n'est pas faisable ici. */}
 Deux secousses franches du téléphone valident la série en cours, sans toucher l'écran. Coupé pendant le repos. Si les reps ne sont pas saisies, le bas de la fourchette cible est enregistré.
 </p>
 </div>
-<button
-onClick={async () => {
+<Switch
+label="Valider en secouant"
+checked={shakeToValidateEnabled}
+onToggle={async () => {
 if (shakeToValidateEnabled) { setShakeToValidateEnabled(false); setShakeError(null); return; }
 if (!motionSensorSupported()) { setShakeError("Cet appareil n'a pas de capteur de mouvement accessible au navigateur."); return; }
 const ok = await requestMotionPermission();
@@ -955,15 +1110,7 @@ if (!ok) { setShakeError("Autorisation refusée. Sur iPhone : Réglages → Safa
 setShakeError(null);
 setShakeToValidateEnabled(true);
 }}
-data-switch data-on={String(!!(shakeToValidateEnabled))}
-style={{
-...switchTrack,
-background: shakeToValidateEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: shakeToValidateEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+/>
 </div>
 {shakeError && (
 <p style={{ color: '#f5a623', fontSize: 11, marginBottom: 16, lineHeight: '15px' }}>{shakeError}</p>
@@ -988,8 +1135,10 @@ Ce navigateur n'a pas de synthèse vocale. Le coach vocal n'est pas disponible i
 Exercice, numéro de série, charge de la série précédente, durée du repos et décompte. Avec des écouteurs et la validation par secousse, tu n'as plus à sortir le téléphone.
 </p>
 </div>
-<button
-onClick={() => {
+<Switch
+label="Annoncer la séance à voix haute"
+checked={voiceCoachEnabled}
+onToggle={() => {
 const next = !voiceCoachEnabled;
 setVoiceCoachEnabled(next);
 // Le déverrouillage DOIT partir d'un geste de l'utilisateur : sur
@@ -998,15 +1147,7 @@ setVoiceCoachEnabled(next);
 if (next) { primeVoice(); speak('Coach vocal activé.', { rate: voiceRate }); }
 else stopVoice();
 }}
-data-switch data-on={String(!!(voiceCoachEnabled))}
-style={{
-...switchTrack,
-background: voiceCoachEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: voiceCoachEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+/>
 </div>
 
 {voiceCoachEnabled && (
@@ -1019,6 +1160,7 @@ CE QU'IL DIT
 <button
 key={v}
 onClick={() => setVoiceVerbosity(v)}
+aria-pressed={voiceVerbosity === v}
 style={{
 ...segmentBtn,
 background: voiceVerbosity === v ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -1039,6 +1181,7 @@ VITESSE
 <div style={{ ...toggleRow, marginBottom: 8, gap: 14 }}>
 <input
 type="range"
+aria-label="Vitesse de la voix"
 min={0.8}
 max={1.5}
 step={0.05}
@@ -1060,7 +1203,7 @@ style={{ ...restBtn, padding: '12px 8px', marginBottom: 10 }}
 Écouter un exemple
 </button>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>
-La voix est celle de ton appareil : elle ne consomme aucune donnée et fonctionne hors ligne. Sur iPhone, garde l'écran allumé pendant la séance (Réglages → Séance → l'écran reste allumé) — Safari coupe la voix quand le téléphone est verrouillé.
+La voix est celle de ton appareil : elle ne consomme aucune donnée et fonctionne hors ligne. Sur iPhone, laisse « Garder l'écran allumé » activé (plus haut dans cette page) — Safari coupe la voix quand le téléphone est verrouillé.
 </p>
 </>
 )}
@@ -1077,7 +1220,7 @@ Remplace le temps par défaut pour un exercice précis (séances Strict V10). D�
 const isOpen = !!expandedDays[workout.id];
 return (
 <div key={workout.id} style={dayGroup}>
-<button onClick={() => toggleDay(workout.id)} style={dayHeaderBtn}>
+<button onClick={() => toggleDay(workout.id)} style={dayHeaderBtn} aria-expanded={isOpen}>
 <span style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, flex: 1, textAlign: 'left' }}>
 {workout.name}
 </span>
@@ -1099,17 +1242,21 @@ return (
 </div>
 <button
 onClick={() => saveCustomRest(ex.id, Math.max(30, current - 15))}
-style={stepperBtn}
+disabled={current <= 30}
+aria-label={`Moins de repos : ${ex.name}`}
+style={{ ...stepperBtn, opacity: current <= 30 ? 0.3 : 1 }}
 >−</button>
 <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, width: 40, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
 {formatRest(current)}
 </span>
 <button
-onClick={() => saveCustomRest(ex.id, Math.min(300, current + 15))}
-style={stepperBtn}
+onClick={() => saveCustomRest(ex.id, Math.min(600, current + 15))}
+disabled={current >= 600}
+aria-label={`Plus de repos : ${ex.name}`}
+style={{ ...stepperBtn, opacity: current >= 600 ? 0.3 : 1 }}
 >+</button>
 {isCustom && (
-<button onClick={() => clearCustomRest(ex.id)} style={resetBtn} title="Revenir au temps d'origine"><IconRotateCcw size={13} /></button>
+<button onClick={() => clearCustomRest(ex.id)} style={resetBtn} title="Revenir au temps d'origine" aria-label={`Temps d'origine : ${ex.name}`}><IconRotateCcw size={13} /></button>
 )}
 </div>
 );
@@ -1128,7 +1275,7 @@ style={stepperBtn}
 {/* ═══ Catégorie : Apparence (couleurs, thème, icônes, navigation, animations, accueil) ═══ */}
 {shouldShowCategory('apparence') && (
 <div style={categoryWrapper} ref={(el) => { categoryRefs.current.apparence = el; }}>
-<CategoryHeader id="apparence" />
+{renderCategoryHeader('apparence')}
 {isBodyVisible('apparence') && (
 <div style={categoryBody}>
 {simplicityMode && (
@@ -1147,17 +1294,11 @@ style={stepperBtn}
 Désactive pour ne garder que les réglages essentiels et masquer couleurs, icônes, animations, barre de menus et accueil.
 </p>
 </div>
-<button
-onClick={() => setSimplicityMode(!simplicityMode)}
-data-switch data-on={String(!!(!simplicityMode))}
-style={{
-...switchTrack,
-background: !simplicityMode ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: !simplicityMode ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Réglages avancés (personnalisation)"
+checked={!simplicityMode}
+onToggle={() => setSimplicityMode(!simplicityMode)}
+/>
 </div>
 
 {!simplicityMode && (
@@ -1171,6 +1312,7 @@ dessous, qui restent visibles quel que soit le mode). */}
 <button
 key={a.id}
 onClick={() => setAccentTheme(a.id)}
+aria-pressed={accentTheme === a.id}
 style={{
 ...swatchBtn,
 border: accentTheme === a.id ? `2px solid ${a.c1}` : '2px solid transparent',
@@ -1207,6 +1349,7 @@ fontSize: 16,
 <span style={{ color: 'var(--text-muted)', fontSize: 10, fontWeight: 700 }}>Perso</span>
 <input
 type="color"
+aria-label="Couleur d'accent perso"
 value={customAccentColor}
 onChange={(e) => setCustomAccentColor(e.target.value)}
 style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
@@ -1228,6 +1371,7 @@ Choisis ta salle et l'appli (et le logo) reprend une couleur dans son esprit. Co
 <button
 key={g.id}
 onClick={() => setAccentTheme(g.id)}
+aria-pressed={accentTheme === g.id}
 style={{
 ...swatchBtn,
 border: accentTheme === g.id ? `2px solid ${g.c1}` : '2px solid transparent',
@@ -1299,7 +1443,7 @@ boxShadow: uiStyle === opt.id ? '0 1px 3px rgba(0,0,0,0.25)' : 'none',
 ))}
 </LiquidPill>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 6, lineHeight: '15px' }}>
-S'applique à l'accueil et à l'écran de séance.
+S'applique à toute l'appli.
 </p>
 {uiStyle === 'points' && <DotSettings />}
 
@@ -1351,18 +1495,12 @@ Sur l’accueil, la carte qui arrive tout en bas de l’écran s’éloigne vers
 : 'Actif uniquement en thème sombre (☀️/🌙 sur l\'accueil).'}
 </p>
 </div>
-<button
-onClick={() => setAmoledMode(!amoledMode)}
-data-switch data-on={String(!!(amoledMode))}
-style={{
-...switchTrack,
-background: amoledMode ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: amoledMode ? 'flex-end' : 'flex-start',
-opacity: theme === 'dark' ? 1 : 0.5,
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Noir pur (AMOLED)"
+checked={amoledMode}
+onToggle={() => setAmoledMode(!amoledMode)}
+style={{ opacity: theme === 'dark' ? 1 : 0.5 }}
+/>
 </div>
 
 {/* Taille du texte */}
@@ -1372,6 +1510,7 @@ opacity: theme === 'dark' ? 1 : 0.5,
 <button
 key={f.id}
 onClick={() => setFontScale(f.id)}
+aria-pressed={fontScale === f.id}
 style={{
 ...segmentBtn,
 background: fontScale === f.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -1391,6 +1530,7 @@ color: fontScale === f.id ? '#fff' : 'var(--text-muted)',
 <button
 key={shape}
 onClick={() => setIconShape(shape)}
+aria-pressed={iconShape === shape}
 style={{
 ...segmentBtn,
 background: iconShape === shape ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -1414,6 +1554,7 @@ background: iconShape === shape ? '#fff' : 'var(--text-muted)',
 <button
 key={sz}
 onClick={() => setIconSize(sz)}
+aria-pressed={iconSize === sz}
 style={{
 ...segmentBtn,
 background: iconSize === sz ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -1442,18 +1583,11 @@ background: iconSize === sz ? '#fff' : 'var(--text-muted)',
 Coupe les mouvements décoratifs (transitions, chiffres qui roulent, effets de défilement). L'appli reste identique, juste plus calme.
 </p>
 </div>
-<button
-onClick={() => setReduceMotion(!reduceMotion)}
-data-switch data-on={String(!!reduceMotion)}
-aria-label="Animations réduites"
-style={{
-...switchTrack,
-background: reduceMotion ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: reduceMotion ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Animations réduites"
+checked={reduceMotion}
+onToggle={() => setReduceMotion(!reduceMotion)}
+/>
 </div>
 
 <div style={toggleRow}>
@@ -1463,17 +1597,11 @@ justifyContent: reduceMotion ? 'flex-end' : 'flex-start',
 Transitions rebondissantes entre les écrans, confettis sur les records et à la fin de séance, halo lumineux. Purement visuel, à activer si tu aimes le fun.
 </p>
 </div>
-<button
-onClick={() => setUltraAnimationsEnabled(!ultraAnimationsEnabled)}
-data-switch data-on={String(!!(ultraAnimationsEnabled))}
-style={{
-...switchTrack,
-background: ultraAnimationsEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: ultraAnimationsEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Ultra animations"
+checked={ultraAnimationsEnabled}
+onToggle={() => setUltraAnimationsEnabled(!ultraAnimationsEnabled)}
+/>
 </div>
 
 {ultraAnimationsEnabled && (
@@ -1490,6 +1618,7 @@ justifyContent: ultraAnimationsEnabled ? 'flex-end' : 'flex-start',
 <button
 key={opt.id}
 onClick={() => setUltraAnimationStyle(opt.id)}
+aria-pressed={ultraAnimationStyle === opt.id}
 style={{
 ...segmentBtn,
 background: ultraAnimationStyle === opt.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
@@ -1515,6 +1644,7 @@ color: ultraAnimationStyle === opt.id ? '#fff' : 'var(--text-muted)',
 <button
 key={opt.id}
 onClick={() => setUltraTransitionStyle(opt.id)}
+aria-pressed={ultraTransitionStyle === opt.id}
 style={{
 ...segmentBtn,background: ultraTransitionStyle === opt.id ? 'var(--brand-1)' : 'var(--bg-elevated)',
 color: ultraTransitionStyle === opt.id ? '#fff' : 'var(--text-muted)',
@@ -1540,17 +1670,11 @@ simplifié : c'est de l'accessibilité, pas un gadget de personnalisation. */}
 Textes et bordures plus marqués, pour mieux distinguer les éléments.
 </p>
 </div>
-<button
-onClick={() => setHighContrast(!highContrast)}
-data-switch data-on={String(!!(highContrast))}
-style={{
-...switchTrack,
-background: highContrast ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: highContrast ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Contraste élevé"
+checked={highContrast}
+onToggle={() => setHighContrast(!highContrast)}
+/>
 </div>
 
 {!simplicityMode && (
@@ -1564,17 +1688,11 @@ justifyContent: highContrast ? 'flex-end' : 'flex-start',
 Barre flottante et translucide avec 5 onglets (Accueil, Séances, Progrès, Coach, Profil) pour passer d'un écran à l'autre sans revenir en arrière à chaque fois. Masquée pendant une séance.
 </p>
 </div>
-<button
-onClick={() => setNavBarEnabled(!navBarEnabled)}
-data-switch data-on={String(!!(navBarEnabled))}
-style={{
-...switchTrack,
-background: navBarEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: navBarEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Barre de navigation"
+checked={navBarEnabled}
+onToggle={() => setNavBarEnabled(!navBarEnabled)}
+/>
 </div>
 
 {navBarEnabled && (
@@ -1628,17 +1746,11 @@ return (
 <div style={{ flex: 1 }}>
 <p style={{ color: 'var(--text-secondary)', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}><tab.Icon size={13} /> {tab.label}</p>
 </div>
-<button
-onClick={() => setNavBarTabEnabled(tab.id, !enabled)}
-data-switch data-on={String(!!(enabled))}
-style={{
-...switchTrack,
-background: enabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: enabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label={`Onglet ${tab.label}`}
+checked={enabled}
+onToggle={() => setNavBarTabEnabled(tab.id, !enabled)}
+/>
 </div>
 );
 })}
@@ -1664,11 +1776,13 @@ return (
 <button
 onClick={() => moveHomeSection(key, 'up')}
 disabled={idx === 0}
+aria-label={`Monter ${meta.label}`}
 style={{ ...reorderBtn, opacity: idx === 0 ? 0.25 : 1 }}
 >▲</button>
 <button
 onClick={() => moveHomeSection(key, 'down')}
 disabled={idx === homeSectionOrder.length - 1}
+aria-label={`Descendre ${meta.label}`}
 style={{ ...reorderBtn, opacity: idx === homeSectionOrder.length - 1 ? 0.25 : 1 }}
 >▼</button>
 </div>
@@ -1687,6 +1801,7 @@ title="Couleur de ce bloc"
 >
 <input
 type="color"
+aria-label={`Couleur du bloc ${meta.label}`}
 value={homeSectionColors[key] ?? '#e03030'}
 onChange={(e) => setHomeSectionColor(key, e.target.value)}
 style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
@@ -1697,22 +1812,17 @@ style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: '
 onClick={() => setHomeSectionColor(key, null)}
 style={colorResetBtn}
 title="Revenir à la couleur par défaut"
+aria-label={`Couleur par défaut pour ${meta.label}`}
 ><IconClose size={14} /></button>
 )}
 </div>
 )}
 {meta.toggleable ? (
-<button
-onClick={() => setHomeSectionVisible(key as keyof typeof homeSections, !visible)}
-data-switch data-on={String(!!(visible))}
-style={{
-...switchTrack,
-background: visible ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: visible ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label={`Afficher le bloc ${meta.label}`}
+checked={visible}
+onToggle={() => setHomeSectionVisible(key as keyof typeof homeSections, !visible)}
+/>
 ) : (
 <span style={{ color: 'var(--text-micro)', fontSize: 10, fontWeight: 700, flexShrink: 0, width: 44, textAlign: 'center' }}>FIXE</span>
 )}
@@ -1730,7 +1840,7 @@ justifyContent: visible ? 'flex-end' : 'flex-start',
 {/* ═══ Catégorie : Objectifs & calories ═══ */}
 {shouldShowCategory('objectifs') && (
 <div style={categoryWrapper} ref={(el) => { categoryRefs.current.objectifs = el; }}>
-<CategoryHeader id="objectifs" />
+{renderCategoryHeader('objectifs')}
 {isBodyVisible('objectifs') && (
 <div style={categoryBody}>
 {/* Badges de progression */}
@@ -1742,17 +1852,11 @@ justifyContent: visible ? 'flex-end' : 'flex-start',
 Paliers de progression (séances, régularité, cardio, poids, records) sur l'écran Profil.
 </p>
 </div>
-<button
-onClick={() => setBadgesEnabled(!badgesEnabled)}
-data-switch data-on={String(!!(badgesEnabled))}
-style={{
-...switchTrack,
-background: badgesEnabled ? 'var(--brand-1)' : 'var(--bg-elevated)',
-justifyContent: badgesEnabled ? 'flex-end' : 'flex-start',
-}}
->
-<span style={switchThumb} />
-</button>
+<Switch
+label="Afficher les badges"
+checked={badgesEnabled}
+onToggle={() => setBadgesEnabled(!badgesEnabled)}
+/>
 </div>
 
 {/* Calories (estimation) */}
@@ -1764,8 +1868,8 @@ Utilisé pour estimer les calories brûlées quand aucun capteur de fréquence c
 <div style={{ flex: 1 }}>
 <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{caloriesPerHour} kcal/h</p>
 </div>
-<button onClick={() => setCaloriesPerHour(caloriesPerHour - 10)} style={stepperBtn}>−</button>
-<button onClick={() => setCaloriesPerHour(caloriesPerHour + 10)} style={stepperBtn}>+</button>
+<button onClick={() => setCaloriesPerHour(caloriesPerHour - 10)} aria-label="Moins de calories par heure" style={stepperBtn}>−</button>
+<button onClick={() => setCaloriesPerHour(caloriesPerHour + 10)} aria-label="Plus de calories par heure" style={stepperBtn}>+</button>
 </div>
 
 {/* Objectif hebdo */}
@@ -1777,8 +1881,8 @@ Nombre de séances (muscu) visées par semaine, affiché avec l'anneau de progre
 <div style={{ flex: 1 }}>
 <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{weeklySessionGoal} séance{weeklySessionGoal > 1 ? 's' : ''} / semaine</p>
 </div>
-<button onClick={() => setWeeklySessionGoal(weeklySessionGoal - 1)} style={stepperBtn}>−</button>
-<button onClick={() => setWeeklySessionGoal(weeklySessionGoal + 1)} style={stepperBtn}>+</button>
+<button onClick={() => setWeeklySessionGoal(weeklySessionGoal - 1)} aria-label="Moins de séances par semaine" style={stepperBtn}>−</button>
+<button onClick={() => setWeeklySessionGoal(weeklySessionGoal + 1)} aria-label="Plus de séances par semaine" style={stepperBtn}>+</button>
 </div>
 
 {/* Cardio (vélo, marche, course...) */}
@@ -1797,8 +1901,8 @@ Réglage des kcal/h utilisées pour estimer les calories brûlées lors d'une ac
 <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, width: 66, textAlign: 'center' }}>
 {cardioKcalPerHour[t]} kcal/h
 </span>
-<button onClick={() => setCardioKcalPerHour(t, cardioKcalPerHour[t] - 25)} style={stepperBtn}>−</button>
-<button onClick={() => setCardioKcalPerHour(t, cardioKcalPerHour[t] + 25)} style={stepperBtn}>+</button>
+<button onClick={() => setCardioKcalPerHour(t, cardioKcalPerHour[t] - 25)} aria-label={`Moins de calories : ${CARDIO_TYPE_LABELS[t].label}`} style={stepperBtn}>−</button>
+<button onClick={() => setCardioKcalPerHour(t, cardioKcalPerHour[t] + 25)} aria-label={`Plus de calories : ${CARDIO_TYPE_LABELS[t].label}`} style={stepperBtn}>+</button>
 </div>
 ))}
 </div>
@@ -1810,7 +1914,7 @@ Réglage des kcal/h utilisées pour estimer les calories brûlées lors d'une ac
 {/* ═══ Catégorie : Données & compte ═══ */}
 {shouldShowCategory('donnees') && (
 <div style={categoryWrapper} ref={(el) => { categoryRefs.current.donnees = el; }}>
-<CategoryHeader id="donnees" />
+{renderCategoryHeader('donnees')}
 {isBodyVisible('donnees') && (
 <div style={categoryBody}>
 <p style={subLabel}>SAUVEGARDE</p>
