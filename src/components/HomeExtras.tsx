@@ -1,10 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { IconSparkles } from './Icons';
-import { useWorkoutStore } from '../store/workoutStore';
+import { useWorkoutStore, type HomeSectionKey } from '../store/workoutStore';
 import type { DailyBriefState } from '../hooks/useDailyBrief';
 import type { DailyPlanExercise } from '../utils/dailyBrief';
 import { formatReps, shortExerciseName } from '../utils/homeProgram';
-import { formatWeightForDisplay, weightUnitLabel } from '../utils/weight';
+import { formatWithUnit } from '../utils/weight';
 
 // Trois petites pièces de l'accueil, partagées par les deux présentations
 // (HomeScreen et HomeScreenClassic) pour qu'elles disent la même chose partout :
@@ -53,8 +53,8 @@ interface AiCoachCardProps {
 
 export const AiCoachCard: React.FC<AiCoachCardProps> = ({ brief, onOpenSummary, onOpenCoach }) => {
   const daily = brief.cached?.daily;
-  // Quatre états, du meilleur au moins bon : le conseil est prêt, la clé manque, la
-  // dernière tentative a échoué, ou le coach est encore en train d'écrire.
+  // Du meilleur au moins bon : le conseil est prêt, la clé manque, la dernière tentative
+  // a échoué, le coach est en train d'écrire, ou rien n'a encore été demandé.
   let tone: 'ready' | 'warn' | 'wait' = 'ready';
   let line: string;
   let sub: string;
@@ -72,10 +72,14 @@ export const AiCoachCard: React.FC<AiCoachCardProps> = ({ brief, onOpenSummary, 
     line = 'Le coach n’a pas pu préparer ton résumé.';
     sub = 'Touche pour réessayer';
     go = brief.refresh;
-  } else {
+  } else if (brief.loading) {
     tone = 'wait';
     line = 'Ton coach prépare ton résumé du jour…';
     sub = 'Ça prend quelques secondes';
+  } else {
+    line = 'Ton résumé du jour n’est pas encore prêt.';
+    sub = 'Touche pour préparer ton résumé';
+    go = brief.refresh;
   }
   return (
     <button type="button" className={`ai-card glass-card ai-${tone}`} onClick={go}>
@@ -100,22 +104,74 @@ export const TodayLoads: React.FC<TodayLoadsProps> = ({ exercises, max = 3 }) =>
   const unit = useWorkoutStore((s) => s.weightUnit);
   // Tant qu'aucune charge n'est connue (tout premier lancement), il n'y a rien d'utile à lister.
   if (!exercises.some((ex) => ex.suggestedKg !== undefined)) return null;
-  const shown = exercises.slice(0, max);
+  // Seuls les exercices chargés sont listés : les jours de jambes commencent par de la
+  // mobilité sans charge, et la liste ne montrait que des tirets.
+  const shown = exercises.filter((ex) => ex.suggestedKg !== undefined).slice(0, max);
   const more = exercises.length - shown.length;
   return (
     <div>
       <ul className="today-loads" aria-label="Charges conseillées pour aujourd’hui">
-        {shown.map((ex) => (
-          <li key={ex.name}>
+        {shown.map((ex, i) => (
+          // Le même mouvement peut revenir deux fois (lourd puis volume) : le nom seul ne suffit pas.
+          <li key={`${i}-${ex.name}`}>
             <span>{shortExerciseName(ex.name)}</span>
             <b>
-              {ex.suggestedKg !== undefined ? `${formatWeightForDisplay(String(ex.suggestedKg), unit)} ${weightUnitLabel(unit)}` : '—'}
+              {formatWithUnit(Number(ex.suggestedKg), unit)}
               <i>{ex.sets} × {formatReps(ex.reps)}</i>
             </b>
           </li>
         ))}
       </ul>
       {more > 0 && <p className="today-loads-more">+ {more} autre{more > 1 ? 's' : ''} exercice{more > 1 ? 's' : ''}</p>}
+    </div>
+  );
+};
+
+const EMPTY_HINTS: Partial<Record<HomeSectionKey, string>> = {
+  bodyWeight: 'S’affichera après ta première pesée.',
+  personalRecord: 'S’affichera après ton premier record.',
+  exerciseProgress: 'S’affichera quand un exercice aura progressé sur plusieurs séances.',
+  plateau: 'S’affiche seulement quand un exercice stagne.',
+  cycle: 'N’apparaît qu’avec le programme Strict.',
+  supersetRule: 'N’apparaît qu’avec le programme Strict.',
+  nextSession: 'Reviendra quand ta séance en cours sera terminée.',
+};
+
+/** Mode édition : un widget ajouté qui n'a pas encore de données à montrer. */
+export const EmptyWidget: React.FC<{ sectionKey: HomeSectionKey; label: string }> = ({ sectionKey, label }) => (
+  <div className="glass-card home-card" style={{ gap: 4 }}>
+    <span className="home-eyebrow">{label}</span>
+    <p className="home-small">{EMPTY_HINTS[sectionKey] ?? 'S’affichera après ta première séance.'}</p>
+  </div>
+);
+
+/** Carte « Cycle en cours » : les consignes l'une sous l'autre, lisibles sur un téléphone. */
+export const CycleDetails: React.FC<{ rir: string; objective: string; color: string }> = ({ rir, objective, color }) => {
+  const [open, setOpen] = useState(false);
+  const label: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 9, fontWeight: 700, letterSpacing: 1 };
+  const tile: React.CSSProperties = { borderRadius: 17, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+      <div className="glass-tile" style={tile}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
+          <span style={label}>RIR</span>
+          <span style={label}>REPOS <b style={{ fontSize: 14, color }}>3:00</b></span>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
+          {rir.replace('RIR ', '').split('·').map((part) => (
+            <span key={part} style={{ fontSize: 13, fontWeight: 800, color: '#4CAF50' }}>{part.trim()}</span>
+          ))}
+        </div>
+      </div>
+      <div className="glass-tile" style={{ ...tile, textAlign: 'left' }}>
+        <span style={label}>OBJECTIF</span>
+        <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: '17px', ...(open ? {} : { display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }) }}>{objective}</p>
+        {objective.length > 120 && (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ alignSelf: 'flex-start', minHeight: 32, color: 'var(--text-primary)', fontSize: 12, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer' }}>
+            {open ? 'Réduire' : 'Lire la suite'}
+          </button>
+        )}
+      </div>
     </div>
   );
 };

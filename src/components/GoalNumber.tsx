@@ -16,6 +16,8 @@ interface GoalNumberProps {
   value: number;
   /** L'objectif de séances de la semaine est atteint. */
   reached: boolean;
+  /** Une séance a été faite aujourd'hui. */
+  trainedToday: boolean;
   style?: React.CSSProperties;
 }
 
@@ -24,10 +26,12 @@ interface GoalNumberProps {
 // ça, l'animation rejouerait à chaque ouverture de l'accueil, et finirait par
 // agacer plutôt que récompenser. Sans stockage disponible, on ne fête pas : mieux
 // vaut ne rien animer que de le faire à chaque fois.
-export const GoalNumber: React.FC<GoalNumberProps> = ({ value, reached, style }) => {
+export const GoalNumber: React.FC<GoalNumberProps> = ({ value, reached, trainedToday, style }) => {
   const [celebrate, setCelebrate] = useState(false);
   useEffect(() => {
-    if (!reached) return;
+    // Sans séance du jour, pas de fête : le lundi matin, les 7 derniers jours peuvent encore
+    // valoir l'objectif alors que la nouvelle semaine n'a pas commencé.
+    if (!reached || !trainedToday) return;
     const week = mondayKey();
     try {
       if (localStorage.getItem(CELEBRATED_KEY) === week) return;
@@ -36,7 +40,7 @@ export const GoalNumber: React.FC<GoalNumberProps> = ({ value, reached, style })
       return;
     }
     setCelebrate(true);
-  }, [reached]);
+  }, [reached, trainedToday]);
 
   return (
     <b className={celebrate ? 'goal-pop' : undefined} style={{ position: 'relative', ...style }}>

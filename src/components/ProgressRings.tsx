@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { CardioEntry, HistoryEntry } from '../data/types';
 import type { UiStyle } from '../store/workoutStore';
-import { getMuscleRecoverySummary } from '../utils/training';
+import { bucketByWeek, getMuscleRecoverySummary } from '../utils/training';
 import { weeklyLoads } from '../utils/trainingStatus';
 import { loadRingFill } from '../utils/ringsLoad';
 import { prefersReducedMotion } from '../utils/motion';
@@ -75,8 +75,8 @@ export const ProgressRings: React.FC<ProgressRingsProps> = ({ history, cardioHis
   useEffect(() => play(), [play]);
   const replay = () => { setRun((r) => r + 1); play(); };
 
-  // Même fenêtre glissante de 7 jours que le compteur « Semaine » de l'accueil.
-  const sessions = history.filter((e) => Date.now() - e.date < 7 * 86400000).length;
+  // Même compte que le compteur « Semaine » de l'accueil (7 jours du calendrier).
+  const sessions = bucketByWeek(history, 1)[0].sessionCount;
   const { averagePct } = getMuscleRecoverySummary(history);
   const [thisWeekLoad, ...pastLoads] = weeklyLoads(history, cardioHistory, 5);
   const loadFill = loadRingFill(thisWeekLoad, pastLoads);

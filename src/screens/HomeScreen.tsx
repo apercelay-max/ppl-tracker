@@ -1,7 +1,7 @@
 import { isPerformedSet } from '../utils/weight';
 import React, { useEffect, useRef, useState } from 'react';
 import { DataIcon } from '../components/DataIcon';
-import { MESOCYCLE_WEEKS, getProgressionWeek, getWorkout } from '../data/workouts';
+import { MESOCYCLE_WEEKS, getMesocycleWeekForDate, getProgressionWeek, getWorkout } from '../data/workouts';
 import { getProgram } from '../data/programs';
 import { useWorkoutStore, CARDIO_TYPE_LABELS } from '../store/workoutStore';
 import type { HomeSectionKey } from '../store/workoutStore';
@@ -15,8 +15,8 @@ import {
 import { computeTrainingStatus, STATUS_LABEL } from '../utils/trainingStatus';
 import { getCoachBrief, getNutritionAdvice } from '../utils/coach';
 import type { CoachTone } from '../utils/coach';
-import { AiCoachCard, GreetingButton, TodayLoads } from '../components/HomeExtras';
-import type { DailyBriefState } from '../hooks/useDailyBrief';
+import { AiCoachCard, CycleDetails, EmptyWidget, GreetingButton, TodayLoads } from '../components/HomeExtras';
+import { useToday, type DailyBriefState } from '../hooks/useDailyBrief';
 import type { CardioActivityType } from '../data/types';
 import { WeeklyRecapCard } from '../components/WeeklyRecapCard';
 import { StreakPill } from '../components/StreakPill';
@@ -27,7 +27,8 @@ import { IconActivity, IconBarChart, IconBattery, IconClock, IconClose, IconGaug
 import { useFlip } from '../hooks/useFlip';
 import { useScrollTilt } from '../hooks/useScrollTilt';
 import { GoalNumber } from '../components/GoalNumber';
-import { formatReps, sentenceCase, shortExerciseName } from '../utils/homeProgram';
+import { DELETED_SESSION_NAME, deletedWorkout, formatReps, formatTotal, sentenceCase, shortExerciseName, splitTotal } from '../utils/homeProgram';
+import { formatWithUnit } from '../utils/weight';
 
 const CARDIO_TYPES: CardioActivityType[] = ['velo', 'marche', 'course', 'autre'];
 
@@ -125,10 +126,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const firstName = useWorkoutStore((s) => s.trainingProfile?.firstName?.trim());
   const currentWeek = useWorkoutStore((s) => s.currentWeek);
   const setCurrentWeek = useWorkoutStore((s) => s.setCurrentWeek);
-  // Semaine mémorisée à l'ouverture de cet écran, pour pouvoir y revenir
-  // d'un coup après avoir navigué avec ‹/› (currentWeek est la VRAIE semaine
-  // du programme, pas juste un aperçu — la naviguer la change réellement).
-  const [homeWeekBaseline] = useState(currentWeek);
+  // La semaine que donne le calendrier, pour y revenir d'un coup après avoir
+  // navigué avec ‹/› (currentWeek est la VRAIE semaine du programme, pas juste
+  // un aperçu). Calculée et non mémorisée : changer d'écran ne l'oublie pas.
+  const calendarWeek = getMesocycleWeekForDate(new Date());
+  // Re-rendu au nouveau jour : une appli installée reste ouverte d'un jour sur l'autre.
+  const today = useToday();
+  const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const session = useWorkoutStore((s) => s.session);
   const theme = useWorkoutStore((s) => s.theme);
   const setThemeMode = useWorkoutStore((s) => s.setThemeMode);
@@ -195,6 +199,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   // persisté : chaque ouverture de l'app repart de l'écran calme, sinon un
   // seul « Tout voir » suffirait à le recharger définitivement.
   const [showAllSections, setShowAllSections] = useState(false);
+  useEffect(() => {
+    if (!widgetPickerOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setWidgetPickerOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [widgetPickerOpen]);
 
   // ── Cardio (formulaire rapide d'ajout) ──────────────────────────────────
   const [cardioFormOpen, setCardioFormOpen] = useState(false);
@@ -254,7 +264,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   // précédentes — voir computeLoadStatus (utils/training.ts). Renvoie null
   // si pas assez de données plutôt que d'inventer un statut.
   // Même statut que le Dashboard (voir utils/trainingStatus.ts), pas de carte à part.
-  const trainingStatus = React.useMemo(() => computeTrainingStatus(history, cardioHistory), [history, cardioHistory]);
+  const trainingStatus = React.useMemo(() => computeTrainingStatus(history, cardioHistory), [history, cardioHistory, today]);
   const loadStatus = trainingStatus.status === 'none'
     ? null
     : { level: trainingStatus.status === 'overreaching' ? 'spike' : 'ok', label: `Statut : ${STATUS_LABEL[trainingStatus.status]}`, detail: trainingStatus.detail };
@@ -275,41 +285,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           <p style={{ color: 'var(--text-secondary)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>{weekData.phase}</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {currentWeek !== homeWeekBaseline && (
+          {currentWeek !== calendarWeek && (
             <button
               className="week-btn"
               style={{ ...weekBtn, width: 'auto', padding: '0 8px', fontSize: 11, fontWeight: 700 }}
-              onClick={() => setCurrentWeek(homeWeekBaseline)}
+              onClick={() => setCurrentWeek(calendarWeek)}
               title="Revenir à la semaine en cours"
             >
-              ↺ Sem. {homeWeekBaseline}
+              ↺ Sem. {calendarWeek}
             </button>
           )}
           <div className="glass-tile" style={weekSelectorRow}>
-            <button className="week-btn" style={weekBtn} onClick={() => setCurrentWeek(currentWeek - 1)} disabled={currentWeek <= 1}>‹</button>
+            <button className="week-btn" style={weekBtn} aria-label="Semaine précédente" onClick={() => setCurrentWeek(currentWeek - 1)} disabled={currentWeek <= 1}>‹</button>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0, minWidth: 28 }}>
               <span style={{ color: 'var(--text-muted)', fontSize: 9, fontWeight: 700, letterSpacing: 1 }}>SEM.</span>
               <span style={{ color: 'var(--text-primary)', fontWeight: 800, fontSize: 18, lineHeight: '1' }}>{currentWeek}</span>
             </div>
-            <button className="week-btn" style={weekBtn} onClick={() => setCurrentWeek(currentWeek + 1)} disabled={currentWeek >= MESOCYCLE_WEEKS}>›</button>
+            <button className="week-btn" style={weekBtn} aria-label="Semaine suivante" onClick={() => setCurrentWeek(currentWeek + 1)} disabled={currentWeek >= MESOCYCLE_WEEKS}>›</button>
           </div>
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-        <div className="glass-tile" style={weekMetric}>
-          <span style={weekMetricLabel}>RIR</span>
-          <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: -0.5, color: '#4CAF50' }}>{weekData.rir.replace('RIR ', '')}</span>
-        </div>
-        <div className="glass-tile" style={weekMetric}>
-          <span style={weekMetricLabel}>REPOS</span>
-          <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: -0.5, color: cycleColor }}>3:00</span>
-        </div>
-        <div className="glass-tile" style={{ ...weekMetric, flex: 2 }}>
-          <span style={weekMetricLabel}>OBJECTIF</span>
-          <span style={{ color: 'var(--text-muted)', fontSize: 11, lineHeight: '14px' }}>{weekData.objective}</span>
-        </div>
-      </div>
+      <CycleDetails key={currentWeek} rir={weekData.rir} objective={weekData.objective} color={cycleColor} />
 
       <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginBottom: 6 }}>
         {Array.from({ length: MESOCYCLE_WEEKS }, (_, i) => (
@@ -381,7 +378,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   // Trois lignes, jamais plus : ce qui s'est passé, le seul point à corriger,
   // et quoi en faire aujourd'hui. Toute la logique est dans utils/coach.ts.
   const coachSection = homeSections.coach && (() => {
-    const brief = getCoachBrief(history, getWorkout);
+    const brief = getCoachBrief(history, (id) => getWorkout(id) ?? deletedWorkout, (kg) => formatWithUnit(kg, weightUnit));
     if (!brief) return null; // aucune séance terminée : rien à raconter
     const tone = COACH_TONE_STYLE[brief.tone];
     // Le conseil à appliquer passe en premier et en gros : c'est la seule
@@ -535,7 +532,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
               {formatRelativeDate(entry.date)} · {entry.durationMin} min · {entry.calories} kcal{entry.rpe ? ` · RPE ${entry.rpe}` : ''}
             </p>
           </div>
-          <button onClick={() => deleteCardioEntry(entry.id)} style={cardioDeleteBtn}><IconClose size={14} /></button>
+          <button
+            onClick={() => { if (window.confirm('Supprimer cette séance cardio ? Cette action est définitive.')) deleteCardioEntry(entry.id); }}
+            aria-label="Supprimer cette séance cardio"
+            style={cardioDeleteBtn}
+          ><IconClose size={14} /></button>
         </div>
       ))}
     </div>
@@ -638,11 +639,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   );
 
   const weeklyGoalSection = homeSections.weeklyGoal && (() => {
-    // Même fenêtre que les pastilles des 7 jours (aujourd'hui + les 6 jours
-    // calendaires d'avant, depuis minuit) : avec « 7 × 24 h avant maintenant »,
-    // une séance d'il y a 7 jours comptait sans avoir de pastille.
-    const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - 6);
-    const sessionsThisWeek = history.filter((e) => e.date >= weekStart.getTime()).length;
+    // Même compte que les anneaux et la carte « Cette semaine » (7 jours du calendrier).
+    const sessionsThisWeek = bucketByWeek(history, 1)[0].sessionCount;
+    const trainedToday = history.some((e) => e.date >= new Date().setHours(0, 0, 0, 0));
     const goalReached = sessionsThisWeek >= weeklySessionGoal;
     const goalColor = blockColor('weeklyGoal', 'var(--brand-1)');
     // Les 7 derniers jours, aujourd'hui en dernier : la même fenêtre glissante
@@ -667,7 +666,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       <div className="glass-card home-card" style={homeSectionColors.weeklyGoal ? { borderColor: goalColor } : undefined}>
         <span className="home-eyebrow">Semaine</span>
         <div className="home-big">
-          <GoalNumber value={sessionsThisWeek} reached={goalReached} style={{ color: goalReached ? 'var(--h-good)' : 'var(--h-text)' }} />
+          <GoalNumber value={sessionsThisWeek} reached={goalReached} trainedToday={trainedToday} style={{ color: goalReached ? 'var(--h-good)' : 'var(--h-text)' }} />
           <i>/ {weeklySessionGoal} séances</i>
         </div>
         <div className="home-days" style={homeSectionColors.weeklyGoal ? { ['--brand-1' as string]: homeSectionColors.weeklyGoal } : undefined}>
@@ -754,7 +753,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             ))}
           </ol>
           {nextWorkout.exercises.length > PROGRAM_PREVIEW_MAX && (
-            <span className="home-small">+ {nextWorkout.exercises.length - PROGRAM_PREVIEW_MAX} autres exercices</span>
+            <span className="home-small">+ {nextWorkout.exercises.length - PROGRAM_PREVIEW_MAX} autre{nextWorkout.exercises.length - PROGRAM_PREVIEW_MAX > 1 ? 's' : ''} exercice{nextWorkout.exercises.length - PROGRAM_PREVIEW_MAX > 1 ? 's' : ''}</span>
           )}
         </div>
       )}
@@ -776,13 +775,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
           <div style={{ width: 6, alignSelf: 'stretch', borderRadius: 3, background: accent, flexShrink: 0 }} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <p style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 800 }}>{lastWorkoutMeta?.name ?? lastEntry.dayId}</p>
+            <p style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 800 }}>{lastWorkoutMeta?.name ?? DELETED_SESSION_NAME}</p>
             <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>{formatRelativeDate(lastEntry.date)}</p>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <div className="glass-tile" style={statTile}><span style={statTileLabel}>DURÉE</span><span style={statTileValue}>{durationMin} min</span></div>
-          <div className="glass-tile" style={statTile}><span style={statTileLabel}>TONNAGE</span><span style={statTileValue}>{tonnage.toLocaleString('fr-FR')} kg</span></div>
+          <div className="glass-tile" style={statTile}><span style={statTileLabel}>TONNAGE</span><span style={statTileValue}>{formatTotal(tonnage, weightUnit)}</span></div>
           <div className="glass-tile" style={statTile}><span style={statTileLabel}>SÉRIES</span><span style={statTileValue}>{setsCount}</span></div>
         </div>
       </div>
@@ -804,7 +803,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
           <div>
             <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>Tonnage cette semaine</p>
-            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{thisWeek.tonnage.toLocaleString('fr-FR')} kg</p>
+            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{formatTotal(thisWeek.tonnage, weightUnit)}</p>
           </div>
           {pct !== null && (
             <span style={{
@@ -847,13 +846,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
           <div>
             <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>Dernière pesée · {formatRelativeDate(last.date)}</p>
-            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{last.weightKg} kg</p>
+            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{last.weightKg.toLocaleString('fr-FR')} kg</p>
           </div>
           {deltaKg !== null && deltaKg !== 0 && (
             <span style={{
               fontSize: 10, fontWeight: 800, borderRadius: 6, padding: '3px 7px',
               color: 'var(--text-secondary)', background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
-            }}>{deltaKg > 0 ? '↑' : '↓'} {Math.abs(deltaKg)} kg</span>
+            }}>{deltaKg > 0 ? '↑' : '↓'} {Math.abs(deltaKg).toLocaleString('fr-FR')} kg</span>
           )}
         </div>
         {trend.length >= 2 ? (
@@ -874,9 +873,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       <div style={personalRecordIcon}><IconTrophy size={20} color="#f5a623" /></div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <p style={{ color: '#f5a623', fontSize: 9, fontWeight: 700, letterSpacing: 1.5, marginBottom: 3 }}>NOUVEAU RECORD</p>
-        <p style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 800 }}>{recentPR.exerciseName} — {recentPR.weight} kg</p>
+        <p style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 800 }}>{recentPR.exerciseName} — {formatWithUnit(recentPR.weight, weightUnit)}</p>
         <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>
-          +{Math.round((recentPR.weight - recentPR.previousMax) * 10) / 10} kg vs le record précédent · {formatRelativeDate(recentPR.date)}
+          +{formatWithUnit(Math.round((recentPR.weight - recentPR.previousMax) * 100) / 100, weightUnit)} vs le record précédent · {formatRelativeDate(recentPR.date)}
         </p>
       </div>
     </div>
@@ -899,10 +898,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
           <div>
             <p style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 3 }}>1RM estimé</p>
-            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{featuredProgress.currentE1RM} kg</p>
+            <p style={{ color: 'var(--text-primary)', fontSize: 20, fontWeight: 800 }}>{formatWithUnit(featuredProgress.currentE1RM, weightUnit)}</p>
           </div>
           <span style={{ fontSize: 10, fontWeight: 800, borderRadius: 6, padding: '3px 7px', color: '#4CAF50', background: 'rgba(76,175,80,0.12)', border: '1px solid rgba(76,175,80,0.25)' }}>
-            +{featuredProgress.deltaKg} kg / {featuredProgress.weeksSpan} sem.
+            +{formatWithUnit(featuredProgress.deltaKg, weightUnit)} / {featuredProgress.weeksSpan} sem.
           </span>
         </div>
         <svg width="100%" height="36" viewBox="0 0 280 36" preserveAspectRatio="none" style={{ display: 'block' }}>
@@ -927,7 +926,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           <div style={{ flex: 1, minWidth: 0 }}>
             <p style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pl.exerciseName}</p>
             <p style={{ color: 'var(--text-dim)', fontSize: 10.5, marginTop: 1 }}>
-              {pl.bestE1RM} kg estimés, inchangé depuis {pl.weeksStuck} semaine{pl.weeksStuck > 1 ? 's' : ''}
+              {formatWithUnit(pl.bestE1RM, weightUnit)} estimés, inchangé depuis {pl.weeksStuck} semaine{pl.weeksStuck > 1 ? 's' : ''}
             </p>
           </div>
           <span style={{ fontSize: 10, fontWeight: 800, borderRadius: 8, padding: '3px 8px', color: '#e0a030', background: 'rgba(224,160,48,0.12)', border: '1px solid rgba(224,160,48,0.25)', flexShrink: 0 }}>
@@ -953,8 +952,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     const sessionsDelta = thisW.sessionCount - prevW.sessionCount;
     const tonnagePct = prevW.tonnage > 0 ? Math.round(((thisW.tonnage - prevW.tonnage) / prevW.tonnage) * 100) : null;
     const maxTonnage = Math.max(1, ...weeks.map((w) => w.tonnage));
-    const formatT = (kg: number) => (kg >= 1000 ? (kg / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : String(Math.round(kg)));
-    const tUnit = thisW.tonnage >= 1000 ? 't' : 'kg';
+    const nowTotal = splitTotal(thisW.tonnage, weightUnit);
     // Durée moyenne des 4 dernières semaines, comparée aux 4 d'avant.
     const DAY = 86400000;
     const now = Date.now();
@@ -972,8 +970,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
       .sort((a, b) => a.pct - b.pct)
       .slice(0, 4);
     const pctColor = (p: number) => (p >= 0.8 ? 'var(--h-good)' : p >= 0.5 ? 'var(--h-warn)' : 'var(--h-bad)');
-    const delta = (v: number | null, suffix: string, betterWhenUp = true) => {
-      if (v === null || v === 0) return <span className="sp-delta">= S-1</span>;
+    const delta = (v: number | null, suffix: string, betterWhenUp = true, same = '= S-1') => {
+      // Rien la semaine d'avant : il n'y a rien à comparer, ce n'est pas « égal ».
+      if (v === null) return <span className="sp-delta">—</span>;
+      if (v === 0) return <span className="sp-delta">{same}</span>;
       const good = betterWhenUp ? v > 0 : v < 0;
       return <span className={`sp-delta ${good ? 'up' : 'down'}`}>{v > 0 ? '▲' : '▼'} {Math.abs(v)}{suffix}</span>;
     };
@@ -987,20 +987,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           </div>
           <div>
             <span className="sp-lbl">Tonnage</span>
-            <span><span className="sp-num">{formatT(thisW.tonnage)}</span><span className="sp-unit">{tUnit}</span></span>
+            <span><span className="sp-num">{nowTotal.num}</span><span className="sp-unit">{nowTotal.unit}</span></span>
             {delta(tonnagePct, ' %')}
           </div>
           <div>
             <span className="sp-lbl">Durée moy.</span>
             <span><span className="sp-num">{avgNow ?? '—'}</span>{avgNow !== null && <span className="sp-unit">min</span>}</span>
-            {avgNow !== null && avgBefore !== null ? delta(avgNow - avgBefore, ' min', false) : <span className="sp-delta">4 sem.</span>}
+            {avgNow !== null && avgBefore !== null ? delta(avgNow - avgBefore, ' min', false, 'stable') : <span className="sp-delta">4 sem.</span>}
           </div>
         </div>
         <div className="sp-band">
-          <div className="sp-band-head"><span className="sp-lbl">Charge · 8 semaines</span><span className="sp-delta">{formatT(thisW.tonnage)} {tUnit}</span></div>
-          <div className="sp-bars" role="img" aria-label={`Tonnage des 8 dernières semaines, de ${formatT(weeks[0].tonnage)} à ${formatT(thisW.tonnage)}`}>
+          <div className="sp-band-head"><span className="sp-lbl">Charge · 8 semaines</span><span className="sp-delta">{nowTotal.num} {nowTotal.unit}</span></div>
+          <div className="sp-bars" role="img" aria-label={`Tonnage des 8 dernières semaines, de ${formatTotal(weeks[0].tonnage, weightUnit)} à ${formatTotal(thisW.tonnage, weightUnit)}`}>
             {weeks.map((w, i) => (
-              <div key={i} className={i === weeks.length - 1 ? 'on' : undefined} style={{ height: `${Math.max(3, Math.round((w.tonnage / maxTonnage) * 100))}%` }} title={`${w.label} : ${Math.round(w.tonnage)} kg`} />
+              <div key={i} className={i === weeks.length - 1 ? 'on' : undefined} style={{ height: `${Math.max(3, Math.round((w.tonnage / maxTonnage) * 100))}%` }} title={`${w.label} : ${formatTotal(w.tonnage, weightUnit)}`} />
             ))}
           </div>
           <div className="sp-axis" aria-hidden="true">
@@ -1030,8 +1030,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   // record, en liste plutôt qu'en cartes.
   const epureSummary = (() => {
     if (history.length === 0) return null;
-    const weekSessions = history.filter((e) => Date.now() - e.date < 7 * 86400000).length;
-    const weekTonnage = bucketByWeek(history, 1)[0]?.tonnage ?? 0;
+    const { sessionCount: weekSessions, tonnage: weekTonnage } = bucketByWeek(history, 1)[0];
     const pr = getMostRecentPersonalRecord(history);
     return (
       <section className="ep-list" aria-label="Résumé de la semaine">
@@ -1047,9 +1046,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         <div className="ep-item"><span>Récupération</span><b>{Math.round(averagePct * 100)} %</b></div>
         <div className="ep-item">
           <span>Tonnage de la semaine</span>
-          <b>{weekTonnage >= 1000 ? `${(weekTonnage / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} t` : `${Math.round(weekTonnage)} kg`}</b>
+          <b>{splitTotal(weekTonnage, weightUnit).num} {splitTotal(weekTonnage, weightUnit).unit}</b>
         </div>
-        {pr && <div className="ep-item"><span>Dernier record</span><b>{pr.exerciseName} · {pr.weight} kg</b></div>}
+        {pr && <div className="ep-item"><span>Dernier record</span><b>{pr.exerciseName} · {formatWithUnit(pr.weight, weightUnit)}</b></div>}
       </section>
     );
   })();
@@ -1078,6 +1077,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
     exerciseProgress: exerciseProgressSection,
     plateau: plateauSection,
   };
+  // Un widget activé mais sans rien à montrer reste visible en mode édition :
+  // sinon l'ajout semble raté et on ne peut plus le retirer depuis l'accueil.
+  if (homeEditMode) {
+    for (const key of homeSectionOrder) {
+      const { toggleable, label } = HOME_SECTION_META[key];
+      if (toggleable && homeSections[key as keyof typeof homeSections] && !SECTION_MAP[key]) {
+        SECTION_MAP[key] = <EmptyWidget sectionKey={key} label={label} />;
+      }
+    }
+  }
 
   // ── Édition de l'accueil : réordonner par rapport aux voisins VISIBLES
   // uniquement (pas le voisin dans l'ordre complet, qui peut être masqué —
@@ -1103,11 +1112,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const sectionsExpanded = homeEditMode || showAllSections;
   const shownKeys = sectionsExpanded ? renderableKeys : renderableKeys.filter(isEssential);
   const wideLayout = isWide && !homeEditMode;
-  // Le cockpit n'a de sens que s'il y a une séance (du jour ou en cours) à
-  // mettre en grand ; sinon on garde la colonne unique. Calculé avant le rendu
-  // car il décide aussi où vont les anneaux et les résumés Sport / Épuré.
+  // Sur grand écran le cockpit reste en colonnes même sans séance à mettre en
+  // grand (bloc retiré) : une seule colonne s'étirait sur toute la largeur.
+  // Calculé avant le rendu car il décide aussi où vont les anneaux et les résumés.
   const heroKey: HomeSectionKey | null = shownKeys.includes('nextSession') && SECTION_MAP.nextSession ? 'nextSession' : null;
-  const cockpit = wideLayout && !!(heroKey || resumeWorkout);
+  const cockpit = wideLayout;
+  const hasMain = !!(heroKey || resumeWorkout);
   // Les muscles les moins reposés, pour la carte Récupération du cockpit
   // (même calcul que le résumé Sport : seuls les groupes déjà travaillés).
   const recoveryRows = getMuscleRecoveryStatus(history)
@@ -1205,44 +1215,53 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                   }}
                 >Terminé</button>
               ) : (
+                <>
+                  <button
+                    onClick={() => setHomeEditMode(true)}
+                    className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
+                    title="Personnaliser l'accueil"
+                    aria-label="Personnaliser l'accueil"
+                  >
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                  </button>
                 <button
-                  onClick={() => setHomeEditMode(true)}
+                  onClick={onOpenSettings}
                   className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
-                  title="Personnaliser l'accueil"
+                  title="Réglages"
+                  aria-label="Réglages"
                 >
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span>
                 </button>
-              )}
-              <button
-                onClick={onOpenSettings}
-                className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
-                title="Réglages"
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span>
-              </button>
-              <button
-                onClick={onOpenDashboard}
-                className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
-                title="Dashboard"
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconBarChart size={18} /></span>
-              </button>
-              {wakeLockSupported && (
                 <button
-                  onClick={() => setWakeLockEnabled(!wakeLockEnabled)}
-                  className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header, background: wakeLockEnabled ? 'rgba(76,175,80,0.12)' : 'var(--bg-elevated)', borderColor: wakeLockEnabled ? 'rgba(76,175,80,0.3)' : 'var(--border)' }}
-                  title={wakeLockEnabled ? 'Écran toujours allumé (actif)' : 'Écran toujours allumé (inactif)'}
+                  onClick={onOpenDashboard}
+                  className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
+                  title="Stats"
+                  aria-label="Stats"
                 >
-                  {wakeLockEnabled ? <IconSun size={18} filled /> : <IconSun size={18} />}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconBarChart size={18} /></span>
                 </button>
+                {wakeLockSupported && (
+                  <button
+                    onClick={() => setWakeLockEnabled(!wakeLockEnabled)}
+                    className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header, background: wakeLockEnabled ? 'rgba(76,175,80,0.12)' : 'var(--bg-elevated)', borderColor: wakeLockEnabled ? 'rgba(76,175,80,0.3)' : 'var(--border)' }}
+                    title={wakeLockEnabled ? 'Écran toujours allumé (actif)' : 'Écran toujours allumé (inactif)'}
+                    aria-label="Écran toujours allumé"
+                    aria-pressed={wakeLockEnabled}
+                  >
+                    {/* Une ampoule, pas un soleil : celui du mode clair est juste à côté. */}
+                    <IconLightbulb size={18} />
+                  </button>
+                )}
+                <button
+                  onClick={() => setThemeMode(theme === 'dark' ? 'light' : 'dark')}
+                  className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
+                  title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+                  aria-label={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+                >
+                  {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
+                </button>
+                </>
               )}
-              <button
-                onClick={() => setThemeMode(theme === 'dark' ? 'light' : 'dark')}
-                className="glass-icon" style={{ ...themeToggle, width: iconSizes.header, height: iconSizes.header }}
-                title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
-              >
-                {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
-              </button>
             </div>
           </div>
           {/* « Bonjour <prénom> » en grand ; la grosse flèche ouvre le résumé du jour écrit par l'IA. */}
@@ -1300,10 +1319,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
               {needsRecovery ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
-                    <span className="home-note">Priorité : <strong style={{ color: 'var(--h-text)', fontWeight: 600 }}>{needsRecovery.group}</strong></span>
+                    <span className="home-note">Le moins reposé : <strong style={{ color: 'var(--h-text)', fontWeight: 600 }}>{sentenceCase(needsRecovery.group)}</strong></span>
                     <span style={{ color: 'var(--h-warn)', fontSize: 12, fontWeight: 700 }}>{Math.round(needsRecovery.pct * 100)} %</span>
                   </div>
                   <div className="home-bar"><div style={{ width: `${Math.round(needsRecovery.pct * 100)}%`, background: 'var(--h-warn)' }} /></div>
+                  <span className="home-small">Laisse-le encore se reposer.</span>
                 </div>
               ) : (
                 <span className="home-note">Tous les muscles sont prêts</span>
@@ -1330,37 +1350,41 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           const renderBlock = (key: HomeSectionKey, idx: number) => {
             const meta = HOME_SECTION_META[key];
             return (
-              <div key={key} data-flip={key} style={{ position: 'relative' }}>
+              <div key={key} data-flip={key} style={{ position: 'relative', paddingTop: homeEditMode ? 48 : 0 }}>
                 {homeEditMode && (
                   <div style={widgetCtrlCluster}>
                     <button
+                      aria-label={`Monter ${meta.label}`}
                       onClick={() => moveVisibleSection(key, 'up')}
                       disabled={idx === 0}
                       style={{ ...widgetCtrlBtn, opacity: idx === 0 ? 0.3 : 1 }}
                     >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
                     </button>
                     <button
+                      aria-label={`Descendre ${meta.label}`}
                       onClick={() => moveVisibleSection(key, 'down')}
                       disabled={idx === renderableKeys.length - 1}
                       style={{ ...widgetCtrlBtn, opacity: idx === renderableKeys.length - 1 ? 0.3 : 1 }}
                     >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
                     </button>
                     <button
+                      aria-label={`Garder ${meta.label} dans la partie simple`}
                       onClick={() => setHomeEssential(key, !homeEssentials[key])}
                       style={{ ...widgetCtrlBtn, color: homeEssentials[key] ? '#f5a623' : 'var(--text-muted)' }}
                       title={homeEssentials[key] ? 'Retirer de la partie simple' : 'Garder toujours visible'}
                       aria-pressed={!!homeEssentials[key]}
                     >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill={homeEssentials[key] ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.1 8.6 22 9.6 17 14.5 18.2 21.4 12 18.1 5.8 21.4 7 14.5 2 9.6 8.9 8.6 12 2" /></svg>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill={homeEssentials[key] ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.1 8.6 22 9.6 17 14.5 18.2 21.4 12 18.1 5.8 21.4 7 14.5 2 9.6 8.9 8.6 12 2" /></svg>
                     </button>
                     {meta.toggleable && (
                       <button
+                        aria-label={`Retirer ${meta.label} de l'accueil`}
                         onClick={() => setHomeSectionVisible(key as keyof typeof homeSections, false)}
                         style={{ ...widgetCtrlBtn, color: '#e03030' }}
                       >
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
                       </button>
                     )}
                   </div>
@@ -1408,11 +1432,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             // à montrer, donc pas de colonne vide à côté de la séance du jour.
             const hasSide = history.length > 0 || !!loadBlock;
             return (
-              <div className={hasSide ? 'home-wide' : 'home-wide home-solo'}>
-                <div className="home-col-main">
-                  {resumeBlock}
-                  {heroKey && SECTION_MAP[heroKey]}
-                </div>
+              <div className={!hasMain ? 'home-wide home-nohero' : hasSide ? 'home-wide' : 'home-wide home-solo'}>
+                {hasMain && (
+                  <div className="home-col-main">
+                    {resumeBlock}
+                    {heroKey && SECTION_MAP[heroKey]}
+                  </div>
+                )}
                 {hasSide && (
                   <div className="home-col">
                     {history.length > 0 && <ProgressRings history={history} cardioHistory={cardioHistory} weeklySessionGoal={weeklySessionGoal} variant={uiStyle} />}
@@ -1449,9 +1475,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         <>
           <div onClick={() => setWidgetPickerOpen(false)} style={pickerBackdrop} />
           <div style={{ ...pickerLayer, bottom: navBarEnabled ? 'calc(max(10px, env(safe-area-inset-bottom)) + 74px)' : 'max(10px, env(safe-area-inset-bottom))' }}>
-            <div className="navbar-glass nav-drawer-in" style={pickerSheet} role="menu">
+            <div className="navbar-glass nav-drawer-in" style={pickerSheet} role="dialog" aria-modal="true" aria-label="Ajouter un widget">
               <div style={pickerHandle} aria-hidden="true" />
-              <p style={pickerTitle}>Ajouter un widget</p>
+              <div style={pickerHead}>
+                <p style={pickerTitle}>Ajouter un widget</p>
+                <button type="button" onClick={() => setWidgetPickerOpen(false)} aria-label="Fermer" style={pickerCloseBtn}><IconClose size={16} /></button>
+              </div>
               <div style={pickerList}>
                 {availableKeys.map((key) => {
                   const meta = HOME_SECTION_META[key];
@@ -1459,7 +1488,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                     <button
                       key={key}
                       className="nav-drawer-row"
-                      onClick={() => { setHomeSectionVisible(key as keyof typeof homeSections, true); setWidgetPickerOpen(false); }}
+                      onClick={() => { setHomeSectionVisible(key as keyof typeof homeSections, true); setHomeEssential(key, true); setWidgetPickerOpen(false); }}
                       style={pickerRow}
                     >
                       <div style={pickerIconWrap}>{WIDGET_PICKER_ICONS[key]}</div>
@@ -1508,12 +1537,6 @@ const weekSelectorRow: React.CSSProperties = {
   borderRadius: 18, padding: '5px 9px',
 };
 const weekBtn: React.CSSProperties = { color: 'var(--text-muted)', fontSize: 20, fontWeight: 300, padding: '0 4px', borderRadius: 6 };
-const weekMetric: React.CSSProperties = {
-  flex: 1,
-  borderRadius: 17, padding: '9px 6px',
-  display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3,
-};
-const weekMetricLabel: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 9, fontWeight: 700, letterSpacing: 1 };
 const workoutCard: React.CSSProperties = {
   display: 'flex', alignItems: 'center',
   borderRadius: 18, marginBottom: 10,
@@ -1573,7 +1596,7 @@ const cardioRow: React.CSSProperties = {
   padding: '8px 0', borderTop: '1px solid var(--border-subtle)',
 };
 const cardioDeleteBtn: React.CSSProperties = {
-  width: 24, height: 24, borderRadius: 7, flexShrink: 0,
+  width: 40, height: 40, borderRadius: 10, flexShrink: 0,
   background: 'var(--bg-elevated)', color: 'var(--text-dim)', fontSize: 11, cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
 };
@@ -1600,11 +1623,11 @@ const personalRecordIcon: React.CSSProperties = {
 // Cluster de contrôles flottant (haut-droite d'un widget) en mode édition —
 // mêmes proportions que le tiroir de la nav bar pour rester cohérent.
 const widgetCtrlCluster: React.CSSProperties = {
-  position: 'absolute', top: 8, right: 8, zIndex: 2, display: 'flex', gap: 4,
+  position: 'absolute', top: 0, right: 0, zIndex: 2, display: 'flex', gap: 6,
   background: 'var(--bg-higher)', border: '1px solid var(--border-strong)', borderRadius: 10, padding: 3,
 };
 const widgetCtrlBtn: React.CSSProperties = {
-  width: 22, height: 22, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center',
+  width: 36, height: 36, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
   color: 'var(--text-muted)', cursor: 'pointer',
 };
 // Bouton « Tout voir » : volontairement discret (pas de fond plein, pas de
@@ -1636,7 +1659,9 @@ const pickerSheet: React.CSSProperties = {
   boxShadow: '0 -1px 0 var(--glass-highlight) inset, 0 12px 40px rgba(0,0,0,0.45)',
 };
 const pickerHandle: React.CSSProperties = { width: 38, height: 4, borderRadius: 2, background: 'var(--glass-highlight)', margin: '2px auto 8px', flexShrink: 0 };
-const pickerTitle: React.CSSProperties = { fontSize: 10, fontWeight: 700, letterSpacing: 1.1, textTransform: 'uppercase', color: 'var(--text-dim)', padding: '0 10px 6px', flexShrink: 0 };
+const pickerTitle: React.CSSProperties = { fontSize: 10, fontWeight: 700, letterSpacing: 1.1, textTransform: 'uppercase', color: 'var(--text-dim)' };
+const pickerHead: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 0 6px 10px', flexShrink: 0 };
+const pickerCloseBtn: React.CSSProperties = { width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', cursor: 'pointer' };
 const pickerList: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto', overscrollBehavior: 'contain' };
 const pickerRow: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left', padding: '9px 10px', borderRadius: 16, border: 'none', cursor: 'pointer' };
 const pickerIconWrap: React.CSSProperties = {
