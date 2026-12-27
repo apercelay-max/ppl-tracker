@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useRef, useCallback, useState } from 'react';
-import { useWorkoutStore } from '../store/workoutStore';
+import { useWorkoutStore, buzz } from '../store/workoutStore';
 
 interface UseRestTimerReturn {
   secondsLeft: number;
@@ -31,7 +31,7 @@ const formatTime = (s: number): string => {
 
 export const useRestTimer = (onComplete: () => void): UseRestTimerReturn => {
   const timer = useWorkoutStore((s) => s.timer);
-  const skipTimer = useWorkoutStore((s) => s.skipTimer);
+  const completeTimer = useWorkoutStore((s) => s.completeTimer);
 
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const hasCompletedRef = useRef(false);
@@ -42,16 +42,16 @@ export const useRestTimer = (onComplete: () => void): UseRestTimerReturn => {
   }, [timer.endTimestamp]);
 
   // State local pour forcer le re-render Ã  chaque tick
-  const [secondsLeft, setSecondsLeft] = useState(() => calcRemaining());
+  const [, setSecondsLeft] = useState(() => calcRemaining());
 
   const handleComplete = useCallback(() => {
     if (hasCompletedRef.current) return;
     hasCompletedRef.current = true;
-    skipTimer();
+    completeTimer();
     // Vibration courte de fin
-    if ('vibrate' in navigator) navigator.vibrate([200, 100, 200, 100, 200]);
+    buzz([200, 100, 200, 100, 200]);
     onComplete();
-  }, [skipTimer, onComplete]);
+  }, [completeTimer, onComplete]);
 
   // ââ setInterval principal (foreground) ââââââââââââââââââââââââââââââââââ
   useEffect(() => {
@@ -101,6 +101,10 @@ export const useRestTimer = (onComplete: () => void): UseRestTimerReturn => {
       setSecondsLeft(calcRemaining());
     }
   }, [timer.endTimestamp, timer.isPaused]);
+
+  // Calculé au rendu : l'état local valait encore 0 à la première image d'un repos,
+  // qui affichait « Go » avec une barre pleine.
+  const secondsLeft = timer.isPaused ? (timer.pausedRemainingSeconds ?? 0) : timer.isRunning ? calcRemaining() : 0;
 
   return {
     secondsLeft,

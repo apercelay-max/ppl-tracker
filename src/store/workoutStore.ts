@@ -6,10 +6,11 @@ import { WorkoutSession, ExerciseProgress, SetEntry, HistoryEntry, TimerState, C
 import { getWorkout, getBaseWorkout, setCustomWorkouts, setSessionWorkoutOverride, MESOCYCLE_WEEKS, MESOCYCLE_ID, getMesocycleWeekForDate } from '../data/workouts';
 import { applyAdaptation, passageAsGym, PASSAGE_GYM_ID, type Gym, type GymProfile, type SessionAdaptation } from '../utils/gymAdapt';
 import { Program } from '../data/programs';
-import { bucketByWeek, computeTonnage } from '../utils/training';
+import { computeTonnage } from '../utils/training';
+import { isPerformedSet, isTimedTarget } from '../utils/weight';
 import { getNextStep, setDoneIn, protectedSupersetGroupIds, isCuttable } from '../utils/supersets';
 import type { TrainingProfile } from '../utils/onboardingQuiz';
-import { closeEndedPauses, STREAK_DEFAULT_REST_DAYS, STREAK_REST_DAY_CHOICES, type StreakPause } from '../utils/streak';
+import { closeEndedPauses, dayNumber, STREAK_DEFAULT_REST_DAYS, STREAK_REST_DAY_CHOICES, type StreakPause } from '../utils/streak';
 
 const notifSupported = typeof Notification !== 'undefined';
 let notifTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -52,7 +53,7 @@ const scheduleRestNotification = (seconds: number) => {
 // Pas de garde sur notifSupported : c'est aussi ce minuteur qui joue le bip
 // de fin de repos, qui ne devait pas dépendre de l'API Notification.
 if (notifTimeoutId) clearTimeout(notifTimeoutId);
-notifTimeoutId = setTimeout(fireRestNotification, seconds * 1000);
+notifTimeoutId = setTimeout(() => { notifTimeoutId = null; fireRestNotification(); }, seconds * 1000);
 };
 
 const cancelRestNotification = () => {
@@ -74,6 +75,11 @@ try { if ('vibrate' in navigator) navigator.vibrate(15); } catch (_) {}
 // séance) — distincte du tap léger et du motif du PR (voir SessionScreen).
 const successVibrate = () => {
 try { if ('vibrate' in navigator) navigator.vibrate([40, 30, 40]); } catch (_) {}
+};
+
+/** Vibration qui respecte le réglage « Vibrations », lu au moment de vibrer (il peut changer pendant un repos). */
+export const buzz = (pattern: number | number[]) => {
+try { if (useWorkoutStore.getState().hapticsEnabled && 'vibrate' in navigator) navigator.vibrate(pattern); } catch (_) {}
 };
 
 // ── Bip de fin de repos (Web Audio, pas besoin de fichier son) ────────────
@@ -139,16 +145,22 @@ osc.stop(start + note.dur + 0.02);
 
 // ── Wake Lock ─────────────────────────────────────────────────────────────
 let wakeLockSentinel: WakeLockSentinel | null = null;
+// Deux demandes rapprochées prendraient deux verrous, dont un jamais relâché.
+let wakeLockPending = false;
 
 const requestWakeLock = async () => {
 try {
-if (wakeLockSentinel) return;
+if (wakeLockSentinel || wakeLockPending) return;
 if ('wakeLock' in navigator) {
+wakeLockPending = true;
 const sentinel = await (navigator as Navigator & { wakeLock: { request: (type: string) => Promise<WakeLockSentinel> } }).wakeLock.request('screen');
 wakeLockSentinel = sentinel;
 sentinel.addEventListener('release', () => { if (wakeLockSentinel === sentinel) wakeLockSentinel = null; });
+// Séance finie ou réglage coupé pendant l'attente : on rend le verrou tout de suite.
+if (!useWorkoutStore.getState().wakeLockEnabled || !sessionInProgress()) releaseWakeLock();
 }
 } catch (_) {}
+wakeLockPending = false;
 };
 
 const releaseWakeLock = () => {
@@ -164,10 +176,16 @@ const { session } = useWorkoutStore.getState();
 return !!session && !session.isComplete;
 };
 
+/** Reprend le verrou d'écran s'il doit être tenu (séance en cours et réglage actif). */
+export const ensureWakeLock = () => {
+if (useWorkoutStore.getState().wakeLockEnabled && sessionInProgress()) requestWakeLock();
+};
+
 if (typeof document !== 'undefined') {
-document.addEventListener('visibilitychange', () => {
-if (!document.hidden && wakeLockSentinel === null && useWorkoutStore.getState().wakeLockEnabled && sessionInProgress()) requestWakeLock();
-});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureWakeLock(); });
+// Après un rechargement en pleine séance, personne ne le redemandait : on le
+// reprend au premier toucher (certains navigateurs refusent sans geste).
+document.addEventListener('click', ensureWakeLock, true);
 }
 
 export interface HomeSectionsVisible {
@@ -200,11 +218,11 @@ const DEFAULT_HOME_ORDER: HomeSectionKey[] = [
 // La « partie simple » de l'accueil : les blocs qui restent affichés en
 // permanence. Les autres ne sont NI retirés NI déplacés dans les réglages —
 // ils attendent derrière le bouton « Tout voir » en bas de l'écran, à un tap.
-// Léo compose lui-même cette liste depuis le mode édition de l'accueil
+// L'utilisateur compose lui-même cette liste depuis le mode édition de l'accueil
 // (l'étoile sur chaque widget), d'où un réglage persisté plutôt qu'une
 // constante figée.
 //
-// Trois blocs seulement, choisis par Léo : ce qu'il vient faire (la prochaine
+// Trois blocs seulement, choisis par l'utilisateur : ce qu'il vient faire (la prochaine
 // séance), ce que le coach a repéré, et où il en est de sa semaine. Le cycle
 // et la liste des séances passent derrière « Tout voir » — c'est ce qui
 // occupait le plus de hauteur pour de l'information qu'on ne relit pas à
@@ -251,7 +269,7 @@ exercices: true, catalogue: true, poids: true, dashboard: true, coach: true, pro
 
 // Parmi les onglets activés, ceux qui restent épinglés directement dans la
 // barre plutôt que derrière le bouton + (voir Réglages → Apparence → Barre
-// de menus). Tout épinglé par défaut : rien ne change tant que Léo ne
+// de menus). Tout épinglé par défaut : rien ne change tant que l'utilisateur ne
 // personnalise pas la répartition lui-même.
 const DEFAULT_NAV_TABS_PINNED: Record<NavTabKey, boolean> = {
 // Seuls l'essentiel est épinglé d'origine (Accueil, Historique, Stats, et
@@ -276,7 +294,7 @@ const DEFAULT_GYM_PROFILE: GymProfile = {
 };
 
 /**
- * Salle créée d'office : tant que Léo n'en a qu'une, rien ne lui est demandé
+ * Salle créée d'office : tant que l'utilisateur n'en a qu'une, rien ne lui est demandé
  * au démarrage d'une séance. Identifiant fixe pour la toute première, pour
  * qu'une sauvegarde d'avant les salles multiples y retombe naturellement.
  */
@@ -299,6 +317,10 @@ const makeDefaultGym = (name = 'Ma salle'): Gym => ({
  */
 const HISTORY_LIMIT = 1500;
 
+// Au-delà de ce trou sans aucune série validée, la séance a été oubliée : ce
+// temps-là ne compte pas dans sa durée.
+const FORGOTTEN_GAP_MS = 3 * 60 * 60 * 1000;
+
 interface WorkoutStore {
 session: WorkoutSession | null;
 timer: TimerState;
@@ -309,7 +331,7 @@ currentWeek: number;
 mesocycleId: string;
 history: HistoryEntry[];
 theme: 'dark' | 'light';
-// Préférence d'apparence choisie par Léo (Réglages → Apparence) : 'system'
+// Préférence d'apparence choisie par l'utilisateur (Réglages → Apparence) : 'system'
 // suit le thème du téléphone (clair/sombre) et se met à jour tout seul si
 // l'appareil change d'heure/luminosité ; 'light'/'dark' est un choix figé
 // qui prend le dessus. `theme` ci-dessus reste la valeur RÉSOLUE utilisée
@@ -375,6 +397,9 @@ sessionPausedAt: number | null;
 bodyWeightHistory: BodyWeightEntry[];
 activeProgramId: string;
 customPrograms: Program[];
+// Programmes supprimés que l'historique cite encore : cachés des listes, gardés
+// pour que les anciennes séances gardent leurs noms (voir removeCustomProgram).
+archivedPrograms: Program[];
 badgesEnabled: boolean;
 // ─── Coach vocal ─────────────────────────────────────────────────────────
 // Éteint par défaut : une appli qui se met à parler toute seule après une
@@ -409,7 +434,7 @@ ultraTransitionStyle: 'bounce' | 'slide' | 'zoom' | 'flip';
 // distingue une toute nouvelle installation (false → montre l'écran de
 // choix) d'une installation déjà existante avant l'ajout de cet écran (voir
 // merge() plus bas : grandfathered à true/false=simplicityMode pour ne rien
-// changer au comportement déjà en place chez Léo).
+// changer au comportement déjà en place chez l'utilisateur).
 hasCompletedOnboarding: boolean;
 // true = "simplicité" choisi — masque les réglages de personnalisation
 // cosmétique (couleurs, icônes, animations, barre de menus, accueil) dans
@@ -444,6 +469,8 @@ pauseSession: () => void;
 resumeSession: () => void;
 startTimer: (seconds: number) => void;
 skipTimer: () => void;
+// Fin naturelle du repos (compte à rebours arrivé à zéro) : sonne si ce n'est pas déjà fait.
+completeTimer: () => void;
 reduceTimer: (secondsToRemove: number) => void;
 addTimer: (secondsToAdd: number) => void;
 pauseTimer: () => void;
@@ -507,7 +534,7 @@ deleteBodyWeightEntry: (id: string) => void;
 setActiveProgram: (id: string) => void;
 addCustomProgram: (program: Program) => void;
 // Reprend des séances venues d'une autre app (voir utils/historyImport.ts).
-importHistory: (program: Program, entries: HistoryEntry[]) => { added: number; duplicates: number; dropped: number };
+importHistory: (program: Program, entries: HistoryEntry[]) => { added: number; duplicates: number; dropped: number; evicted: number };
 // Remplace le programme de même id s'il existe, sinon l'ajoute. Sert au
 // programme « ajusté par le coach », qui garde un id stable d'une
 // validation à l'autre : avec addCustomProgram on empilerait des copies, et
@@ -535,25 +562,55 @@ saveTrainingProfile: (profile: TrainingProfile) => void;
 
 // Recalcule le registre des séances importées (voir data/workouts.ts →
 // CUSTOM_WORKOUTS) à partir de la liste de programmes custom du store.
-const syncCustomWorkoutsRegistry = (customPrograms: Program[]) => {
-setCustomWorkouts(customPrograms.flatMap((p) => p.workouts));
+// Les programmes archivés passent après : à identifiant égal, le programme visible gagne.
+const syncCustomWorkoutsRegistry = (customPrograms: Program[], archivedPrograms: Program[]) => {
+setCustomWorkouts([...customPrograms, ...archivedPrograms].flatMap((p) => p.workouts));
 };
 
-// Nombre de semaines d'affilée (semaine en cours incluse) où l'objectif
-// hebdo a été atteint, à partir de l'historique réel — même calcul que
-// ProfilScreen.tsx, réutilisé ici pour tenir à jour le record `bestWeekStreak`
-// (badges de régularité) à chaque séance terminée.
-const computeCurrentWeekStreak = (history: HistoryEntry[], weeklySessionGoal: number): number => {
-// 52 semaines et non 12 : le dernier palier du badge de régularité est à 26
-// semaines, inatteignable si la série était plafonnée à 12.
-const buckets = bucketByWeek(history, 52);
-let streak = 0;
-for (let i = buckets.length - 1; i >= 0; i--) {
-if (buckets[i].sessionCount >= weeklySessionGoal) streak++;
-else break;
+// Semaines du lundi au dimanche (comme la flamme, voir streak.ts) où l'objectif
+// hebdo est atteint. Des tranches de 7 jours glissants cassaient la suite d'un
+// utilisateur régulier dès que ses jours d'entraînement changeaient.
+const weekOf = (ts: number): number => Math.floor((dayNumber(ts) + 3) / 7); // le 1er janvier 1970 était un jeudi
+
+const weeksAtGoal = (history: HistoryEntry[], goal: number): Set<number> => {
+const today = dayNumber(Date.now());
+const counts = new Map<number, number>();
+for (const h of history) {
+// Date future (horloge du téléphone faussée) : elle ne compte pas.
+if (!Number.isFinite(h.date) || dayNumber(h.date) > today) continue;
+const week = weekOf(h.date);
+counts.set(week, (counts.get(week) ?? 0) + 1);
 }
+return new Set([...counts].filter(([, n]) => n >= goal).map(([week]) => week));
+};
+
+/** Semaines d'affilée en cours. La semaine pas encore finie ne casse pas la suite. */
+export const currentWeekStreak = (history: HistoryEntry[], goal: number): number => {
+const met = weeksAtGoal(history, goal);
+let week = weekOf(Date.now());
+if (!met.has(week)) week -= 1;
+let streak = 0;
+while (met.has(week - streak)) streak++;
 return streak;
 };
+
+/** La plus longue suite de tout l'historique (import, suppression d'une séance). */
+export const longestWeekStreak = (history: HistoryEntry[], goal: number): number => {
+const met = weeksAtGoal(history, goal);
+let best = 0;
+for (const week of met) {
+if (met.has(week - 1)) continue;
+let n = 1;
+while (met.has(week + n)) n++;
+best = Math.max(best, n);
+}
+return best;
+};
+
+// Une séance finie sans rien faire n'est pas enregistrée : history[0] est alors
+// la séance d'avant.
+const isLastEntryOfSession = ({ history, session }: WorkoutStore): boolean =>
+history.length > 0 && (!session?.isComplete || history[0].id === `${session.dayId}-${session.startTime}`);
 
 /**
  * Salle active, c'est-à-dire celle dont on lit les disques et le matériel.
@@ -572,6 +629,128 @@ export const useActiveGym = (): Gym => {
     s.session && !s.session.isComplete ? s.session.passageGym ?? null : null);
   const saved = useWorkoutStore((s) => s.gyms.find((g) => g.id === s.activeGymId) ?? s.gyms[0]);
   return useMemo(() => (passage ? passageAsGym(passage) : saved), [passage, saved]);
+};
+
+// ── Problèmes d'enregistrement sur le téléphone (jamais sauvegardés) ──────
+const STORE_KEY = 'ppl-tracker-store';
+const UNREADABLE_KEY = 'ppl-tracker-store-illisible';
+
+/** `full` : la dernière écriture a échoué. `unreadable` : la sauvegarde n'a pas pu
+ *  être relue ; on n'écrit plus rien par-dessus, et rien ne doit partir au cloud. */
+export const useStorageStatus = create<{ full: boolean; unreadable: boolean }>(() => ({ full: false, unreadable: false }));
+
+const STORAGE_MESSAGES = {
+full: "Ton téléphone n'a plus de place : tes dernières modifications ne sont pas enregistrées. Exporte une sauvegarde (Réglages → Données).",
+unreadable: "Tes données enregistrées sont illisibles. Rien n'a été effacé, mais rien de nouveau ne sera enregistré. Importe une sauvegarde ou reprends une copie de secours (Réglages → Données).",
+};
+const storageWarned = new Set<keyof typeof STORAGE_MESSAGES>();
+// Une seule fois par ouverture. Un écran qui affiche son propre bandeau appelle
+// preventDefault() sur l'événement 'ppl-storage' pour remplacer l'alerte.
+const warnStorage = (kind: keyof typeof STORAGE_MESSAGES) => {
+if (typeof window === 'undefined' || storageWarned.has(kind)) return;
+storageWarned.add(kind);
+setTimeout(() => {
+if (window.dispatchEvent(new CustomEvent('ppl-storage', { detail: kind, cancelable: true }))) window.alert(STORAGE_MESSAGES[kind]);
+}, 800);
+};
+
+// Met la sauvegarde illisible à l'abri, une seule fois : une copie à chaque
+// ouverture chasserait les bonnes copies de secours.
+const keepUnreadableStore = () => {
+useStorageStatus.setState({ unreadable: true });
+try {
+const raw = localStorage.getItem(STORE_KEY);
+if (raw && localStorage.getItem(UNREADABLE_KEY) !== raw) {
+void saveBackup('safety', 'Sauvegarde illisible');
+localStorage.setItem(UNREADABLE_KEY, raw);
+}
+} catch (_) {}
+warnStorage('unreadable');
+};
+
+const isObject = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
+const isProgram = (v: unknown): boolean => isObject(v)
+&& Array.isArray((v as Program).workouts)
+&& (v as Program).workouts.every((w) => isObject(w) && Array.isArray(w.exercises));
+
+// Les réglages qui ont le droit de valoir null.
+const NULLABLE_KEYS = ['session', 'sessionPausedAt', 'sessionAdaptation', 'trainingProfile'];
+
+// Une série ou une liste de séries abîmée ferait planter les calculs : on la
+// remplace sans décaler les autres. Rend l'objet reçu s'il n'y a rien à réparer.
+const repairProgress = (progress: ExerciseProgress): ExerciseProgress => {
+const entries = Object.entries(progress);
+if (entries.every(([, sets]) => Array.isArray(sets) && sets.every(isObject))) return progress;
+return Object.fromEntries(entries
+.filter(([, sets]) => Array.isArray(sets))
+.map(([id, sets]) => [id, sets.map((x) => (isObject(x) ? x : { weight: '', reps: '', completed: false }))]));
+};
+
+/** Écarte d'une sauvegarde les éléments abîmés qui empêcheraient de la charger. Une
+ *  liste essentielle devenue autre chose lève une erreur : mieux vaut ne rien
+ *  toucher que repartir d'un historique vide. */
+const repairPersisted = (p: Partial<WorkoutStore>, current: WorkoutStore): Partial<WorkoutStore> => {
+const out = { ...p } as Record<string, unknown>;
+let damaged = false;
+// Un réglage null ou d'un autre type (fichier retouché) donnait un écran blanc :
+// on le retire, la valeur par défaut le remplace.
+for (const [key, def] of Object.entries(current)) {
+const value = out[key];
+if (value === undefined || def === null || Array.isArray(def) || NULLABLE_KEYS.includes(key)) continue;
+if (typeof value !== typeof def || value === null || Array.isArray(value)) {
+delete out[key];
+damaged = true;
+}
+}
+const list = (key: keyof WorkoutStore, valid: (v: unknown) => boolean, essential = false) => {
+const value = out[key];
+if (value === undefined) return;
+if (!Array.isArray(value)) {
+if (essential && value !== null) throw new Error(`Sauvegarde illisible : ${key}`);
+delete out[key];
+damaged = true;
+return;
+}
+const kept = value.filter(valid);
+if (kept.length !== value.length) { out[key] = kept; damaged = true; }
+};
+const hasDate = (v: unknown) => isObject(v) && Number.isFinite((v as { date: number }).date);
+const hasId = (v: unknown) => isObject(v) && typeof (v as { id: string }).id === 'string';
+list('history', (h) => hasDate(h) && isObject((h as HistoryEntry).exerciseProgress), true);
+list('cardioHistory', hasDate, true);
+list('bodyWeightHistory', hasDate, true);
+list('customPrograms', (v) => hasId(v) && isProgram(v), true);
+list('archivedPrograms', (v) => hasId(v) && isProgram(v));
+list('gyms', hasId);
+list('homeSectionOrder', (k) => typeof k === 'string');
+list('cycleDoneIds', (k) => typeof k === 'string');
+if (Array.isArray(out.history)) {
+out.history = (out.history as HistoryEntry[]).map((h) => {
+const progress = repairProgress(h.exerciseProgress);
+if (progress === h.exerciseProgress) return h;
+damaged = true;
+return { ...h, exerciseProgress: progress };
+});
+}
+for (const key of ['customPrograms', 'archivedPrograms']) {
+if (!Array.isArray(out[key])) continue;
+out[key] = (out[key] as Program[]).map((pr) => (isObject(pr.dayAccents) && isObject(pr.dayTypeLabels)
+? pr
+: { ...pr, dayAccents: pr.dayAccents ?? {}, dayTypeLabels: pr.dayTypeLabels ?? {} }));
+}
+if (out.session != null) {
+const s = out.session as WorkoutSession;
+if (!isObject(s) || typeof s.dayId !== 'string' || !Number.isFinite(s.startTime) || !isObject(s.exerciseProgress)) {
+out.session = null;
+damaged = true;
+} else {
+const progress = repairProgress(s.exerciseProgress);
+if (progress !== s.exerciseProgress) { out.session = { ...s, exerciseProgress: progress }; damaged = true; }
+}
+}
+// Copie de ce qui est sur le disque avant que la version réparée ne le remplace.
+if (damaged) void saveBackup('safety', 'Avant réparation de données abîmées');
+return out as Partial<WorkoutStore>;
 };
 
 export const useWorkoutStore = create<WorkoutStore>()(
@@ -647,6 +826,7 @@ sessionPausedAt: null,
 bodyWeightHistory: [],
 activeProgramId: 'strict-v10',
 customPrograms: [],
+archivedPrograms: [],
 badgesEnabled: true,
 voiceCoachEnabled: false,
 voiceRate: 1.05,
@@ -673,6 +853,8 @@ startSession: (dayId, adaptation = null, gymId, passageGym = null) => {
 const base = getBaseWorkout(dayId);
 if (!base) return;
 const workout = applyAdaptation(base, adaptation);
+// Tous les exercices retirés par l'adaptation : on ne crée pas de séance vide.
+if (workout.exercises.length === 0) return;
 setSessionWorkoutOverride(adaptation ? workout : null);
 try {
 if (notifSupported && Notification.permission === 'default') Notification.requestPermission();
@@ -685,7 +867,8 @@ const exerciseProgress: ExerciseProgress = {};
 const adaptedNames: Record<string, string> = {};
 for (const ex of workout.exercises) {
 exerciseProgress[ex.id] = Array.from({ length: ex.sets }, () => ({
-weight: ex.defaultWeight ?? '', reps: '', completed: false,
+// Un exercice chronométré n'a pas de charge à préremplir.
+weight: isTimedTarget(ex.targetReps) ? '' : ex.defaultWeight ?? '', reps: '', completed: false,
 }));
 const baseEx = base.exercises.find((b) => b.id === ex.id);
 if (baseEx && baseEx.name !== ex.name) adaptedNames[ex.id] = ex.name;
@@ -700,9 +883,6 @@ currentExerciseIndex: 0, currentSetIndex: 0, isComplete: false,
 gymId: passageGym ? PASSAGE_GYM_ID : (gymId ?? get().activeGymId),
 ...(passageGym ? { passageGym } : {}),
 },
-// Jour 1 du cycle (Pull A) = redémarrage d'un nouveau cycle glissant
-// → on regrise toutes les séances de l'accueil.
-cycleDoneIds: workout.dayNumber === 1 ? [] : get().cycleDoneIds,
 sessionAdaptation: adaptation,
 // Repartir d'une séance vierge : ni pause ni repos hérités de la précédente.
 sessionPausedAt: null,
@@ -713,8 +893,10 @@ if (get().wakeLockEnabled) requestWakeLock();
 },
 
 completeSet: (exerciseId, setIndex, entry) => {
-const { session, hapticsEnabled } = get();
+const { session, hapticsEnabled, sessionPausedAt } = get();
 if (!session) return;
+const now = sessionPausedAt ?? Date.now();
+const gap = now - (session.lastSetAt ?? session.startTime);
 const updated = { ...session.exerciseProgress };
 // `?? []` : une séance reprise après une mise à jour du programme peut citer un
 // exercice absent de la progression sauvegardée — le spread d'undefined plantait.
@@ -726,7 +908,14 @@ const nextIdx = setIndex + 1;
 if (nextIdx < updated[exerciseId].length && !updated[exerciseId][nextIdx].completed) {
 updated[exerciseId][nextIdx] = { ...updated[exerciseId][nextIdx], weight: entry.weight };
 }
-set({ session: { ...session, exerciseProgress: updated } });
+set({
+session: {
+...session,
+exerciseProgress: updated,
+lastSetAt: now,
+...(gap > FORGOTTEN_GAP_MS ? { idleMs: (session.idleMs ?? 0) + gap } : {}),
+},
+});
 if (hapticsEnabled) tapVibrate();
 },
 
@@ -776,6 +965,10 @@ if (!currentEx) return;
 const updated = { ...session.exerciseProgress };
 updated[currentEx.id] = [...(updated[currentEx.id] ?? [])];
 while (updated[currentEx.id].length < session.currentSetIndex) updated[currentEx.id].push({ weight: '', reps: '', completed: false });
+// Le poids du jour passe à la série suivante, comme après une série validée.
+const carried = updated[currentEx.id][session.currentSetIndex]?.weight;
+const nextSet = updated[currentEx.id][session.currentSetIndex + 1];
+if (carried && nextSet && !nextSet.completed) updated[currentEx.id][session.currentSetIndex + 1] = { ...nextSet, weight: carried };
 updated[currentEx.id][session.currentSetIndex] = { weight: '', reps: '—', completed: true };
 set({ session: { ...session, exerciseProgress: updated } });
 get().advanceSession();
@@ -818,7 +1011,7 @@ get().skipTimer();
 // Raccourcir la séance en retard : coupe tous les exercices non essentiels
 // (voir Exercise.essential) qui n'ont pas encore été entamés — un exercice
 // déjà commencé (au moins une série faite) n'est jamais coupé, même non
-// essentiel, pour ne pas revenir en arrière sur ce que Léo est en train de
+// essentiel, pour ne pas revenir en arrière sur ce que l'utilisateur est en train de
 // faire. La position courante est recalculée sur le premier exercice qui
 // reste réellement à faire, plutôt que de s'appuyer sur getNextStep (pensé
 // pour n'avancer que d'une série à la fois, pas pour sauter plusieurs
@@ -888,7 +1081,12 @@ const updated = { ...(session.exerciseNameOverrides ?? {}) };
 if (name && name.trim()) {
 updated[exerciseId] = name.trim();
 } else {
-delete updated[exerciseId];
+// Exercice remplacé par l'adaptation : « réinitialiser » revient au nom adapté.
+// Retirer la marque rangerait les séries sous l'exercice d'origine.
+const shown = getWorkout(session.dayId)?.exercises.find((e) => e.id === exerciseId)?.name;
+const planned = getBaseWorkout(session.dayId)?.exercises.find((e) => e.id === exerciseId)?.name;
+if (shown && planned && shown !== planned) updated[exerciseId] = shown;
+else delete updated[exerciseId];
 }
 set({ session: { ...session, exerciseNameOverrides: updated } });
 },
@@ -946,8 +1144,20 @@ const { session, history, weeklySessionGoal, totalSessionsCompleted, bestWeekStr
 // Déjà terminée : un 2e appel (double tap, rechargement pile à la fin…)
 // enregistrait la même séance deux fois dans l'historique.
 if (!session || session.isComplete) return;
+// Rien de réellement fait (tout passé) : on affiche la fin, sans rien
+// enregistrer — ni historique, ni compteur, ni jour coché dans le cycle.
+if (!Object.values(session.exerciseProgress).flat().some(isPerformedSet)) {
+set({ session: { ...session, isComplete: true }, sessionPausedAt: null, timer: { isRunning: false, endTimestamp: null, totalSeconds: 0 } });
+cancelRestNotification();
+releaseWakeLock();
+setSessionWorkoutOverride(null);
+return;
+}
 // Séance terminée pendant une pause : le temps de pause ne compte pas.
-const durationMs = Math.max(0, (sessionPausedAt ?? Date.now()) - session.startTime);
+let end = sessionPausedAt ?? Date.now();
+// « Terminer » oublié : la séance s'arrête à la dernière série validée.
+if (session.lastSetAt && end - session.lastSetAt > FORGOTTEN_GAP_MS) end = session.lastSetAt;
+const durationMs = Math.max(0, end - session.startTime - (session.idleMs ?? 0));
 const entry: HistoryEntry = {
 id: `${session.dayId}-${session.startTime}`,
 dayId: session.dayId, date: session.startTime,
@@ -963,11 +1173,16 @@ tonnage: computeTonnage(session.exerciseProgress),
 exerciseNameOverrides: session.exerciseNameOverrides,
 };
 const updatedHistory = [entry, ...history].slice(0, HISTORY_LIMIT);
-const currentStreak = computeCurrentWeekStreak(updatedHistory, weeklySessionGoal);
+const currentStreak = currentWeekStreak(updatedHistory, weeklySessionGoal);
 set((state) => ({
 session: { ...session, isComplete: true },
 history: updatedHistory,
-cycleDoneIds: state.cycleDoneIds.includes(session.dayId)
+// Jour 1 du cycle (Pull A) terminé = nouveau cycle glissant, les autres séances
+// se regrisent. Pas au démarrage : un « Démarrer » par erreur, puis abandon,
+// effaçait tout l'avancement.
+cycleDoneIds: getWorkout(session.dayId)?.dayNumber === 1
+? [session.dayId]
+: state.cycleDoneIds.includes(session.dayId)
 ? state.cycleDoneIds
 : [...state.cycleDoneIds, session.dayId],
 // Compteur vie entière — jamais tronqué, contrairement à `history`
@@ -993,8 +1208,11 @@ pauseSession: () => {
 const { session, sessionPausedAt, timer } = get();
 if (!session || session.isComplete || sessionPausedAt !== null) return;
 // Le repos en cours se met en pause avec la séance — sinon il continuerait
-// de tourner pendant que Léo est parti.
-if (timer.isRunning && !timer.isPaused) get().pauseTimer();
+// de tourner pendant que l'utilisateur est parti.
+if (timer.isRunning && !timer.isPaused) {
+get().pauseTimer();
+set({ timer: { ...get().timer, pausedBySession: true } });
+}
 set({ sessionPausedAt: Date.now() });
 },
 
@@ -1003,25 +1221,39 @@ const { session, sessionPausedAt, timer } = get();
 if (!session || sessionPausedAt === null) return;
 const paused = Date.now() - sessionPausedAt;
 set({
-session: { ...session, startTime: session.startTime + paused },
+session: {
+...session,
+startTime: session.startTime + paused,
+...(session.lastSetAt ? { lastSetAt: session.lastSetAt + paused } : {}),
+},
 sessionPausedAt: null,
 });
-if (timer.isPaused) get().resumeTimer();
+// Un repos mis en pause à la main reste en pause.
+if (timer.isPaused && timer.pausedBySession) get().resumeTimer();
 },
 
 deleteHistoryEntry: (id) => {
-  const { history, totalSessionsCompleted, cycleDoneIds } = get();
+  const { history, totalSessionsCompleted, cycleDoneIds, bestWeekStreak, weeklySessionGoal } = get();
   const entry = history.find((h) => h.id === id);
   if (!entry) return;
   const remaining = history.filter((h) => h.id !== id);
   // Sans ça, la séance supprimée restait cochée « faite » dans le cycle de
   // l'accueil. Mais on ne la décoche que si plus aucune séance de ce jour ne
   // reste dans le cycle en cours (qui commence à la dernière séance « jour 1 »,
-  // voir startSession) : supprimer un vieux doublon ne doit rien décocher.
-  const cycleStart = Math.max(...remaining.filter((h) => getWorkout(h.dayId)?.dayNumber === 1).map((h) => h.date));
+  // voir finishSession) : supprimer un vieux doublon ne doit rien décocher.
+  // Le début du cycle se lit AVANT suppression : sans la séance « jour 1 »
+  // supprimée, on retomberait sur celle du cycle précédent.
+  const cycleStart = Math.max(...history.filter((h) => getWorkout(h.dayId)?.dayNumber === 1).map((h) => h.date));
   const stillDone = entry.date < cycleStart
     || remaining.some((h) => h.dayId === entry.dayId && h.date >= cycleStart);
+  // Le record de régularité redescend seulement si l'historique l'expliquait
+  // encore en entier : après un changement d'objectif, ou avec des séances sorties
+  // de la limite, on ne peut pas le recalculer, donc on le garde.
+  const before = longestWeekStreak(history, weeklySessionGoal);
+  const after = longestWeekStreak(remaining, weeklySessionGoal);
+  const recordLost = history.length < HISTORY_LIMIT && before >= bestWeekStreak && after < before;
   set({
+    ...(recordLost ? { bestWeekStreak: Math.min(bestWeekStreak, after) } : {}),
     history: remaining,
     totalSessionsCompleted: Math.max(0, totalSessionsCompleted - 1),
     ...(stillDone ? {} : { cycleDoneIds: cycleDoneIds.filter((d) => d !== entry.dayId) }),
@@ -1048,6 +1280,18 @@ set({ timer: { isRunning: false, endTimestamp: null, totalSeconds: 0 } });
 cancelRestNotification();
 },
 
+// Distinct de skipTimer : l'écran peut voir la fin juste avant le minuteur du bip,
+// et l'annuler ferait finir le repos en silence. Plus de 5 s après (appli
+// endormie), on ne sonne plus : ça n'aurait plus de sens.
+completeTimer: () => {
+const { timer } = get();
+if (notifTimeoutId !== null && timer.endTimestamp && timer.endTimestamp <= Date.now()) {
+cancelRestNotification();
+if (Date.now() - timer.endTimestamp < 5000) fireRestNotification();
+}
+get().skipTimer();
+},
+
 // totalSeconds suit les ajustements (−30 s / +30 s) : sans ça la barre de
 // progression dépassait 100 % après un +30 s, et le repos « appris » (Passer /
 // −30 s / +30 s) se calculait toujours sur la durée de départ, donc deux appuis
@@ -1064,7 +1308,8 @@ if (!timer.endTimestamp) return;
 const newEnd = Math.max(Date.now() + 1000, timer.endTimestamp - secondsToRemove * 1000);
 const removedSeconds = Math.round((timer.endTimestamp - newEnd) / 1000);
 set({ timer: { ...timer, endTimestamp: newEnd, totalSeconds: Math.max(1, timer.totalSeconds - Math.max(0, removedSeconds)) } });
-scheduleRestNotification(Math.ceil((newEnd - Date.now()) / 1000));
+// Pas d'arrondi : une seconde de plus et l'écran finirait avant le bip.
+scheduleRestNotification((newEnd - Date.now()) / 1000);
 },
 
 addTimer: (secondsToAdd) => {
@@ -1077,7 +1322,8 @@ return;
 if (!timer.endTimestamp) return;
 const newEnd = timer.endTimestamp + secondsToAdd * 1000;
 set({ timer: { ...timer, endTimestamp: newEnd, totalSeconds: timer.totalSeconds + secondsToAdd } });
-scheduleRestNotification(Math.ceil((newEnd - Date.now()) / 1000));
+// Pas d'arrondi : une seconde de plus et l'écran finirait avant le bip.
+scheduleRestNotification((newEnd - Date.now()) / 1000);
 },
 
 // Met le repos en pause : fige le temps restant, annule la notification
@@ -1098,7 +1344,7 @@ const { timer } = get();
 if (!timer.isPaused || timer.pausedRemainingSeconds == null) return;
 const seconds = timer.pausedRemainingSeconds;
 const endTimestamp = Date.now() + seconds * 1000;
-set({ timer: { ...timer, isPaused: false, pausedRemainingSeconds: null, endTimestamp } });
+set({ timer: { ...timer, isPaused: false, pausedBySession: false, pausedRemainingSeconds: null, endTimestamp } });
 scheduleRestNotification(seconds);
 },
 
@@ -1146,7 +1392,7 @@ return { customRestSeconds: updated };
 // Mettre à jour le RPE + charge d'entraînement de la dernière séance
 updateLastSessionRPE: (rpe, tonnage, trainingLoad) => {
 set((state) => {
-if (state.history.length === 0) return state;
+if (!isLastEntryOfSession(state)) return state;
 const updated = [...state.history];
 updated[0] = { ...updated[0], rpe, tonnage, trainingLoad };
 return { history: updated };
@@ -1156,7 +1402,7 @@ return { history: updated };
 // Note libre (ressenti) sur la dernière séance terminée
 updateLastSessionNote: (note) => {
 set((state) => {
-if (state.history.length === 0) return state;
+if (!isLastEntryOfSession(state)) return state;
 const updated = [...state.history];
 updated[0] = { ...updated[0], note };
 return { history: updated };
@@ -1227,7 +1473,12 @@ totalCardioSessions: state.totalCardioSessions + 1,
 }));
 },
 deleteCardioEntry: (id) => {
-set((state) => ({ cardioHistory: state.cardioHistory.filter((e) => e.id !== id) }));
+set((state) => {
+const remaining = state.cardioHistory.filter((e) => e.id !== id);
+if (remaining.length === state.cardioHistory.length) return {};
+// Le compteur des badges redescend, comme pour la musculation.
+return { cardioHistory: remaining, totalCardioSessions: Math.max(0, state.totalCardioSessions - 1) };
+});
 },
 setCardioKcalPerHour: (type, value) => {
 set((state) => ({
@@ -1324,7 +1575,7 @@ const entry: BodyWeightEntry = {
   ...(bodyFat ? { bodyFat } : {}),
   ...(muscleMass ? { muscleMass } : {}),
 };
-set((state) => ({ bodyWeightHistory: [entry, ...state.bodyWeightHistory].slice(0, 200) }));
+set((state) => ({ bodyWeightHistory: [entry, ...state.bodyWeightHistory].slice(0, HISTORY_LIMIT) }));
 },
 deleteBodyWeightEntry: (id) => {
 set((state) => ({ bodyWeightHistory: state.bodyWeightHistory.filter((e) => e.id !== id) }));
@@ -1333,28 +1584,42 @@ set((state) => ({ bodyWeightHistory: state.bodyWeightHistory.filter((e) => e.id 
 // Change le programme actif — ne touche jamais aux autres programmes
 // ni à l'historique déjà enregistré. Remet à zéro les séances "faites
 // ce cycle" puisque ce compteur est propre au programme actif.
-setActiveProgram: (id) => set({ activeProgramId: id, cycleDoneIds: [] }),
+// Retoucher le programme déjà actif ne doit rien décocher.
+setActiveProgram: (id) => set((state) => (state.activeProgramId === id ? state : { activeProgramId: id, cycleDoneIds: [] })),
 
 // Ajoute un programme importé (voir importParser.ts) et le rend
 // immédiatement disponible pour getWorkout() partout dans l'appli.
 addCustomProgram: (program) => {
 set((state) => {
 const customPrograms = [...state.customPrograms, program];
-syncCustomWorkoutsRegistry(customPrograms);
-return { customPrograms };
+const archivedPrograms = state.archivedPrograms.filter((p) => p.id !== program.id);
+syncCustomWorkoutsRegistry(customPrograms, archivedPrograms);
+return { customPrograms, archivedPrograms };
 });
 },
 
 importHistory: (program, entries) => {
 void saveBackup('safety', "Avant import d'historique");
-const { history, customPrograms } = get();
+const { history, customPrograms, archivedPrograms } = get();
 const known = new Set(history.map((h) => h.id));
-const fresh = entries.filter((e) => !known.has(e.id));
+// Notre propre export CSV revient avec d'autres identifiants : on le reconnaît à
+// la date (l'export coupe à la seconde, un tableur parfois à la minute). Tant qu'il
+// est lu comme du Strong, on ne compare qu'aux séances faites dans l'appli.
+const comparable = program.id === 'import-ppl' ? history
+: program.id === 'import-strong' ? history.filter((h) => !/^import-[a-z]+-\d/.test(h.id))
+: [];
+const seconds = new Set(comparable.map((h) => Math.floor(h.date / 1000)));
+const minutes = new Set(comparable.map((h) => Math.floor(h.date / 60000)));
+const alreadyThere = (date: number) => date % 60000 === 0
+? minutes.has(date / 60000)
+: seconds.has(Math.floor(date / 1000));
+const fresh = entries.filter((e) => !known.has(e.id) && !alreadyThere(e.date));
 const merged = [...history, ...fresh].sort((a, b) => b.date - a.date);
 const kept = merged.slice(0, HISTORY_LIMIT);
 // Le programme support fusionne avec celui d'un import précédent : sinon
 // une séance importée la semaine dernière perdrait son jour et son nom.
-const existing = customPrograms.find((p) => p.id === program.id);
+const existing = customPrograms.find((p) => p.id === program.id)
+?? archivedPrograms.find((p) => p.id === program.id);
 const days = new Map((existing?.workouts ?? []).map((w) => [w.id, w] as const));
 for (const w of program.workouts) {
 const old = days.get(w.id);
@@ -1373,12 +1638,23 @@ workouts,
 dayAccents: { ...program.dayAccents, ...(existing?.dayAccents ?? {}) },
 dayTypeLabels: { ...program.dayTypeLabels, ...(existing?.dayTypeLabels ?? {}) },
 };
+// Tout était déjà là sous d'autres identifiants : pas de programme « importé » vide à créer.
+// (Réimporter un fichier déjà importé, lui, fait revenir son programme supprimé.)
+if (fresh.length > 0 || kept.some((h) => program.workouts.some((w) => w.id === h.dayId))) {
 get().upsertCustomProgram(mergedProgram);
+}
+// Seules les séances réellement gardées comptent comme ajoutées : sinon réimporter
+// un très gros fichier gonflait le total à chaque fois.
+const keptIds = new Set(kept.map((h) => h.id));
+const added = fresh.filter((e) => keptIds.has(e.id)).length;
+const dropped = merged.length - kept.length;
 set((state) => ({
 history: kept,
-totalSessionsCompleted: state.totalSessionsCompleted + fresh.length,
+totalSessionsCompleted: state.totalSessionsCompleted + added,
+bestWeekStreak: Math.max(state.bestWeekStreak, longestWeekStreak(kept, state.weeklySessionGoal)),
 }));
-return { added: fresh.length, duplicates: entries.length - fresh.length, dropped: merged.length - kept.length };
+// `evicted` : parmi les `dropped`, les séances déjà enregistrées sorties de la limite.
+return { added, duplicates: entries.length - fresh.length, dropped, evicted: dropped - (fresh.length - added) };
 },
 
 upsertCustomProgram: (program) => {
@@ -1387,19 +1663,29 @@ const exists = state.customPrograms.some((p) => p.id === program.id);
 const customPrograms = exists
 ? state.customPrograms.map((p) => (p.id === program.id ? program : p))
 : [...state.customPrograms, program];
-syncCustomWorkoutsRegistry(customPrograms);
-return { customPrograms };
+const archivedPrograms = state.archivedPrograms.filter((p) => p.id !== program.id);
+syncCustomWorkoutsRegistry(customPrograms, archivedPrograms);
+return { customPrograms, archivedPrograms };
 });
 },
 removeCustomProgram: (id) => {
 set((state) => {
+const program = state.customPrograms.find((p) => p.id === id);
+if (!program) return {};
+const days = new Set(program.workouts.map((w) => w.id));
+// Une séance (passée ou en cours) s'en sert : on le cache au lieu de l'effacer,
+// sinon l'historique affiche des identifiants et la séance en cours reste bloquée.
+const used = state.history.some((h) => days.has(h.dayId)) || (!!state.session && days.has(state.session.dayId));
 const customPrograms = state.customPrograms.filter((p) => p.id !== id);
-syncCustomWorkoutsRegistry(customPrograms);
+const others = state.archivedPrograms.filter((p) => p.id !== id);
+const archivedPrograms = used ? [...others, program] : others;
+syncCustomWorkoutsRegistry(customPrograms, archivedPrograms);
 return {
 customPrograms,
+archivedPrograms,
 // Si le programme actif vient d'être supprimé, on retombe sur
 // Strict V10 plutôt que de laisser l'accueil sans séances.
-activeProgramId: state.activeProgramId === id ? 'strict-v10' : state.activeProgramId,
+...(state.activeProgramId === id ? { activeProgramId: 'strict-v10', cycleDoneIds: [] } : {}),
 };
 });
 },
@@ -1441,14 +1727,27 @@ completeOnboarding: (choice) => set((state) => ({
 saveTrainingProfile: (profile) => set({ trainingProfile: profile }),
 }),
 {
-name: 'ppl-tracker-store',
+name: STORE_KEY,
+onRehydrateStorage: () => (state, error) => {
+if (error) keepUnreadableStore();
+// Appli relancée en pleine séance. (useWorkoutStore n'existe pas encore ici.)
+else if (state?.wakeLockEnabled && state.session && !state.session.isComplete) requestWakeLock();
+},
 // Stockage tolérant : un quota dépassé (très gros historique, ~5 Mo) ou un stockage
 // bloqué fait lever localStorage.setItem, et l'exception remontait dans set() — donc
 // dans l'action en cours (valider une série, terminer la séance…) qui plantait.
 storage: createJSONStorage(() => ({
 getItem: (name: string) => localStorage.getItem(name),
 setItem: (name: string, value: string) => {
-try { localStorage.setItem(name, value); } catch (err) { console.warn('Sauvegarde locale impossible', err); }
+if (useStorageStatus.getState().unreadable) return;
+try {
+localStorage.setItem(name, value);
+if (useStorageStatus.getState().full) useStorageStatus.setState({ full: false });
+} catch (err) {
+console.warn('Sauvegarde locale impossible', err);
+useStorageStatus.setState({ full: true });
+warnStorage('full');
+}
 },
 removeItem: (name: string) => { try { localStorage.removeItem(name); } catch (_) {} },
 })),
@@ -1507,6 +1806,7 @@ sessionAdaptation: state.sessionAdaptation,
 bodyWeightHistory: state.bodyWeightHistory,
 activeProgramId: state.activeProgramId,
 customPrograms: state.customPrograms,
+archivedPrograms: state.archivedPrograms,
 badgesEnabled: state.badgesEnabled,
 voiceCoachEnabled: state.voiceCoachEnabled,
 voiceRate: state.voiceRate,
@@ -1534,7 +1834,7 @@ trainingProfile: state.trainingProfile,
 // nouvelles clés apparaissent avec leur valeur par défaut.
 merge: (persisted, current) => {
 const hadPriorState = persisted != null;
-const p = (persisted ?? {}) as Partial<WorkoutStore>;
+const p = repairPersisted((persisted ?? {}) as Partial<WorkoutStore>, current);
 // Un repos dont l'échéance est passée pendant que l'app était fermée n'a
 // plus lieu d'être : on le nettoie plutôt que de rouvrir l'app sur un
 // minuteur à zéro qui sonne dans le vide.
@@ -1545,7 +1845,7 @@ p.timer = { isRunning: false, endTimestamp: null, totalSeconds: 0 };
 // relancée) : le minuteur du bip/de la notification de fin n'a pas survécu.
 // Uniquement au 1er chargement — pas à une resynchro cloud/autre onglet,
 // qui ferait sonner ici le repos d'un autre appareil.
-scheduleRestNotification(Math.ceil((p.timer.endTimestamp - Date.now()) / 1000));
+scheduleRestNotification((p.timer.endTimestamp - Date.now()) / 1000);
 }
 restTimerRearmed = true;
 const merged = { ...current, ...p };
@@ -1605,9 +1905,12 @@ merged.activeGymId = merged.gyms.some((g) => g.id === p.activeGymId)
 merged.shakeToValidateEnabled = p.shakeToValidateEnabled ?? false;
 merged.sessionAdaptation = p.sessionAdaptation ?? null;
 merged.customPrograms = p.customPrograms ?? [];
+// Arrivé après coup ; un programme revenu dans la liste n'est plus archivé.
+merged.archivedPrograms = (p.archivedPrograms ?? current.archivedPrograms)
+.filter((a) => !merged.customPrograms.some((c) => c.id === a.id));
 // Remplit tout de suite le registre des séances importées, pour que
 // getWorkout() les retrouve dès le premier rendu après le chargement.
-syncCustomWorkoutsRegistry(merged.customPrograms);
+syncCustomWorkoutsRegistry(merged.customPrograms, merged.archivedPrograms);
 
 // Une séance adaptée doit rester adaptée après un rechargement de
 // l'appli (fermeture de l'onglet, PWA relancée en pleine séance) :
@@ -1636,7 +1939,7 @@ const baseCardio = p.cardioHistory ?? current.cardioHistory;
 const baseGoal = p.weeklySessionGoal ?? current.weeklySessionGoal;
 merged.totalSessionsCompleted = p.totalSessionsCompleted ?? baseHistory.length;
 merged.totalCardioSessions = p.totalCardioSessions ?? baseCardio.length;
-merged.bestWeekStreak = p.bestWeekStreak ?? computeCurrentWeekStreak(baseHistory, baseGoal);
+merged.bestWeekStreak = p.bestWeekStreak ?? longestWeekStreak(baseHistory, baseGoal);
 // Série de séances (30 nov 2026) : réglages absents des anciennes sauvegardes.
 // Les valeurs sont vérifiées, car elles peuvent arriver du cloud.
 merged.streakPillEnabled = p.streakPillEnabled ?? true;
@@ -1651,7 +1954,7 @@ merged.streakPauses = Array.isArray(p.streakPauses)
 merged.hapticsEnabled = p.hapticsEnabled ?? true;
 // Ultra animations — désactivé par défaut (opt-in), contrairement
 // aux autres retours sensoriels : c'est un effet plus voyant que
-// Léo doit choisir d'activer, pas quelque chose qu'on impose.
+// L'utilisateur doit choisir d'activer, pas quelque chose qu'on impose.
 merged.ultraAnimationsEnabled = p.ultraAnimationsEnabled ?? false;
 // Réglage ajouté en décembre 2026 : absent des données plus anciennes.
 merged.reduceMotion = p.reduceMotion ?? false;
@@ -1664,7 +1967,7 @@ merged.themeMode = p.themeMode ?? 'dark';
 // Une installation qui avait déjà un state sauvegardé (hadPriorState)
 // est considérée comme ayant déjà "choisi" Personnalisation — c'est le
 // comportement historique, tous les réglages restent visibles, rien ne
-// change pour Léo. Seule une toute nouvelle installation (aucun state
+// change pour l'utilisateur. Seule une toute nouvelle installation (aucun state
 // du tout) verra l'écran de choix au premier lancement.
 merged.hasCompletedOnboarding = p.hasCompletedOnboarding ?? hadPriorState;
 merged.weightUnit = p.weightUnit ?? 'kg';
@@ -1674,6 +1977,8 @@ merged.trainingProfile = p.trainingProfile ?? null;
 // Effet au défilement : arrivé après coup, activé par défaut (style « recul »). La
 // valeur est vérifiée car elle voyage aussi par la synchro cloud.
 merged.scrollTilt = p.scrollTilt === 'off' || p.scrollTilt === 'balancoire' ? p.scrollTilt : 'recul';
+// Des données lisibles viennent d'arriver (cloud, autre onglet) : on peut de nouveau enregistrer.
+if (persisted != null && useStorageStatus.getState().unreadable) useStorageStatus.setState({ unreadable: false });
 
 return merged;
 },

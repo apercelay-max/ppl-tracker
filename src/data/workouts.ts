@@ -716,7 +716,11 @@ export const registerBuiltInWorkouts = (days: WorkoutDay[]) => {
     if (!EXTRA_BUILT_IN_WORKOUTS.some((w) => w.id === d.id)) EXTRA_BUILT_IN_WORKOUTS.push(d);
   }
 };
+// Change à chaque écriture du registre : muscleMap sait ainsi quand refaire son
+// index, quel que soit l'appelant (store ou adaptation de programme).
+export let customWorkoutsVersion = 0;
 export const setCustomWorkouts = (days: WorkoutDay[]) => {
+  customWorkoutsVersion++;
   CUSTOM_WORKOUTS.length = 0;
   CUSTOM_WORKOUTS.push(...days);
 };

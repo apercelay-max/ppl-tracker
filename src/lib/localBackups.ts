@@ -57,11 +57,12 @@ const countSessions = (raw: string): number => {
 };
 
 /** Range l'état actuel. Ne lève jamais : une copie ratée ne doit pas bloquer l'action qu'elle protège. */
-export const saveBackup = async (kind: BackupKind, reason: string): Promise<BackupMeta | null> => {
+export const saveBackup = async (kind: BackupKind, reason: string, content?: string): Promise<BackupMeta | null> => {
   // Lu AVANT tout `await` : l'appelant modifie l'état juste après avoir lancé
   // cette fonction, et la copie doit refléter ce qui précède.
-  let raw: string | null = null;
-  try { raw = localStorage.getItem(STORE_KEY); } catch { return null; }
+  // `content` : pour garder autre chose que l'état local (le cloud avant qu'on l'écrase).
+  let raw: string | null = content ?? null;
+  try { raw ??= localStorage.getItem(STORE_KEY); } catch { return null; }
   if (!raw) return null;
   try {
     const now = Date.now();

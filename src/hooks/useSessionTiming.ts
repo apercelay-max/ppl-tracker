@@ -41,6 +41,8 @@ export const useSessionTiming = (
     return () => clearInterval(id);
   }, []);
 
+  const elapsedSeconds = ((pausedAt ?? now) - session.startTime) / 1000;
+  let doneSets = 0;
   let plannedUpToNowSeconds = WARMUP_SECONDS;
   let totalPlannedSeconds = WARMUP_SECONDS;
   let hasDroppableExercises = false;
@@ -56,12 +58,16 @@ export const useSessionTiming = (
     const totalSets = Math.max(ex.sets, entries.length);
     const doneCount = entries.filter((e) => e.completed).length;
     const perSetSeconds = SECONDS_PER_SET + (customRestSeconds[ex.id] ?? ex.restSeconds);
+    doneSets += doneCount;
     plannedUpToNowSeconds += doneCount * perSetSeconds;
     totalPlannedSeconds += totalSets * perSetSeconds;
     if (isCuttable(ex, protectedGroupIds) && doneCount === 0) hasDroppableExercises = true;
   }
 
-  const elapsedSeconds = ((pausedAt ?? now) - session.startTime) / 1000;
+  // Aucune série faite : l'échauffement n'est compté qu'à mesure qu'il passe, sinon on
+  // annonçait « en avance de 6 min » dès la première seconde.
+  if (doneSets === 0) plannedUpToNowSeconds = Math.min(Math.max(0, elapsedSeconds), WARMUP_SECONDS);
+
   const remainingSeconds = Math.max(0, totalPlannedSeconds - plannedUpToNowSeconds);
 
   return {

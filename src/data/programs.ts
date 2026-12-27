@@ -6,8 +6,7 @@ import { APP_LIBRARY_PROGRAMS } from './appLibraryPrograms';
 
 // ─── Programmes sélectionnables (Réglages → Programme d'entraînement) ─────
 // "Strict V4.3" est le programme historique de l'appli (ex-V10, ex-V11),
-// toujours présent en premier — c'est le programme réellement suivi par
-// Antoine, mis à jour au fil des versions envoyées (V10 → V11 le 19/07/2026,
+// toujours présent en premier, mis à jour au fil des versions envoyées (V10 → V11 le 19/07/2026,
 // puis V11 → V2.2 « Phase 1 Sèche » le 19/08/2026, puis V2.2 → V2.5 le
 // 24/08/2026 — corrections de repos réel uniquement — puis V2.5 → V3.0 le
 // 30/08/2026 — jambes sorties de fin de séance, 4 séances → 6 — puis
@@ -102,15 +101,13 @@ export const FORCE_5X5_PROGRAM: Program = {
 };
 
 // Programme de consolidation du poignet : 5 séances/semaine (bas du corps,
-// vélo, gainage sans appui sur les mains) — importé du fichier Excel de
-// Léo en juillet 2026, pour continuer à s'entraîner pendant la guérison
-// sans solliciter le poignet.
+// vélo, gainage sans appui sur les mains).
 export const WRIST_CONSOLIDATION_PROGRAM: Program = {
   id: 'poignet-consolidation',
   name: 'Consolidation Poignet',
   focusLabel: 'Consolidation Poignet · Reprise en douceur',
   shortDescription: '5 séances/semaine (jambes, vélo, gainage) — aucun exercice ne sollicite le poignet.',
-  source: 'Programme de Léo, importé depuis son fichier Excel "Programme musculation poignet consolidation".',
+  source: 'Programme de reprise sans appui sur les mains : jambes, vélo et gainage.',
   workouts: WRIST_CONSOLIDATION_WORKOUTS,
   dayAccents: {
     'poignet-lundi': '#e8a020', 'poignet-mardi': '#2563eb', 'poignet-mercredi': '#16a34a',

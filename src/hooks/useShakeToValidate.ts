@@ -48,6 +48,9 @@ export const requestMotionPermission = async (): Promise<boolean> => {
   }
 };
 
+// Une demande par chargement suffit.
+let permissionAsked = false;
+
 interface ShakeOptions {
   enabled: boolean;
   onShake: () => void;
@@ -58,6 +61,15 @@ export const useShakeToValidate = ({ enabled, onShake }: ShakeOptions): void => 
   // capteur à chaque rendu de l'écran de séance (qui re-crée la fonction).
   const onShakeRef = useRef(onShake);
   useEffect(() => { onShakeRef.current = onShake; }, [onShake]);
+
+  // iOS oublie l'autorisation à chaque relance : sans la redemander au premier
+  // toucher, le réglage restait allumé et secouer ne faisait rien.
+  useEffect(() => {
+    if (!enabled || permissionAsked || !motionPermissionNeeded()) return;
+    const ask = () => { permissionAsked = true; void requestMotionPermission(); };
+    window.addEventListener('click', ask, { capture: true, once: true });
+    return () => window.removeEventListener('click', ask, { capture: true });
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled || !motionSensorSupported()) return;

@@ -67,6 +67,10 @@ export interface WorkoutSession {
   currentExerciseIndex: number;
     currentSetIndex: number;
     isComplete: boolean;
+    /** Dernière série validée : sert à ne pas compter le temps d'une séance oubliée. */
+    lastSetAt?: number;
+    /** Temps (ms) d'oubli à retirer de la durée (séance reprise bien plus tard). */
+    idleMs?: number;
     exerciseNameOverrides?: { [exerciseId: string]: string };
     disabledSupersetGroupIds?: string[];
     /** Salle où la séance est faite (voir Réglages → Mes salles). */
@@ -105,6 +109,8 @@ export interface TimerState {
   totalSeconds: number;          // Durée initiale (pour la progress bar)
   isPaused?: boolean;             // vrai quand le repos est mis en pause manuellement
   pausedRemainingSeconds?: number | null; // secondes figées pendant la pause
+  /** Repos mis en pause par la pause de séance : lui seul repart à la reprise. */
+  pausedBySession?: boolean;
 }
 
 // ─── Cardio (hors-programme PPL) ────────────────────────────────────────────

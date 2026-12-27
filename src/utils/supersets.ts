@@ -82,20 +82,28 @@ export const getNextStep = (
     return { exerciseIndex: null, setIndex: 0, rest: true };
   };
 
+  // Une série peut avoir été faite ou passée avant son tour (« Faire », « Passer
+  // l'exercice », série rouverte au crayon) : y renvoyer bloquait la séance, plus
+  // aucune série n'étant active. Sans isSetDone, tout est considéré à faire.
+  const open = (c: Exercise, s: number): boolean =>
+    s < setsOf(c) && !(isSetDone && ((c === ex && s === setIndex) || isSetDone(c, s)));
+
   if (isChained(ex, disabledGroupIds)) {
     const members = supersetMemberIndexes(exercises, ex.supersetGroupId as string);
     const pos = members.indexOf(exerciseIndex);
 
-    // 1) Même tour : l'exercice suivant du groupe qui a encore une série à cet index.
+    // 1) Même tour : l'exercice suivant du groupe qui a encore cette série à faire.
     for (let k = pos + 1; k < members.length; k++) {
-      if (setsOf(exercises[members[k]]) > setIndex) {
+      if (open(exercises[members[k]], setIndex)) {
         return { exerciseIndex: members[k], setIndex, rest: false };
       }
     }
-    // 2) Tour suivant : on prend le repos, puis on repart du premier membre concerné.
-    for (let k = 0; k < members.length; k++) {
-      if (setsOf(exercises[members[k]]) > setIndex + 1) {
-        return { exerciseIndex: members[k], setIndex: setIndex + 1, rest: true };
+    // 2) Repos, puis le premier tour où il reste quelque chose. Avec isSetDone on
+    // repart du tour 0, pour reprendre aussi les séries laissées derrière.
+    const rounds = Math.max(...members.map((m) => setsOf(exercises[m])));
+    for (let r = isSetDone ? 0 : setIndex + 1; r < rounds; r++) {
+      for (const m of members) {
+        if (open(exercises[m], r)) return { exerciseIndex: m, setIndex: r, rest: true };
       }
     }
     // 3) Groupe terminé → exercice qui suit le dernier membre du groupe.
@@ -103,7 +111,9 @@ export const getNextStep = (
   }
 
   // Exercice normal : série suivante, sinon exercice suivant.
-  if (setIndex + 1 < setsOf(ex)) return { exerciseIndex, setIndex: setIndex + 1, rest: true };
+  for (let s = setIndex + 1; s < setsOf(ex); s++) {
+    if (open(ex, s)) return { exerciseIndex, setIndex: s, rest: true };
+  }
   return after(exerciseIndex + 1);
 };
 

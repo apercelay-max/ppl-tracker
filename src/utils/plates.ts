@@ -152,12 +152,13 @@ export const roundToIncrement = (kg: number, incrementKg: number): number => {
 const fmt = (n: number): string =>
   (Math.round(n * 100) / 100).toString().replace('.', ',');
 
-/** « 20 + 10 + 2×2,5 » — lecture directe au moment de charger la barre. */
+/** « 20 + 10 + 2×2,5 kg » : l'unité est écrite, les disques restent en kg même si tu affiches en livres. */
 export const describePlates = (solution: PlateSolution): string => {
   if (solution.perSide.length === 0) return 'barre à vide';
-  return solution.perSide
+  const list = solution.perSide
     .map((p) => (p.count > 1 ? `${p.count}×${fmt(p.plate)}` : fmt(p.plate)))
     .join(' + ');
+  return `${list} kg`;
 };
 
 export const formatKg = fmt;

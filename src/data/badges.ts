@@ -100,7 +100,7 @@ export const BADGE_CATEGORIES: BadgeCategoryDef[] = [
     title: 'Tonnage soulevé',
     unitLabel: (n) => `${n.toLocaleString('fr-FR')} kg soulevés`,
     tiers: [
-      { threshold: 10000, label: 'Première tonne' },
+      { threshold: 10000, label: 'Dix tonnes' },
       { threshold: 50000, label: 'Force montante' },
       { threshold: 150000, label: 'Mur de fonte' },
       { threshold: 500000, label: 'Titan' },

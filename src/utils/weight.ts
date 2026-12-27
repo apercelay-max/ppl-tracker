@@ -2,7 +2,7 @@
 //
 // Tout est stocké en interne en kg (SetEntry.weight, tonnage, calculs de
 // utils/training.ts...) — ce fichier ne sert qu'à la conversion d'AFFICHAGE
-// et de SAISIE quand Léo choisit "lbs" dans Réglages (voir
+// et de SAISIE quand l'utilisateur choisit "lbs" dans Réglages (voir
 // workoutStore.weightUnit / setWeightUnit). Les valeurs non numériques
 // ("PDC", vide, etc.) sont toujours retournées inchangées.
 
@@ -28,17 +28,31 @@ if (n === null) return kgValue; // "PDC", vide, texte libre : inchangé
 return (Math.round(kgToLbs(n) * 10) / 10).toString();
 };
 
+// Un aller-retour kg → lbs → kg décale la charge de quelques centièmes (60 kg →
+// 132,3 lbs → 60,01 kg), d'où de faux records. Si le quart de kilo voisin
+// s'affiche pareil en lbs, c'est lui qu'on voulait.
+export const snapKg = (kg: number): number => {
+  const quarter = Math.round(kg * 4) / 4;
+  return Math.round(kgToLbs(quarter) * 10) === Math.round(kgToLbs(kg) * 10) ? quarter : kg;
+};
+
 // Saisie utilisateur dans l'unité affichée → valeur à stocker en kg.
 export const parseWeightInputToKg = (displayValue: string, unit: WeightUnit): string => {
-if (unit === 'kg') return displayValue;
 const n = parseFreeWeight(displayValue);
 if (n === null) return displayValue; // "PDC", vide, texte libre : inchangé
+if (unit === 'kg') return String(n); // sinon « 62. » était enregistré tel quel
 // Au centième de kg : arrondi au dixième, 135 lbs devenait 61,2 kg puis
 // s'affichait 134,9 lbs au tour suivant.
-return (Math.round(lbsToKg(n) * 100) / 100).toString();
+const kg = lbsToKg(n);
+const snapped = snapKg(kg);
+return (snapped !== kg ? snapped : Math.round(kg * 100) / 100).toString();
 };
 
 export const weightUnitLabel = (unit: WeightUnit): string => (unit === 'kg' ? 'kg' : 'lbs');
+
+/** « 1 243 kg », « 107,5 lbs » : une charge ou un total (en kg) écrit dans l'unité choisie. */
+export const formatWithUnit = (kg: number, unit: WeightUnit = 'kg'): string =>
+  `${(unit === 'kg' ? kg : kgToLbs(kg)).toLocaleString('fr-FR', { maximumFractionDigits: unit === 'kg' ? 2 : 1 })} ${weightUnitLabel(unit)}`;
 
 // ─── Saisie : nettoyage et validation ───────────────────────────────────────
 
@@ -67,6 +81,15 @@ export const isValidSetInput = (weightDisplay: string, reps: string, unit: Weigh
   const kg = unit === 'kg' ? n : lbsToKg(n);
   return kg <= MAX_WEIGHT_KG;
 };
+
+// ─── Cibles au temps ────────────────────────────────────────────────────────
+
+/** « 45 s », « 20 min », « Max sec » : des durées, à ne pas lire comme des répétitions. */
+export const isTimedTarget = (target: string): boolean =>
+  /\d\s*(s|sec|secondes?|min|minutes?)(?![a-zà-ÿ])|max s/i.test(target ?? '');
+
+/** Répétitions d'une série enregistrée ; NaN pour une durée (historiques importés « 45 s »). */
+export const repsCount = (reps: string): number => (isTimedTarget(reps) ? NaN : parseInt(reps, 10));
 
 /** Série réellement faite : validée ET pas simplement « passée » (reps = « — »). */
 export const isPerformedSet = (s: { completed: boolean; reps: string }): boolean =>

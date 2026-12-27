@@ -1,7 +1,7 @@
 import type { HistoryEntry } from '../data/types';
 
 // ─── Série de séances (la flamme en haut de l'accueil) ──────────────────
-// Règles choisies par Léopold (30 nov 2026), façon Duolingo mais pensées pour
+// Façon Duolingo mais pensées pour
 // la muscu, où les jours de repos font partie du programme :
 // - chaque séance terminée ajoute 1 à la série ;
 // - quelques jours d'affilée sans séance (2 par défaut, réglable dans Profil)
@@ -35,6 +35,11 @@ export const dayNumber = (ts: number): number => {
   const d = new Date(ts);
   return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
 };
+
+// Écart en jours du calendrier, pas en tranches de 24 h : une séance d'hier
+// soir reste « hier » le matin.
+export const calendarDaysSince = (ts: number, now = Date.now()): number =>
+  Math.max(0, dayNumber(now) - dayNumber(ts));
 
 // L'inverse : la date locale (à minuit) d'un numéro de jour, pour l'afficher.
 export const dayToDate = (day: number): Date => {
