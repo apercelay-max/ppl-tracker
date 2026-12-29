@@ -30,6 +30,7 @@ import { usesBarbell } from '../utils/gymAdapt';
 import { IconActivity, IconBell, IconClock, IconClose, IconDumbbell, IconFlame, IconLightbulb, IconMoon, IconPlate, IconScale, IconSettings, IconShare, IconSun, IconTarget, IconThumbsUp, IconTrendingUp, IconTrophy, IconUtensils, IconVibrate, IconWind } from '../components/Icons';
 import { useRestTimer } from '../hooks/useRestTimer';
 import { useShakeToValidate } from '../hooks/useShakeToValidate';
+import { useSheetBack } from '../components/ExerciseInfoSheet';
 import { computeTonnage, computeTrainingLoad, compareSessionToHistory, getWorkoutBodyIntensity, getMaxWeightEver, getMaxWeightByName, getMaxRepsEver, effectiveMinutes, getLastExerciseSets, getLastSetsByName, noteKeyFor } from '../utils/training';
 import { toSessionExercise } from '../utils/workoutGenerator';
 import type { CatalogExercise } from '../data/exercisesCatalog';
@@ -163,6 +164,9 @@ const s = useWorkoutStore.getState().session;
 return warmupMemo && s && !s.isComplete && warmupMemo.startTime === s.startTime ? warmupMemo : null;
 };
 
+/** Monté avec la feuille « Arrêter » : le « retour » du téléphone la ferme au lieu de quitter la séance. */
+const SheetBack: React.FC<{ onBack: () => void }> = ({ onBack }) => { useSheetBack(onBack); return null; };
+
 export const SessionScreen: React.FC<SessionScreenProps> = ({ dayId, onBack, onOpenSettings }) => {
 const workout = getWorkout(dayId);
 const session = useWorkoutStore((s) => s.session);
@@ -294,6 +298,7 @@ const [prepChoice, setPrepChoice] = useState<boolean | null>(null);
 // Feuille « Arrêter la séance ? » — déclarée ici (avant les return conditionnels)
 // pour respecter l'ordre des hooks.
 const [stopSheetOpen, setStopSheetOpen] = useState(false);
+const abandonAfterBack = useRef(false);
 useEffect(() => {
 if (!stopSheetOpen) return;
 const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setStopSheetOpen(false); };
@@ -1794,6 +1799,10 @@ Recommencer à zéro
 {stopSheetOpen && (
 <div style={stopOverlay} onClick={() => setStopSheetOpen(false)}>
 <div style={stopSheet} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Arrêter la séance">
+<SheetBack onBack={() => {
+setStopSheetOpen(false);
+if (abandonAfterBack.current) { abandonAfterBack.current = false; abandonSession(); onBack(); }
+}} />
 <p style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 800, marginBottom: 6 }}>{nothingLeft(session) ? 'Il ne reste rien à faire' : 'Arrêter la séance ?'}</p>
 <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 16 }}>
 {performedSetsCount > 0
@@ -1807,7 +1816,8 @@ Terminer et enregistrer
 </button>
 )}
 <button style={{ ...stopBtn, color: '#f55555' }}
-onClick={() => { setStopSheetOpen(false); abandonSession(); onBack(); }}>
+// La feuille retire d'abord son entrée d'historique : quitter en même temps reculerait de deux pages.
+onClick={() => { if (abandonAfterBack.current) return; abandonAfterBack.current = true; window.history.back(); }}>
 {performedSetsCount > 0 ? 'Abandonner sans enregistrer' : 'Abandonner la séance'}
 </button>
 <button style={{ ...stopBtn, color: 'var(--text-muted)' }} onClick={() => setStopSheetOpen(false)}>

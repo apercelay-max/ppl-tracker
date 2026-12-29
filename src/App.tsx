@@ -472,6 +472,11 @@ else if (quizOpen) setQuizOpen(false);
 else if (summaryOpen) setSummaryOpen(false);
 else if (view === 'settings') handleBackFromSettings();
 else if (view === 'auth') handleBackFromAccount();
+else if (view === 'intro' && screenRef.current?.querySelector('[role="dialog"]')) {
+  // Fiche d'exercice, « Adapter » ou choix de la salle : le retour ferme la fenêtre,
+  // pas tout l'aperçu. Elles se ferment toutes avec Échap, animation comprise.
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+}
 else if (view === 'activite') {
   // L'écran sait s'il faut fermer son résumé ou quitter (la sortie est alors gardée).
   if (!runActivityBack()) goBackTo('cardio');
