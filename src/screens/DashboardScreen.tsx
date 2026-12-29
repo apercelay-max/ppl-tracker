@@ -1,4 +1,4 @@
-import { formatWithUnit, isPerformedSet, kgToLbs, weightUnitLabel, type WeightUnit } from '../utils/weight';
+import { formatWithUnit, isWorkingSet, kgToLbs, weightUnitLabel, type WeightUnit } from '../utils/weight';
 import React, { useState } from 'react';
 import { IconArrowLeft, IconBarChart } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
@@ -466,7 +466,7 @@ const SessionRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const { accent, typeLabel } = getDayMeta(entry.dayId, [...customPrograms, ...archivedPrograms]);
   const durationMin = Math.round(entry.durationMs / 60000);
-  const setsCompleted = Object.values(entry.exerciseProgress).flat().filter(isPerformedSet).length;
+  const setsCompleted = Object.values(entry.exerciseProgress).flat().filter(isWorkingSet).length;
 
   return (
     <div style={sessionRow}>
@@ -483,7 +483,7 @@ const SessionRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
           <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{formatDate(entry.date)}</span>
         </div>
         <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
-          {setsCompleted} séries · {durationMin} min
+          {setsCompleted} série{setsCompleted > 1 ? 's' : ''} · {durationMin} min
           {entry.tonnage ? ` · ${formatWithUnit(entry.tonnage, weightUnit)}` : ''}
         </p>
         {entry.note && (

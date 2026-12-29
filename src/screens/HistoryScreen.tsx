@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
 import { getDayMeta } from '../data/programs';
@@ -7,8 +7,9 @@ import { lookupExercise } from '../utils/muscleMap';
 import { computeTonnage } from '../utils/training';
 import { isPerformedSet } from '../utils/weight';
 import { formatWithUnit } from '../utils/weight';
-import { formatLoad, emptyLoadLabel, loadKind } from '../components/SetRow';
-import type { Exercise, HistoryEntry, SetEntry } from '../data/types';
+import { SetList, exerciseInEntry } from '../components/ExerciseHistoryView';
+import { HistoryEditSheet } from '../components/HistoryEditSheet';
+import type { HistoryEntry } from '../data/types';
 import { EmptyState } from '../components/EmptyState';
 import { IconArrowLeft, IconCalendar, IconClose, IconDumbbell, IconSearch, IconZap } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
@@ -24,6 +25,17 @@ const formatDate = (ts: number): string => {
   if (diffDays === 1) return 'Hier';
   if (diffDays < 7) return `Il y a ${diffDays} j`;
   return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+};
+
+// « 12 décembre », avec l'année si ce n'est pas la nôtre.
+const formatDayMonth = (ts: number): string => new Date(ts).toLocaleDateString('fr-FR', {
+  day: 'numeric', month: 'long', ...(new Date(ts).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+});
+// Midi ou minuit pile, à la milliseconde près : une séance importée sans heure, on n'en invente pas.
+const formatTime = (ts: number): string | null => {
+  const sinceMidnight = ts - startOfDay(ts);
+  return sinceMidnight === 0 || sinceMidnight === 12 * 3600000 ? null
+    : new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 };
 
 const WEEKDAY_LABELS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -58,7 +70,7 @@ const dayTypesOf = (dayId: string, programs: Program[]): DayTypeFilter[] => {
 // Calendrier mensuel des séances — vivait avant dans le Dashboard, déplacé
 // ici pour que tout ce qui touche à "quand j'ai fait quoi" soit regroupé
 // dans Historique plutôt qu'éparpillé entre deux écrans.
-const MonthCalendar: React.FC<{ history: HistoryEntry[]; programs: Program[]; onPickDay: (entryId: string) => void }> = ({ history, programs, onPickDay }) => {
+const MonthCalendar: React.FC<{ history: HistoryEntry[]; programs: Program[]; selectedDay: number | null; onPickDay: (sessions: HistoryEntry[]) => void }> = ({ history, programs, selectedDay, onPickDay }) => {
   const [monthOffset, setMonthOffset] = useState(0); // 0 = mois en cours, négatif = mois précédents
   const now = new Date();
   const viewDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
@@ -103,6 +115,7 @@ const MonthCalendar: React.FC<{ history: HistoryEntry[]; programs: Program[]; on
           const sessions = sessionsByDay[day];
           const isToday = monthOffset === 0 && day === now.getDate();
           const accent = sessions ? getDayMeta(sessions[0].dayId, programs).accent : undefined;
+          const selected = selectedDay === new Date(year, month, day).getTime();
           // Rang dans la vague : les jours s'allument en diagonale (colonne + ligne).
           const slot = startOffset + day - 1;
           const props = {
@@ -110,18 +123,27 @@ const MonthCalendar: React.FC<{ history: HistoryEntry[]; programs: Program[]; on
             style: {
               ['--w' as string]: (slot % 7) + Math.floor(slot / 7),
               aspectRatio: '1', borderRadius: 8, padding: 0, minWidth: 0,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              display: 'flex', flexDirection: 'column', gap: 2, alignItems: 'center', justifyContent: 'center',
               background: accent ? `${accent}25` : 'var(--bg-elevated)',
               border: isToday ? '1px solid var(--brand-1)' : '1px solid transparent',
+              ...(selected ? { outline: '2px solid var(--text-primary)', outlineOffset: -1 } : {}),
             } as React.CSSProperties,
-            children: <span style={{ fontSize: 11, fontWeight: accent ? 800 : 500, color: accent ?? 'var(--text-secondary)' }}>{day}</span>,
+            children: <>
+              <span style={{ fontSize: 11, lineHeight: '13px', fontWeight: accent ? 800 : 500, color: accent ?? 'var(--text-secondary)' }}>{day}</span>
+              {/* Un point par séance : deux séances le même jour se voient sans toucher. */}
+              {sessions && <span aria-hidden="true" style={{ display: 'flex', gap: 2 }}>
+                {[...sessions].reverse().slice(0, 4).map((e) => (
+                  <i key={e.id} style={{ width: 4, height: 4, borderRadius: 2, background: getDayMeta(e.dayId, programs).accent }} />
+                ))}
+              </span>}
+            </>,
           };
           if (!sessions) return <div key={day} {...props} />;
           const names = sessions.map((e) => getWorkout(e.dayId)?.name ?? e.dayId).join(', ');
-          // Deux séances le même jour : on ouvre la première de la journée.
           return (
-            <button key={day} type="button" {...props} aria-label={`${day} ${monthLabel} : ${names}`}
-              onClick={() => onPickDay(sessions[sessions.length - 1].id)} />
+            <button key={day} type="button" {...props} aria-label={`${day} ${monthLabel}, ${sessions.length} séance${sessions.length > 1 ? 's' : ''} : ${names}`}
+              aria-pressed={sessions.length > 1 ? selected : undefined}
+              onClick={() => onPickDay(sessions)} />
           );
         })}
       </div>
@@ -149,6 +171,11 @@ const screenClass = useScreenClass();
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [dayFilter, setDayFilter] = useState<DayTypeFilter>('all');
+  // Jour choisi dans le calendrier (minuit), seulement s'il compte plusieurs séances.
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const editEntry = editId ? history.find((e) => e.id === editId) : undefined;
+  const dayChipRef = useRef<HTMLButtonElement>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [scrollToId, setScrollToId] = useState<string | null>(null);
   const changeQuery = (value: string) => { setQuery(value); setVisibleCount(PAGE_SIZE); };
@@ -162,10 +189,11 @@ const screenClass = useScreenClass();
   // Recherche par exercice (nom résolu via le programme du jour, avec repli
   // sur l'id brut pour les programmes importés/custom absents de la liste
   // statique) + filtre rapide par type de séance (voir dayTypesOf).
-  const isFiltering = query.trim() !== '' || dayFilter !== 'all';
+  const isFiltering = query.trim() !== '' || dayFilter !== 'all' || selectedDay !== null;
   const filteredHistory = useMemo(() => {
     const q = normalize(query.trim());
     return history.filter((entry) => {
+      if (selectedDay !== null && startOfDay(entry.date) !== selectedDay) return false;
       if (dayFilter !== 'all' && !dayInfo.get(entry.dayId)?.types.includes(dayFilter)) return false;
       if (!q) return true;
       const workout = getWorkout(entry.dayId);
@@ -175,12 +203,21 @@ const screenClass = useScreenClass();
         return normalize(exName).includes(q);
       });
     });
-  }, [history, query, dayFilter, dayInfo]);
+  }, [history, query, dayFilter, dayInfo, selectedDay]);
 
-  // Depuis le calendrier : on lève recherche et filtre, puis on va jusqu'à la séance.
-  const pickDay = (entryId: string) => {
+  // Depuis le calendrier : on lève recherche et filtre, puis on va jusqu'à la séance,
+  // ou on ne montre que ce jour s'il en compte plusieurs (un 2e appui l'annule).
+  const pickDay = (sessions: HistoryEntry[]) => {
     changeQuery('');
     setDayFilter('all');
+    if (sessions.length > 1) {
+      const day = startOfDay(sessions[0].date);
+      setOpenId(null);
+      setSelectedDay(day === selectedDay ? null : day);
+      return;
+    }
+    setSelectedDay(null);
+    const entryId = sessions[0].id;
     setVisibleCount(Math.max(PAGE_SIZE, history.findIndex((e) => e.id === entryId) + 1));
     setOpenId(entryId);
     setScrollToId(entryId);
@@ -190,6 +227,15 @@ const screenClass = useScreenClass();
     document.querySelector(`[data-hist="${CSS.escape(scrollToId)}"]`)?.scrollIntoView({ block: 'start' });
     setScrollToId(null);
   }, [scrollToId]);
+
+  // Sur téléphone la liste est sous le calendrier : sans ça, le filtre ne se verrait pas.
+  useEffect(() => {
+    if (selectedDay !== null) dayChipRef.current?.scrollIntoView({ block: 'start' });
+  }, [selectedDay]);
+  // Dernière séance du jour supprimée (ou fusion d'un autre appareil) : le filtre n'a plus d'objet.
+  useEffect(() => {
+    if (selectedDay !== null && !history.some((e) => startOfDay(e.date) === selectedDay)) setSelectedDay(null);
+  }, [history, selectedDay]);
 
   // Seuls les types de séance réellement présents : pas de « Pull / Push / Legs » en Full Body.
   const presentTypes = new Set([...dayInfo.values()].flatMap((d) => d.types));
@@ -210,7 +256,7 @@ const screenClass = useScreenClass();
 
         <div className={history.length > 0 ? 'history-layout' : undefined}>
         <div className="history-cal">
-          <MonthCalendar history={history} programs={programs} onPickDay={pickDay} />
+          <MonthCalendar history={history} programs={programs} selectedDay={selectedDay} onPickDay={pickDay} />
         </div>
         <div style={{ minWidth: 0 }}>
 
@@ -248,6 +294,13 @@ const screenClass = useScreenClass();
           </>
         )}
 
+        {selectedDay !== null && (
+          <button ref={dayChipRef} type="button" onClick={() => setSelectedDay(null)} style={dayChip}
+            aria-label={`Retirer le filtre du ${formatDayMonth(selectedDay)}`}>
+            {formatDayMonth(selectedDay)} <IconClose size={13} />
+          </button>
+        )}
+
         {history.length === 0 ? (
           <div style={card}>
             <EmptyState
@@ -276,6 +329,7 @@ const screenClass = useScreenClass();
               const accent = dayMeta.accent !== '#7a7a90' ? dayMeta.accent : 'var(--brand-1)';
               const tonnage = entry.tonnage ?? computeTonnage(entry.exerciseProgress);
               const minutes = Math.round(entry.durationMs / 60000);
+              const time = formatTime(entry.date);
               return (
                 <div key={entry.id} data-hist={entry.id} style={{ ...row, borderLeft: `3px solid ${accent}`, scrollMarginTop: 12 }}>
                   {/* Seul l'en-tête déplie : « Supprimer » ne doit pas être un bouton dans un bouton. */}
@@ -303,36 +357,25 @@ const screenClass = useScreenClass();
                   </div>
                   {isOpen && (
                     <div style={{ margin: '0 14px', borderTop: '1px solid var(--border-subtle)', padding: '10px 0 14px' }}>
+                      {time && <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>{new Date(entry.date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}, {time}</p>}
                       {Object.entries(entry.exerciseProgress).map(([exId, sets]) => {
                         const done = sets.filter(isPerformedSet);
                         if (done.length === 0) return null;
-                        const name = entry.exerciseNameOverrides?.[exId] ?? workout?.exercises.find((e) => e.id === exId)?.name ?? lookupExercise(exId)?.name ?? exId;
-                        // Remplacement : le matériel se lit sur le nom fait, pas sur la charge prévue pour l'autre exercice.
-                        const planned = workout?.exercises.find((e) => e.id === exId);
-                        const load = loadKind({
-                          id: exId, name,
-                          muscleGroup: planned?.muscleGroup ?? lookupExercise(exId)?.muscleGroup ?? '',
-                          targetReps: planned?.targetReps ?? '',
-                          defaultWeight: entry.exerciseNameOverrides?.[exId] ? '' : planned?.defaultWeight ?? '',
-                        } as Exercise);
-                        // Une charge vide se dit en clair ; au cardio il n'y a rien à dire.
-                        const setLabel = (s: SetEntry) => {
-                          const w = formatLoad(s.weight, weightUnit) || emptyLoadLabel(load);
-                          return w ? `${w} × ${s.reps}` : s.reps;
-                        };
+                        const { name, load, timeUnit } = exerciseInEntry(entry, exId);
                         return (
                           <div key={exId} style={{ marginBottom: 8 }}>
                             <p style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700 }}>{name}</p>
-                            <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
-                              {done.map(setLabel).join('  ·  ')}
-                            </p>
+                            <SetList sets={done} load={load} timeUnit={timeUnit} />
                           </div>
                         );
                       })}
-                      <button
-                        onClick={() => { if (window.confirm('Supprimer cette séance de l\'historique ? Cette action est définitive.')) { deleteHistoryEntry(entry.id); setOpenId(null); } }}
-                        style={{ marginTop: 4, minHeight: 40, padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border-strong)', background: 'transparent', color: '#e03030', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}
-                      >Supprimer cette séance</button>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                        <button type="button" onClick={() => setEditId(entry.id)} style={{ ...actionBtn, color: 'var(--text-primary)' }}>Modifier</button>
+                        <button
+                          onClick={() => { if (window.confirm('Supprimer cette séance de l\'historique ? Cette action est définitive.')) { deleteHistoryEntry(entry.id); setOpenId(null); } }}
+                          style={{ ...actionBtn, color: '#e03030' }}
+                        >Supprimer cette séance</button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -349,6 +392,7 @@ const screenClass = useScreenClass();
         </div>
 
       </div>
+      {editEntry && <HistoryEditSheet key={editEntry.id} entry={editEntry} onClose={() => setEditId(null)} />}
     </div>
   );
 };
@@ -398,6 +442,14 @@ const searchClear: React.CSSProperties = {
 const filterChip: React.CSSProperties = {
   flex: 1, minHeight: 40, padding: '8px 0', borderRadius: 10, border: '1px solid var(--border-strong)',
   fontSize: 12.5, fontWeight: 700, cursor: 'pointer', textAlign: 'center',
+};
+const dayChip: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 40, padding: '8px 14px', marginBottom: 14, scrollMarginTop: 12,
+  borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: 'pointer',
+  background: 'var(--bg-elevated)', border: '1px solid var(--brand-1)', color: 'var(--text-primary)',
+};
+const actionBtn: React.CSSProperties = {
+  minHeight: 40, padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border-strong)', background: 'transparent', fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
 };
 const calNavBtn: React.CSSProperties = {
   width: 40, height: 40, borderRadius: 10, background: 'var(--bg-elevated)',

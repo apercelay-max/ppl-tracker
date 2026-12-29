@@ -5,8 +5,8 @@ import { GlassIcon } from '../components/GlassIcon';
 import { currentWeekStreak, useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
 import { lookupExercise } from '../utils/muscleMap';
-import { formatWithUnit, isPerformedSet, kgToLbs, weightUnitLabel } from '../utils/weight';
-import { getAllExercises, getMaxWeightEver, computeTonnage, bucketByWeek, countPersonalRecords, wasSubstituted } from '../utils/training';
+import { formatWithUnit, isWorkingSet, kgToLbs, weightUnitLabel } from '../utils/weight';
+import { getAllExercises, getMaxWeightEver, computeTonnage, bucketByWeek, countPersonalRecords, nameKey } from '../utils/training';
 import { BADGE_CATEGORIES, computeBadgeProgress } from '../data/badges';
 import { MESOCYCLE_WEEKS } from '../data/workouts';
 import { useScreenClass } from '../hooks/useScreenClass';
@@ -66,14 +66,15 @@ const screenClass = useScreenClass();
   const [thisWeek] = bucketByWeek(history, 1);
   const currentWeekReached = thisWeek.sessionCount >= weeklySessionGoal;
 
-  // Variété : un exercice passé ou laissé vide n'a pas été « pratiqué ». Compté
-  // par nom, comme partout : le même mouvement a un id par séance.
+  // Variété : un exercice passé, laissé vide ou seulement échauffé n'a pas été
+  // « pratiqué ». Compté par nom, comme partout : le même mouvement a un id par
+  // séance, et un remplaçant compte pour ce qu'il est.
   const practised = new Set<string>();
   for (const entry of history) {
     for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
-      if (wasSubstituted(entry, id) || !sets.some(isPerformedSet)) continue;
-      const name = getWorkout(entry.dayId)?.exercises.find((e) => e.id === id)?.name ?? lookupExercise(id)?.name ?? id;
-      practised.add(name.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim());
+      if (!sets.some(isWorkingSet)) continue;
+      const name = entry.exerciseNameOverrides?.[id] || (getWorkout(entry.dayId)?.exercises.find((e) => e.id === id)?.name ?? lookupExercise(id)?.name ?? id);
+      practised.add(nameKey(name));
     }
   }
 

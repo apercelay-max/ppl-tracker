@@ -2,14 +2,12 @@ import React, { useState } from 'react';
 import { IconArrowLeft, IconClose, IconDumbbell, IconSearch } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
 import { useActiveGym, useWorkoutStore } from '../store/workoutStore';
-import { getAllExercises, ALL_MUSCLE_GROUPS, getExerciseWeightHistory, getMaxWeightEver, getExerciseE1RMHistory, getMaxE1RMEver, loadForRpe, percentOf1RM, rpeToRir, wasSubstituted } from '../utils/training';
-import { formatWithUnit, isPerformedSet, isTimedTarget, kgToLbs, weightUnitLabel } from '../utils/weight';
-import { isTimedExercise, lookupExercise } from '../utils/muscleMap';
-import { getWorkout } from '../data/workouts';
-import type { HistoryEntry } from '../data/types';
+import { getAllExercises, ALL_MUSCLE_GROUPS, getExerciseWeightHistory, getMaxWeightEver, getExerciseE1RMHistory, getMaxE1RMEver, getBodyweightProgress, loadForRpe, percentOf1RM, rpeToRir } from '../utils/training';
+import { formatWithUnit, kgToLbs, weightUnitLabel } from '../utils/weight';
 import { solvePlates, describePlates, roundToAchievable, roundToIncrement } from '../utils/plates';
 import { usesBarbell } from '../utils/gymAdapt';
 import { MiniLineChart } from '../components/MiniLineChart';
+import { ExerciseHistoryView } from '../components/ExerciseHistoryView';
 import { useScreenClass } from '../hooks/useScreenClass';
 
 interface ExercicesScreenProps { onBack: () => void; }
@@ -25,40 +23,6 @@ const formatLastDate = (ts: number): string => {
   if (diffDays === 1) return 'hier';
   if (diffDays < 7) return `il y a ${diffDays} j`;
   return new Date(ts).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-};
-
-// Sans charge, la progression se lit en répétitions (ou en secondes pour le gainage).
-// Sert aussi à dater la dernière fois, avec ou sans charge.
-const getBodyweightProgress = (history: HistoryEntry[], ex: { id: string; name: string }) => {
-  const points: { date: number; value: number }[] = [];
-  const units = new Set<'reps' | 's'>();
-  let lastDate: number | null = null;
-  for (const entry of history) {
-    let best = 0;
-    for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
-      if (wasSubstituted(entry, id)) continue;
-      const name = id === ex.id ? ex.name : getWorkout(entry.dayId)?.exercises.find((e) => e.id === id)?.name ?? lookupExercise(id)?.name;
-      if (name !== ex.name) continue;
-      for (const s of sets) {
-        if (!isPerformedSet(s)) continue;
-        lastDate = Math.max(lastDate ?? 0, entry.date);
-        const timed = isTimedExercise(id) || isTimedTarget(s.reps);
-        const n = parseInt(s.reps, 10) * (/min/i.test(s.reps) ? 60 : 1);
-        if (!(n > 0)) continue;
-        units.add(timed ? 's' : 'reps');
-        best = Math.max(best, n);
-      }
-    }
-    if (best > 0) points.push({ date: entry.date, value: best });
-  }
-  // Secondes et répétitions mélangées : ni courbe ni record comparables.
-  const unit = units.size === 1 ? [...units][0] : null;
-  return {
-    lastDate,
-    unit,
-    points: unit ? points.reverse() : [], // plus ancien → plus récent
-    best: unit ? Math.max(...points.map((p) => p.value)) : 0,
-  };
 };
 
 // Traduit un effort visé (RPE, ou répétitions gardées en réserve) en charge à
@@ -279,6 +243,9 @@ const screenClass = useScreenClass();
                                 : 'Pas encore assez de séances chiffrées sur cet exercice pour voir une courbe.'}
                             />
                             {maxE1rm > 0 && <RpeLoadPanel e1rm={maxE1rm} exercise={ex} />}
+                            {body.lastDate !== null && (
+                              <div style={{ marginTop: 12 }}><ExerciseHistoryView exercise={ex} /></div>
+                            )}
                           </div>
                         )}
                       </div>
