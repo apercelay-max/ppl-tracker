@@ -13,6 +13,7 @@ import { SplashScreen } from './components/SplashScreen';
 import { DailySummarySheet } from './components/DailySummarySheet';
 import { useDailyBrief } from './hooks/useDailyBrief';
 import { SyncConflictModal } from './components/SyncConflictModal';
+import { runActivityBack } from './utils/activityDraft';
 import { maybeAutoBackup } from './lib/localBackups';
 import { OnboardingQuiz } from './components/OnboardingQuiz';
 import { OnboardingIntro } from './components/OnboardingIntro';
@@ -472,7 +473,8 @@ else if (summaryOpen) setSummaryOpen(false);
 else if (view === 'settings') handleBackFromSettings();
 else if (view === 'auth') handleBackFromAccount();
 else if (view === 'activite') {
-if (window.confirm('Quitter cette activité ? Une sortie non enregistrée sera perdue.')) goBackTo('cardio');
+  // L'écran sait s'il faut fermer son résumé ou quitter (la sortie est alors gardée).
+  if (!runActivityBack()) goBackTo('cardio');
 }
 else handleBack();
 });

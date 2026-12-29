@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { DataIcon } from '../components/DataIcon';
 import { IconActivity, IconArrowLeft, IconBike, IconClose } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
@@ -6,6 +6,7 @@ import { useWorkoutStore, CARDIO_TYPE_LABELS } from '../store/workoutStore';
 import type { CardioActivityType, CardioStats } from '../data/types';
 import { useScreenClass } from '../hooks/useScreenClass';
 import { removeRow } from '../utils/removeRow';
+import { clearDraft, draftToEntry, loadDraft, requestResume } from '../utils/activityDraft';
 
 interface CardioScreenProps { onBack: () => void; onStartActivity?: (mode: CardioActivityType) => void; }
 
@@ -39,6 +40,38 @@ const screenClass = useScreenClass();
   const [duration, setDuration] = useState(30);
   const [rpe, setRpe] = useState<number | null>(null);
 
+  // Sortie coupée par un rechargement ou quittée en route : on ne la perd pas.
+  const [draft, setDraft] = useState(loadDraft);
+  // Activité demandée alors qu'une sortie attend : elle s'ouvre une fois le choix fait.
+  const [nextMode, setNextMode] = useState<CardioActivityType | null>(null);
+  const draftRef = useRef<HTMLDivElement>(null);
+  const draftEntry = draft && draftToEntry(draft);
+
+  const launch = (mode: CardioActivityType) => {
+    if (!draft) { onStartActivity?.(mode); return; }
+    setNextMode(mode);
+    draftRef.current?.scrollIntoView({ block: 'center' });
+    draftRef.current?.focus({ preventScroll: true });
+  };
+  const closeDraft = () => {
+    clearDraft();
+    setDraft(null);
+    if (nextMode) onStartActivity?.(nextMode);
+  };
+  const resumeDraft = () => {
+    if (!draft) return;
+    requestResume();
+    onStartActivity?.(draft.mode);
+  };
+  const saveInterrupted = () => {
+    if (!draft || !draftEntry) return;
+    addCardioEntry(draft.mode, draftEntry.durationMin, undefined, draftEntry.stats, draftEntry.kcal, draft.startedAt);
+    closeDraft();
+  };
+  const discardDraft = () => {
+    if (window.confirm('Supprimer cette sortie interrompue ? Cette action est définitive.')) closeDraft();
+  };
+
   const handleAdd = () => {
     addCardioEntry(type, duration, rpe ?? undefined);
     setFormOpen(false);
@@ -64,6 +97,25 @@ const screenClass = useScreenClass();
           </div>
         </div>
 
+        {draft && draftEntry && (
+          <div ref={draftRef} tabIndex={-1} role="group" aria-label="Sortie interrompue" className="glass-card" style={draftCard}>
+            <p style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 800 }}>Sortie interrompue</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: 12.5, marginTop: 4, lineHeight: '18px' }}>
+              {CARDIO_TYPE_LABELS[draft.mode].label} · {formatCardioDate(draft.startedAt)} à {new Date(draft.startedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+              {' · '}{draftEntry.durationMin} min
+              {draftEntry.stats.distanceKm ? ` · ${draftEntry.stats.distanceKm.toFixed(2).replace('.', ',')} km` : ''}
+            </p>
+            <p role="status" style={{ color: 'var(--text-secondary)', fontSize: 12.5, fontWeight: 600, lineHeight: '18px', marginTop: nextMode ? 8 : 0 }}>
+              {nextMode && `Choisis d'abord quoi faire de cette sortie. Si tu l'enregistres ou la supprimes, l'activité « ${CARDIO_TYPE_LABELS[nextMode].label} » s'ouvre ensuite.`}
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+              {onStartActivity && <button onClick={resumeDraft} style={{ ...validateBtn, ...draftBtn, flexBasis: '100%' }}>Reprendre</button>}
+              <button onClick={saveInterrupted} style={{ ...cancelBtn, ...draftBtn, color: 'var(--text-secondary)' }}>Enregistrer</button>
+              <button onClick={discardDraft} style={{ ...cancelBtn, ...draftBtn, color: '#e0453a' }}>Supprimer</button>
+            </div>
+          </div>
+        )}
+
         {/* Mode vélo — séance en direct, avec les mesures du vélo si un
             capteur Bluetooth est disponible. */}
         {/* Séances en direct : chrono + mesures. Le vélo lit le Bluetooth,
@@ -71,7 +123,7 @@ const screenClass = useScreenClass();
         {onStartActivity && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
             {LIVE_MODES.map((m) => (
-              <button key={m.mode} onClick={() => onStartActivity(m.mode)} className="glass-card" style={liveCta}>
+              <button key={m.mode} onClick={() => launch(m.mode)} className="glass-card" style={liveCta}>
                 <GlassIcon size={40} accent><DataIcon name={CARDIO_TYPE_LABELS[m.mode].icon} size={20} /></GlassIcon>
                 <span style={{ flex: 1, textAlign: 'left' }}>
                   <span style={{ display: 'block', color: 'var(--text-primary)', fontSize: 15, fontWeight: 800 }}>{m.label}</span>
@@ -264,6 +316,9 @@ const deleteBtn: React.CSSProperties = {
   background: 'var(--bg-elevated)', color: 'var(--text-dim)', fontSize: 12, cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
 };
+
+const draftCard: React.CSSProperties = { borderRadius: 26, padding: 18, marginBottom: 16, outline: 'none' };
+const draftBtn: React.CSSProperties = { minHeight: 44, borderRadius: 999, fontSize: 14 };
 
 const liveCta: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 14, width: '100%', cursor: 'pointer',

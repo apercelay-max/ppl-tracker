@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import { useBikeSensor } from '../hooks/useBikeSensor';
 import { useHeartRate } from '../hooks/useHeartRate';
@@ -7,6 +7,12 @@ import type { CardioActivityType, CardioStats } from '../data/types';
 import { IconArrowLeft, IconBike, IconCheck, IconWalk, IconRun } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
 import { useScreenClass } from '../hooks/useScreenClass';
+import { useDialog } from '../hooks/useDialog';
+import { useSheetExit } from '../hooks/useSheetExit';
+import {
+  EMPTY_ACC, avg, clearDraft, credibleKcal, draftToEntry, saveDraft, setActivityBack, takeResume,
+  type Acc, type ActivityDraft,
+} from '../utils/activityDraft';
 
 /**
  * Écran d'activité cardio en direct. Même squelette pour les trois modes
@@ -42,11 +48,7 @@ const fmtChrono = (ms: number): string => {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 };
 
-/** Accumulateur de moyennes : une somme et un compteur, rien de plus. */
-interface Acc { sum: number; n: number; max: number }
 const push = (a: Acc, v: number): Acc => ({ sum: a.sum + v, n: a.n + 1, max: Math.max(a.max, v) });
-const avg = (a: Acc): number | undefined => (a.n ? Math.round(a.sum / a.n) : undefined);
-const EMPTY_ACC: Acc = { sum: 0, n: 0, max: 0 };
 const peak = (a: Acc, v: number | null | undefined): Acc => (v != null && v > a.max ? { ...a, max: v } : a);
 
 /** Le vélo envoie des totaux depuis SON démarrage : on n'additionne que ce qui
@@ -59,8 +61,8 @@ const count = (c: Counter, v: number, running: boolean): Counter => ({
   total: c.total + (running && c.last != null && v > c.last ? v - c.last : 0),
   seen: c.seen || running,
 });
-/** Au-delà, la valeur du vélo n'est pas crédible : on revient à l'estimation. */
-const MAX_KCAL_PER_MIN = 30;
+/** Rythme d'enregistrement du brouillon : au pire, on perd 5 secondes de sortie. */
+const DRAFT_EVERY_MS = 5000;
 
 /** Garde l'écran allumé pendant la sortie : verrouillé, le téléphone suspend la
  *  page et le GPS s'arrête. Verrou propre à cet écran, pour ne jamais relâcher
@@ -106,7 +108,13 @@ const screenClass = useScreenClass();
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [pausedAt, setPausedAt] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [saved, setSaved] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  // Durée retrouvée d'une sortie interrompue : sert à l'annoncer à l'écran.
+  const [resumedMs, setResumedMs] = useState<number | null>(null);
+  // Vraie heure de départ : `startedAt`, lui, avance à chaque pause.
+  const departedAt = useRef(0);
+  // Enregistrée ou supprimée : le brouillon ne doit plus être réécrit.
+  const closed = useRef(false);
 
   // Moyennes cumulées pendant la séance. Dans une ref plutôt qu'un state :
   // elles changent à chaque trame BLE (plusieurs fois par seconde) et n'ont
@@ -172,19 +180,80 @@ const screenClass = useScreenClass();
     return () => clearInterval(id);
   }, [running]);
 
-  const durationMin = Math.max(1, Math.round(elapsed / 60000));
-  const measuredKcal = bikeKcal.current.total > 0
-    && bikeKcal.current.total <= MAX_KCAL_PER_MIN * Math.max(1, elapsed / 60000)
-    ? bikeKcal.current.total : undefined;
+  const measuredKcal = credibleKcal(bikeKcal.current.total, elapsed);
   const estCalories = measuredKcal ?? Math.round((kcalPerHour / 60) * (elapsed / 60000));
   const distanceKm = usesGps
     ? (gps.reading.distanceKm || null)
     : (startedAt !== null && bikeDistance.current.seen ? Math.round(bikeDistance.current.total * 100) / 100 : null);
 
+  // ── Brouillon : la sortie telle qu'elle est maintenant, sans aucune position ──
+  const snapshot = (): ActivityDraft | null => {
+    if (startedAt === null) return null;
+    const now = Date.now();
+    return {
+      mode,
+      startedAt: departedAt.current,
+      savedAt: now,
+      elapsedMs: Math.max(0, (pausedAt ?? now) - startedAt),
+      distanceKm,
+      bikeKcal: bikeKcal.current.total,
+      ...acc.current,
+      ...(!usesGps && deviceName.current ? { deviceName: deviceName.current } : {}),
+    };
+  };
+  // Gardé à part : le nom disparaît si le vélo se déconnecte ou après un rechargement.
+  const deviceName = useRef<string | null>(null);
+  if (bike.deviceName) deviceName.current = bike.deviceName;
+
+  const saveNow = useRef(() => {});
+  saveNow.current = () => {
+    const d = closed.current ? null : snapshot();
+    if (d) saveDraft(d);
+  };
+  const started = startedAt !== null;
+  useEffect(() => {
+    if (!started) return;
+    const save = () => saveNow.current();
+    const onHide = () => { if (document.hidden) save(); };
+    save();
+    // En pause rien ne bouge : l'enregistrement fait en entrant en pause suffit.
+    const id = running ? setInterval(save, DRAFT_EVERY_MS) : undefined;
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', save);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', save);
+      save(); // écran quitté autrement que par « Terminer »
+    };
+  }, [started, running]);
+
+  // Reprise d'une sortie interrompue : en pause, là où elle en était. Le temps
+  // d'absence n'est donc jamais compté sans le dire.
+  useLayoutEffect(() => {
+    const d = takeResume();
+    if (!d || d.mode !== mode) return;
+    const now = Date.now();
+    departedAt.current = d.startedAt;
+    acc.current = { power: d.power, cadence: d.cadence, speed: d.speed, hr: d.hr };
+    deviceName.current = d.deviceName ?? null;
+    if (usesGps) gps.reset(d.distanceKm ?? 0);
+    else {
+      bikeDistance.current = { last: null, total: d.distanceKm ?? 0, seen: d.distanceKm !== null };
+      bikeKcal.current = { last: null, total: d.bikeKcal, seen: d.bikeKcal > 0 };
+    }
+    setStartedAt(now - d.elapsedMs);
+    setPausedAt(now);
+    setElapsed(d.elapsedMs);
+    setResumedMs(d.elapsedMs);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const start = () => {
-    setStartedAt(Date.now());
+    departedAt.current = Date.now();
+    closed.current = false;
+    setStartedAt(departedAt.current);
     setPausedAt(null);
-    setSaved(false);
     acc.current = { power: EMPTY_ACC, cadence: EMPTY_ACC, speed: EMPTY_ACC, hr: EMPTY_ACC };
     // On garde `last` : ce qui a été pédalé avant « Commencer » ne compte pas.
     bikeDistance.current = { ...bikeDistance.current, total: 0, seen: false };
@@ -200,51 +269,58 @@ const screenClass = useScreenClass();
       // de la pause, le chrono repart donc d'où il s'était arrêté.
       setStartedAt(startedAt + (Date.now() - pausedAt));
       setPausedAt(null);
-      if (usesGps) gps.setPaused(false);
+      setResumedMs(null);
+      if (usesGps) {
+        gps.setPaused(false);
+        // Sortie reprise après une interruption : le GPS n'a pas encore été allumé.
+        if (gps.status === 'idle') gps.start();
+      }
     } else {
       setPausedAt(Date.now());
       if (usesGps) gps.setPaused(true);
     }
   };
 
+  // « Terminer » arrête le chrono et montre le résumé : rien n'est encore enregistré.
   const finish = () => {
     if (startedAt === null) return;
-    if (elapsed < 60000) {
-      const ok = window.confirm('Moins d\'une minute — enregistrer quand même cette sortie ?');
-      if (!ok) return;
-    }
-    const a = acc.current;
-    // D'après ce qui a été reçu, pas d'après l'état final : un capteur coupé en
-    // fin de sortie a quand même mesuré.
-    const fromBike = !!(a.power.max || a.cadence.max || a.speed.max || bikeDistance.current.seen || measuredKcal);
-    const stats: CardioStats = {
-      avgPower: avg(a.power),
-      maxPower: a.power.max || undefined,
-      avgCadence: avg(a.cadence),
-      maxCadence: a.cadence.max || undefined,
-      // Au GPS : distance ÷ temps, plus juste qu'une moyenne des vitesses lissées.
-      avgSpeed: usesGps
-        ? (distanceKm && elapsed > 0 ? Math.round((distanceKm / (elapsed / 3600000)) * 100) / 100 : undefined)
-        : avg(a.speed),
-      distanceKm: distanceKm || undefined,
-      avgHr: avg(a.hr),
-      maxHr: a.hr.max || undefined,
-      source: usesGps ? (distanceKm ? 'gps' : 'manuel') : fromBike ? 'bluetooth' : 'manuel',
-      deviceName: usesGps ? undefined : (bike.deviceName ?? undefined),
-    };
-    addCardioEntry(mode, durationMin, undefined, stats, measuredKcal);
-    setSaved(true);
+    if (pausedAt === null) togglePause();
+    setSummaryOpen(true);
+  };
+
+  const leave = () => {
+    closed.current = true;
+    clearDraft();
     bike.disconnect();
     gps.stop();
     heart.disconnect();
     onBack();
   };
 
-  // La flèche ne doit pas jeter une sortie en cours d'un simple appui malheureux.
+  const saveActivity = (rpe: number | null) => {
+    const d = closed.current ? null : snapshot(); // un double appui n'enregistre qu'une fois
+    if (!d) return;
+    const e = draftToEntry(d);
+    addCardioEntry(mode, e.durationMin, rpe ?? undefined, e.stats, e.kcal, d.startedAt);
+    leave();
+  };
+
+  const discardActivity = () => {
+    if (window.confirm('Supprimer cette sortie ? Rien ne sera enregistré.')) leave();
+  };
+
+  // Quitter l'écran ne jette rien : la sortie attend dans Cardio.
   const handleBack = () => {
-    if (startedAt !== null && !saved && !window.confirm('Abandonner cette sortie en cours ? Rien ne sera enregistré.')) return;
+    if (startedAt !== null
+      && !window.confirm('Quitter cette sortie ? Elle sera mise en attente dans Cardio, où tu pourras la reprendre ou l\'enregistrer.')) return;
     onBack();
   };
+
+  // Bouton « retour » du téléphone : App.tsx nous passe la main, pour fermer
+  // d'abord le résumé au lieu de quitter la sortie.
+  const onPhoneBack = useRef(() => {});
+  onPhoneBack.current = () => { if (summaryOpen) setSummaryOpen(false); else handleBack(); };
+  useEffect(() => setActivityBack(() => onPhoneBack.current()), []);
 
   const connectLabel = useMemo(() => {
     if (bike.status === 'connected') return bike.deviceName ?? 'Vélo connecté';
@@ -267,6 +343,16 @@ const screenClass = useScreenClass();
             </p>
           </div>
         </div>
+
+        {resumedMs !== null && (
+          <div className="glass-card" style={card} role="status">
+            <p style={{ color: 'var(--text-primary)', fontSize: 14, fontWeight: 700 }}>Sortie retrouvée à {fmtChrono(resumedMs)}</p>
+            <p style={{ ...note, marginTop: 6 }}>
+              Elle est en pause : le temps et la distance faits entre-temps ne sont pas comptés.
+              {usesGps ? '' : ' Reconnecte le vélo si tu en avais un.'} Touche « Reprendre » pour continuer.
+            </p>
+          </div>
+        )}
 
         {/* ── Connexions ── */}
         <div className="glass-card" style={card}>
@@ -416,7 +502,83 @@ const screenClass = useScreenClass();
           )}
         </div>
 
-        {saved && <p style={note}>Sortie enregistrée dans le cardio.</p>}
+      </div>
+
+      {summaryOpen && (
+        <SummarySheet
+          title={meta.title}
+          elapsed={elapsed}
+          stats={(() => { const d = snapshot(); return d ? draftToEntry(d).stats : {}; })()}
+          usesGps={usesGps}
+          onClose={() => setSummaryOpen(false)}
+          onResume={() => { setSummaryOpen(false); togglePause(); }}
+          onSave={saveActivity}
+          onDiscard={discardActivity}
+        />
+      )}
+    </div>
+  );
+};
+
+/** Résumé de fin : ce qui a été mesuré, l'effort ressenti, et quoi en faire. */
+const SummarySheet: React.FC<{
+  title: string; elapsed: number; stats: CardioStats; usesGps: boolean;
+  onClose: () => void; onResume: () => void; onSave: (rpe: number | null) => void; onDiscard: () => void;
+}> = ({ title: heading, elapsed, stats, usesGps, onClose, onResume, onSave, onDiscard }) => {
+  const [rpe, setRpe] = useState<number | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const { closing, close } = useSheetExit(onClose);
+  useDialog(boxRef, close);
+  const km = stats.distanceKm;
+  // Seulement ce qui a été mesuré : pas de tiret ni de zéro.
+  const lines: [string, string][] = [
+    ['Durée', fmtChrono(elapsed)],
+    ...(km ? [['Distance', `${km.toFixed(2).replace('.', ',')} km`] as [string, string]] : []),
+    ...(usesGps && km && km >= 0.05 ? [['Allure', `${fmtPace(Math.round(elapsed / 1000 / km))} /km`] as [string, string]] : []),
+    ...(stats.avgPower ? [['Puissance', `${stats.avgPower} W`] as [string, string]] : []),
+    ...(stats.avgHr ? [['Cœur', `${stats.avgHr} bpm`] as [string, string]] : []),
+  ];
+  return (
+    <div className={`m-backdrop${closing ? ' is-closing' : ''}`} style={backdrop} onClick={close}>
+      <div
+        ref={boxRef} className={`m-sheet solid-surfaces${closing ? ' is-closing' : ''}`} style={sheet}
+        onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Résumé de la sortie"
+      >
+        <h2 style={{ fontSize: 20, fontWeight: 800, letterSpacing: -0.3 }}>Résumé</h2>
+        <p style={subtitle}>{heading} · en pause, pas encore enregistrée</p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8, marginTop: 14 }}>
+          {lines.map(([label, value]) => (
+            <div key={label} className="glass-tile" style={{ ...miniTile, padding: '12px 4px' }}>
+              <span style={{ color: 'var(--text-dim)', fontSize: 11, fontWeight: 600 }}>{label}</span>
+              <span style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 800, marginTop: 3 }} className="tabular">{value}</span>
+            </div>
+          ))}
+        </div>
+        {elapsed < 60000 && <p style={note}>Moins d'une minute : elle comptera pour 1 min.</p>}
+
+        <p style={{ color: 'var(--text-muted)', fontSize: 12, margin: '16px 0 8px' }}>
+          Effort ressenti, de 1 (facile) à 10 (à fond) · facultatif
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+          {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+            <button
+              key={n} onClick={() => setRpe(rpe === n ? null : n)}
+              aria-label={`Effort ${n} sur 10`} aria-pressed={rpe === n}
+              style={{
+                height: 42, borderRadius: 12, fontSize: 14, fontWeight: 700, cursor: 'pointer',
+                background: rpe === n ? 'var(--brand-1)' : 'var(--bg-elevated)',
+                color: rpe === n ? '#fff' : 'var(--text-secondary)',
+              }}
+            >{n}</button>
+          ))}
+        </div>
+
+        <button onClick={() => onSave(rpe)} style={{ ...primaryBtn, flex: 'none', width: '100%', marginTop: 18 }}>Enregistrer</button>
+        <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+          <button onClick={onResume} style={quietBtn}>Reprendre</button>
+          <button onClick={onDiscard} style={{ ...quietBtn, color: '#e0453a' }}>Supprimer</button>
+        </div>
       </div>
     </div>
   );
@@ -491,4 +653,19 @@ const stopBtn: React.CSSProperties = {
   fontSize: 15, fontWeight: 700, cursor: 'pointer',
   background: 'linear-gradient(150deg,#e0453a,#b8231d)',
   boxShadow: '0 10px 24px rgba(224,69,58,0.4)',
+};
+const backdrop: React.CSSProperties = {
+  position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 60,
+  display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
+};
+const sheet: React.CSSProperties = {
+  width: '100%', maxWidth: 480, maxHeight: '90dvh', overflowY: 'auto',
+  // --bg-card est opaque ici, et dans la couleur du style, grâce à .solid-surfaces.
+  background: 'var(--bg-card)', borderTopLeftRadius: 24, borderTopRightRadius: 24,
+  border: '1px solid var(--border-mid)', borderBottom: 'none',
+  padding: '20px 18px max(18px, env(safe-area-inset-bottom))',
+};
+const quietBtn: React.CSSProperties = {
+  flex: 1, minHeight: 46, borderRadius: 999, fontSize: 14, fontWeight: 700, cursor: 'pointer',
+  background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-secondary)',
 };

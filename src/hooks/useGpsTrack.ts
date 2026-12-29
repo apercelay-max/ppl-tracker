@@ -163,14 +163,15 @@ export const useGpsTrack = () => {
     else { lastRef.current = null; stillRef.current = false; }
   }, [goIdle]);
 
-  const reset = useCallback(() => {
-    totalRef.current = 0;
+  /** `initialKm` : distance déjà faite, quand on reprend une sortie interrompue. */
+  const reset = useCallback((initialKm = 0) => {
+    totalRef.current = initialKm * 1000;
     speedsRef.current = [];
     lastRef.current = null;
     pausedRef.current = false;
     stillRef.current = false;
     clearIdleTimer();
-    setReading(EMPTY);
+    setReading({ ...EMPTY, distanceKm: initialKm });
   }, [clearIdleTimer]);
 
   useEffect(() => () => {
