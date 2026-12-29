@@ -14,7 +14,7 @@ import { parseImportedFile, parseExcelWorkbook } from '../utils/importParser';
 import type { ImportResult } from '../utils/importParser';
 import { buildHistoryImport, detectHistorySource, SOURCE_LABEL } from '../utils/historyImport';
 import { historyToCsv } from '../utils/historyExport';
-import { saveBackup, listBackups, restoreBackup, markExported, getLastExportAt, type BackupMeta } from '../lib/localBackups';
+import { saveBackup, listBackups, restoreBackup, markExported, getLastExportAt, isStoragePersisted, type BackupMeta } from '../lib/localBackups';
 import { useAuth } from '../hooks/useAuth';
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import type { SyncStatus } from '../hooks/useCloudSync';
@@ -352,6 +352,9 @@ const [importMsg, setImportMsg] = useState<string | null>(null);
 const [backups, setBackups] = useState<BackupMeta[]>([]);
 const [lastExportAt, setLastExportAt] = useState<number | null>(() => getLastExportAt());
 useEffect(() => { void listBackups().then(setBackups); }, []);
+// null = le navigateur ne sait pas dire s'il peut effacer nos données : on n'affiche alors rien.
+const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
+useEffect(() => { void isStoragePersisted().then(setStoragePersisted); }, []);
 const [pushStatus, setPushStatus] = useState<'idle' | 'requesting' | 'enabled' | 'denied' | 'unsupported' | 'error'>('idle');
 const [pushDisabling, setPushDisabling] = useState(false);
 // Déjà activées lors d'une visite précédente : on le montre au lieu de reproposer.
@@ -1971,6 +1974,17 @@ e.target.value = '';
 Une copie est prise automatiquement chaque semaine, et juste avant toute action qui remplace tes données (restauration, cloud, import).
 Elles restent sur cet appareil : elles corrigent une fausse manœuvre, pas la perte du téléphone.
 </p>
+{storagePersisted !== null && (
+<p style={{ color: storagePersisted || user ? 'var(--text-dim)' : '#f5a623', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
+{storagePersisted
+? 'Stockage protégé : le navigateur n\'effacera pas ces données de lui-même.'
+: user
+? 'Le navigateur peut effacer ces copies : installe l\'appli pour mieux les protéger.'
+: isSupabaseConfigured
+? 'Le navigateur peut effacer ces données : installe l\'appli ou crée un compte.'
+: 'Le navigateur peut effacer ces données : installe l\'appli et fais un export de temps en temps.'}
+</p>
+)}
 {backups.length === 0 ? (
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 20 }}>Aucune copie pour l'instant.</p>
 ) : (

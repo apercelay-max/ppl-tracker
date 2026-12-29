@@ -7,6 +7,7 @@ import {
   getLocalSnapshot, applyRemoteSnapshot, hashSnapshot, setConflictInfo, summarizeHistory,
 } from '../lib/sync';
 import type { RemoteRow, PushResult } from '../lib/sync';
+import { mergeSnapshots } from '../lib/syncMerge';
 import { readStoredApiKey, resetChat, useCoachSession, writeCachedBrief, writeStoredApiKey } from '../utils/coachAi';
 import { writeCachedDaily } from '../utils/dailyBrief';
 
@@ -125,6 +126,9 @@ export function useCloudSync() {
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const failures = useRef(0);
   const lastCheck = useRef(0);
+  // Déjà mis en copie de secours par une fusion : un nouvel essai après un échec
+  // ne doit pas chasser la copie d'origine (on n'en garde que quelques-unes).
+  const mergeSaved = useRef<{ local?: string; remote?: string }>({});
 
   const enqueue = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
     const next = queue.current.then(task);
@@ -276,6 +280,7 @@ export function useCloudSync() {
     readOk.current = false;
     inConflict.current = false;
     failures.current = 0;
+    mergeSaved.current = {};
     setConflict(null);
     if (!userId) { setStatus('idle'); return; }
 
@@ -391,5 +396,43 @@ export function useCloudSync() {
     return true;
   }), [enqueue, send, closeConflict, succeed]);
 
-  return { status, conflict, resolveUseCloud, resolveUseDevice, lastSyncedAt };
+  /** Garde les séances des deux côtés. Réessayer après un échec est sans danger :
+   *  fusionner deux fois donne le même résultat. */
+  const resolveMerge = useCallback((): Promise<boolean> => enqueue(async () => {
+    const uid = userRef.current;
+    if (!uid || useStorageStatus.getState().unreadable) return false;
+    // Les données d'une autre personne ne se mélangent pas.
+    if (!isSyncResolved(uid) && readResolved() !== null) return false;
+    let remote: RemoteRow | null;
+    try { remote = await fetchRemoteData(uid); } catch { return false; }
+    if (!remote || userRef.current !== uid) return false;
+
+    const saved = mergeSaved.current;
+    if (saved.local !== localHash()) {
+      saved.local = localHash();
+      await saveBackup('safety', 'Avant fusion : cet appareil');
+    }
+    if (saved.remote !== remote.updated_at) {
+      saved.remote = remote.updated_at;
+      await saveBackup('safety', 'Avant fusion : le cloud', JSON.stringify({ state: remote.data, version: 0 }));
+    }
+    if (userRef.current !== uid) return false;
+    try {
+      applyRemoteSnapshot(mergeSnapshots(getLocalSnapshot(), remote.data));
+    } catch (err) {
+      console.error('resolveMerge', err);
+      return false;
+    }
+    saved.local = localHash();
+    // Seulement si le cloud n'a pas bougé depuis la lecture : sinon on relira tout.
+    const result = await send(uid, [remote.updated_at]);
+    if (userRef.current !== uid || result !== 'ok') return false;
+    mergeSaved.current = {};
+    markResolved(uid);
+    closeConflict();
+    succeed();
+    return true;
+  }), [enqueue, send, closeConflict, succeed]);
+
+  return { status, conflict, resolveUseCloud, resolveUseDevice, resolveMerge, lastSyncedAt };
 }

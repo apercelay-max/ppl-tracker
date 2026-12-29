@@ -23,6 +23,7 @@ export interface BackupMeta {
 const STORE_KEY = 'ppl-tracker-store';
 const LAST_AUTO_KEY = 'ppl-last-auto-backup-at';
 const LAST_EXPORT_KEY = 'ppl-last-export-at';
+const PERSIST_ASKED_KEY = 'ppl-persist-asked';
 const DB_NAME = 'ppl-tracker-backups';
 const KEEP: Record<BackupKind, number> = { safety: 3, auto: 3 };
 export const AUTO_BACKUP_EVERY_MS = 7 * 24 * 3600 * 1000;
@@ -66,7 +67,7 @@ export const saveBackup = async (kind: BackupKind, reason: string, content?: str
   if (!raw) return null;
   try {
     const now = Date.now();
-    const meta: BackupMeta = { id: `${kind}-${now}`, kind, reason, savedAt: now, sessions: countSessions(raw), bytes: raw.length };
+    const meta: BackupMeta = { id: `${kind}-${now}-${Math.random().toString(36).slice(2, 6)}`, kind, reason, savedAt: now, sessions: countSessions(raw), bytes: raw.length };
     const db = await openDb();
     const tx = db.transaction(['meta', 'raw'], 'readwrite');
     tx.objectStore('meta').put(meta);
@@ -115,13 +116,50 @@ export const restoreBackup = async (id: string): Promise<boolean> => {
   } catch { return false; }
 };
 
+// Appli installée ou simple onglet : le navigateur protège bien plus volontiers
+// la première, un refus dans l'onglet mérite donc une deuxième demande.
+const persistContext = (): string =>
+  typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone)').matches ? 'appli' : 'onglet';
+
+const persistAsked = (): boolean => {
+  try {
+    const asked = localStorage.getItem(PERSIST_ASKED_KEY);
+    return asked === 'appli' || asked === persistContext();
+  } catch { return true; }
+};
+
+/** Demande au navigateur de ne pas effacer nos données quand la place manque :
+ *  séances, copies de secours et photos partiraient ensemble. Une seule fois,
+ *  car certains navigateurs posent la question à l'écran. */
+export const requestPersistentStorage = async (): Promise<void> => {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist || persistAsked()) return;
+    localStorage.setItem(PERSIST_ASKED_KEY, persistContext());
+    if (await navigator.storage.persisted?.()) return;
+    await navigator.storage.persist();
+  } catch { /* refusé ou indisponible : l'appli marche pareil */ }
+};
+
+/** `null` : le navigateur ne sait pas dire si nos données sont protégées. */
+export const isStoragePersisted = async (): Promise<boolean | null> => {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persisted) return null;
+    return await navigator.storage.persisted();
+  } catch { return null; }
+};
+
 /** Copie automatique hebdomadaire, seulement s'il y a quelque chose à protéger. */
 export const maybeAutoBackup = async (): Promise<void> => {
   try {
     const last = Number(localStorage.getItem(LAST_AUTO_KEY) ?? 0);
-    if (Date.now() - last < AUTO_BACKUP_EVERY_MS) return;
+    const due = Date.now() - last >= AUTO_BACKUP_EVERY_MS;
+    // Relire tout l'état prend du temps : seulement s'il y a quelque chose à faire.
+    if (!due && persistAsked()) return;
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw || countSessions(raw) === 0) return;
+    // Sans attendre : la question du navigateur peut rester longtemps sans réponse.
+    void requestPersistentStorage();
+    if (!due) return;
     const meta = await saveBackup('auto', 'Copie automatique hebdomadaire');
     if (meta) localStorage.setItem(LAST_AUTO_KEY, String(meta.savedAt));
   } catch { /* stockage indisponible : tant pis, ce n'est qu'un filet */ }
