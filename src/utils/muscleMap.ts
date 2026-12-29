@@ -329,7 +329,7 @@ export const resolveExerciseMuscles = (
 ): MuscleContribution[] => {
   // Avant le cache : un registre modifié doit d'abord le vider.
   let indexed = indexedExercise(exerciseId);
-  const cacheKey = `${exerciseId} ${fallbackName ?? ''}`;
+  const cacheKey = `${exerciseId}\u0000${fallbackName ?? ''}`;
   const cached = contributionCache.get(cacheKey);
   if (cached) return cached;
 
