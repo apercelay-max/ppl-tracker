@@ -165,17 +165,42 @@ const indexedExercise = (exerciseId: string): IndexedExercise | undefined => {
   return CUSTOM_INDEX[exerciseId];
 };
 
+/**
+ * Début des identifiants virtuels « nom:développé… » donnés à un exercice connu
+ * seulement comme REMPLAÇANT : il n'est dans aucun programme, donc sans identifiant
+ * à lui. Calculés à la lecture, jamais enregistrés dans l'historique.
+ */
+export const NAME_ID_PREFIX = 'nom:';
+
+const namedExercises = new Map<string, IndexedExercise>();
+const lookupByName = (name: string): IndexedExercise => {
+  let known = namedExercises.get(name);
+  if (!known) {
+    const hit = findCatalogExercise('', name);
+    known = {
+      // Une fiche seulement voisine donne le muscle, pas le nom.
+      name: hit && normalize(hit.name) === normalize(name) ? hit.name : name.charAt(0).toUpperCase() + name.slice(1),
+      muscleGroup: hit?.group ?? guessMuscleGroup(name),
+      timed: hit?.pattern === 'Gainage' || /^(gainage|planche|plank)\b/.test(normalize(name)),
+    };
+    namedExercises.set(name, known);
+  }
+  return known;
+};
+
 /** Nom et groupe d'un exercice, tous programmes confondus (importés compris). */
 export const lookupExercise = (exerciseId: string): IndexedExercise | null => {
   const indexed = indexedExercise(exerciseId);
   if (indexed) return indexed;
+  if (exerciseId.startsWith(NAME_ID_PREFIX)) return lookupByName(exerciseId.slice(NAME_ID_PREFIX.length));
   // Programme généré puis supprimé : sans la fiche, l'Historique affichait « cat-… ».
   const hit = exerciseId.startsWith('cat-') ? findCatalogExercise(exerciseId, '') : null;
-  return hit ? { name: hit.name, muscleGroup: hit.group, timed: false } : null;
+  return hit ? { name: hit.name, muscleGroup: hit.group, timed: hit.pattern === 'Gainage' } : null;
 };
 
-/** Exercice prévu au temps : ses « reps » enregistrées sont des secondes. */
-export const isTimedExercise = (exerciseId: string): boolean => !!indexedExercise(exerciseId)?.timed;
+/** Exercice prévu au temps : ses « reps » enregistrées sont des secondes. Vaut aussi
+ *  pour le gainage du catalogue ajouté en séance, qui n'est dans aucun programme. */
+export const isTimedExercise = (exerciseId: string): boolean => !!lookupExercise(exerciseId)?.timed;
 
 // ─── Correspondances écrites à la main ─────────────────────────────────────
 //
@@ -308,7 +333,8 @@ export const resolveExerciseMuscles = (
   const cached = contributionCache.get(cacheKey);
   if (cached) return cached;
 
-  const name = indexed?.name ?? fallbackName ?? '';
+  const name = indexed?.name ?? fallbackName
+    ?? (exerciseId.startsWith(NAME_ID_PREFIX) ? exerciseId.slice(NAME_ID_PREFIX.length) : '');
   const manual: string | undefined = MANUAL_CATALOG_MATCH[exerciseId];
   let catalogHit = manual
     ? findCatalogExercise(`cat-${manual}`, '')

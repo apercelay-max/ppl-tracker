@@ -2,11 +2,12 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { saveBackup } from '../lib/localBackups';
-import { WorkoutSession, ExerciseProgress, SetEntry, HistoryEntry, TimerState, CardioActivityType, CardioEntry, CardioStats, BodyWeightEntry, MassMeasurement, NavTabKey } from '../data/types';
+import { Exercise, WorkoutDay, WorkoutSession, ExerciseProgress, SetEntry, HistoryEntry, TimerState, CardioActivityType, CardioEntry, CardioStats, BodyWeightEntry, MassMeasurement, NavTabKey } from '../data/types';
 import { getWorkout, getBaseWorkout, setCustomWorkouts, setSessionWorkoutOverride, MESOCYCLE_WEEKS, MESOCYCLE_ID, getMesocycleWeekForDate } from '../data/workouts';
-import { applyAdaptation, passageAsGym, PASSAGE_GYM_ID, type Gym, type GymProfile, type SessionAdaptation } from '../utils/gymAdapt';
+import { applyAdaptation, estimateWorkoutMinutes, plannedMinutes, passageAsGym, PASSAGE_GYM_ID, type Gym, type GymProfile, type SessionAdaptation } from '../utils/gymAdapt';
 import { Program } from '../data/programs';
-import { computeTonnage } from '../utils/training';
+import { computeTonnage, computeTrainingLoad, effectiveMinutes, getLastExerciseSets, getLastSetsByName } from '../utils/training';
+import { isTimedExercise } from '../utils/muscleMap';
 import { isPerformedSet, isTimedTarget } from '../utils/weight';
 import { getNextStep, setDoneIn, protectedSupersetGroupIds, isCuttable } from '../utils/supersets';
 import type { TrainingProfile } from '../utils/onboardingQuiz';
@@ -315,11 +316,15 @@ const makeDefaultGym = (name = 'Ma salle'): Gym => ({
  * plafond, sous le quota du stockage local (~5 Mo) mais pas négligeable pour
  * la synchro cloud, qui envoie l'état entier.
  */
-const HISTORY_LIMIT = 1500;
+export const HISTORY_LIMIT = 1500;
 
 // Au-delà de ce trou sans aucune série validée, la séance a été oubliée : ce
 // temps-là ne compte pas dans sa durée.
 const FORGOTTEN_GAP_MS = 3 * 60 * 60 * 1000;
+
+const NOTE_MAX_LENGTH = 300;
+// Assez pour que deux appareils se mettent d'accord, sans grossir sans fin.
+const DELETED_IDS_LIMIT = 500;
 
 interface WorkoutStore {
 session: WorkoutSession | null;
@@ -340,6 +345,12 @@ theme: 'dark' | 'light';
 themeMode: 'system' | 'light' | 'dark';
 wakeLockEnabled: boolean;
 customRestSeconds: Record<string, number>;
+// Notes personnelles par exercice (réglage de la machine, prise…). Clé : voir
+// noteKeyFor dans utils/training.ts.
+exerciseNotes: Record<string, string>;
+// Éléments supprimés, pour qu'une fusion entre deux appareils ne les fasse pas
+// revenir : date de suppression, ou −date si l'élément a été remis depuis.
+deletedIds: Record<string, number>;
 accentTheme: string;
 customAccentColor: string;
 amoledMode: boolean;
@@ -458,8 +469,18 @@ switchToExercise: (exerciseId: string) => void;
 setExerciseNameOverride: (exerciseId: string, name: string | null) => void;
 toggleSupersetRest: (groupId: string, disabled: boolean) => void;
 addSet: (exerciseId: string) => void;
+removeSet: (exerciseId: string) => void;
+toggleSetWarmup: (exerciseId: string, setIndex: number) => void;
+setSetRir: (exerciseId: string, setIndex: number, rir: 1 | 2 | 3 | null) => void;
+// Exercice en plus, pour la séance en cours seulement : le programme ne change pas.
+addExtraExercise: (ex: Exercise) => 'added' | 'exists';
+removeExtraExercise: (exerciseId: string) => boolean;
+setExerciseNote: (key: string, text: string) => void;
 finishSession: () => void;
   deleteHistoryEntry: (id: string) => void;
+// Corrige une séance passée. false = rien n'a changé (séance inconnue, valeur
+// impossible, ou plus aucune série faite).
+updateHistoryEntry: (id: string, patch: Partial<Pick<HistoryEntry, 'exerciseProgress' | 'note' | 'rpe' | 'durationMs' | 'date'>>) => boolean;
 abandonSession: () => void;
 // Pause de la SÉANCE (à ne pas confondre avec pauseTimer, qui ne gèle que le
 // minuteur de repos). Quand on reprend, on décale session.startTime de la
@@ -504,10 +525,11 @@ setCaloriesPerHour: (value: number) => void;
 setCustomAccentColor: (hex: string) => void;
 setAmoledMode: (enabled: boolean) => void;
 setBodyDiagramEnabled: (enabled: boolean) => void;
+// `date` : une activité interrompue puis enregistrée plus tard garde son vrai jour.
 // `stats` et `caloriesOverride` ne servent qu'au mode vélo : quand le vélo
 // annonce lui-même ses calories, elles valent mieux que notre estimation
 // durée × kcal/h. Une saisie manuelle appelle la fonction sans eux.
-addCardioEntry: (type: CardioActivityType, durationMin: number, rpe?: number, stats?: CardioStats, caloriesOverride?: number) => void;
+addCardioEntry: (type: CardioActivityType, durationMin: number, rpe?: number, stats?: CardioStats, caloriesOverride?: number, date?: number) => void;
 deleteCardioEntry: (id: string) => void;
 setCardioKcalPerHour: (type: CardioActivityType, value: number) => void;
 setWeeklySessionGoal: (value: number) => void;
@@ -607,6 +629,83 @@ best = Math.max(best, n);
 return best;
 };
 
+// Le record de régularité redescend seulement si l'historique l'expliquait
+// encore en entier : après un changement d'objectif, ou avec des séances sorties
+// de la limite, on ne peut pas le recalculer, donc on le garde.
+const bestStreakAfter = (before: HistoryEntry[], after: HistoryEntry[], best: number, goal: number): number => {
+const old = longestWeekStreak(before, goal);
+const now = longestWeekStreak(after, goal);
+if (now > old) return Math.max(best, now);
+return before.length < HISTORY_LIMIT && old >= best && now < old ? Math.min(best, now) : best;
+};
+
+/** Note la suppression (ou le retour) d'éléments. Un retour ne se note que si
+ *  l'élément avait une marque : sinon il n'y a rien à annuler. */
+const markDeleted = (marks: Record<string, number>, ids: string[], restored = false): Record<string, number> => {
+const concerned = restored ? ids.filter((id) => marks[id] !== undefined) : ids;
+if (concerned.length === 0) return marks;
+const next = { ...marks };
+for (const id of concerned) {
+// Toujours plus grand que la marque d'avant : c'est la plus récente qui gagne.
+const at = Math.max(Date.now(), Math.abs(marks[id] ?? 0) + 1);
+next[id] = restored ? -at : at;
+}
+return cleanDeletedIds(next);
+};
+
+const cleanDeletedIds = (raw: Record<string, unknown>): Record<string, number> => Object.fromEntries(
+Object.entries(raw)
+.filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] !== 0)
+.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+.slice(0, DELETED_IDS_LIMIT));
+
+const cleanNotes = (raw: Record<string, unknown>): Record<string, string> => Object.fromEntries(
+Object.entries(raw)
+.map(([key, text]) => [key, typeof text === 'string' ? text.trim().slice(0, NOTE_MAX_LENGTH) : ''] as const)
+.filter(([, text]) => text !== ''));
+
+// La séance telle qu'on la fait aujourd'hui : programme → adaptation → exercices
+// ajoutés. Seul endroit qui la construit : sinon un exercice ajouté disparaissait au
+// rechargement. À appeler AVANT le set() qui redessine l'écran.
+const installSessionWorkout = (
+session: Pick<WorkoutSession, 'dayId' | 'extraExercises'>,
+adaptation: SessionAdaptation | null,
+): WorkoutDay | undefined => {
+const base = getBaseWorkout(session.dayId);
+const adapted = base && applyAdaptation(base, adaptation);
+// Le programme a pu gagner cet exercice entre-temps : pas de doublon.
+const extras = (session.extraExercises ?? []).filter((ex) => !adapted?.exercises.some((e) => e.id === ex.id));
+if (!adapted || (!adaptation && extras.length === 0)) {
+setSessionWorkoutOverride(null);
+return adapted;
+}
+const workout = extras.length === 0 ? adapted : {
+...adapted,
+exercises: [...adapted.exercises, ...extras],
+// Sans ça, la fin estimée de la séance ne bougeait pas.
+estimatedDuration: `≈ ${plannedMinutes(adapted) + estimateWorkoutMinutes(extras)} min`,
+};
+setSessionWorkoutOverride(workout);
+return workout;
+};
+
+const isWarmup = (s: SetEntry | undefined): boolean => s?.kind === 'warmup';
+const skippedSet = (s?: SetEntry): SetEntry => ({ weight: '', reps: '—', completed: true, ...(isWarmup(s) ? { kind: 'warmup' as const } : {}) });
+
+/** Charge de la dernière fois pour la énième série de travail, null si jamais fait. */
+const loadFrom = (last: SetEntry[] | null, rank: number): string | null => {
+const done = (last ?? []).filter((s) => isPerformedSet(s) && !isWarmup(s));
+return (done[rank] ?? done[done.length - 1])?.weight ?? null;
+};
+
+/** Charge à proposer tant que rien n'a été fait aujourd'hui sur cet exercice. */
+const startingLoad = ({ session, history }: WorkoutStore, ex: Exercise, rank: number): string => {
+const replacement = session?.exerciseNameOverrides?.[ex.id];
+if (replacement && replacement !== ex.name) return loadFrom(getLastSetsByName(history, replacement), rank) ?? '';
+if (session?.extraExercises?.some((e) => e.id === ex.id)) return loadFrom(getLastExerciseSets(history, ex.id), rank) ?? '';
+return isTimedTarget(ex.targetReps) ? '' : ex.defaultWeight ?? '';
+};
+
 // Une séance finie sans rien faire n'est pas enregistrée : history[0] est alors
 // la séance d'avant.
 const isLastEntryOfSession = ({ history, session }: WorkoutStore): boolean =>
@@ -676,14 +775,29 @@ const isProgram = (v: unknown): boolean => isObject(v)
 // Les réglages qui ont le droit de valoir null.
 const NULLABLE_KEYS = ['session', 'sessionPausedAt', 'sessionAdaptation', 'trainingProfile'];
 
+const isRir = (v: unknown): v is 1 | 2 | 3 => v === 1 || v === 2 || v === 3;
+const hasValidMarks = ({ kind, rir }: SetEntry): boolean =>
+(kind === undefined || kind === 'warmup') && (rir === undefined || (isRir(rir) && kind === undefined));
+const isExercise = (v: unknown): v is Exercise => {
+const ex = v as Exercise;
+return isObject(v) && typeof ex.id === 'string' && typeof ex.name === 'string' && typeof ex.targetReps === 'string'
+&& typeof ex.muscleGroup === 'string' && Number.isFinite(ex.restSeconds) && Number.isInteger(ex.sets) && ex.sets > 0;
+};
+
 // Une série ou une liste de séries abîmée ferait planter les calculs : on la
 // remplace sans décaler les autres. Rend l'objet reçu s'il n'y a rien à réparer.
 const repairProgress = (progress: ExerciseProgress): ExerciseProgress => {
 const entries = Object.entries(progress);
-if (entries.every(([, sets]) => Array.isArray(sets) && sets.every(isObject))) return progress;
+if (entries.every(([, sets]) => Array.isArray(sets) && sets.every((x) => isObject(x) && hasValidMarks(x)))) return progress;
 return Object.fromEntries(entries
 .filter(([, sets]) => Array.isArray(sets))
-.map(([id, sets]) => [id, sets.map((x) => (isObject(x) ? x : { weight: '', reps: '', completed: false }))]));
+.map(([id, sets]) => [id, sets.map((x) => {
+if (!isObject(x)) return { weight: '', reps: '', completed: false };
+if (hasValidMarks(x)) return x;
+// Seule la marque abîmée s'en va, la série reste.
+const { kind, rir, ...set } = x;
+return { ...set, ...(kind === 'warmup' ? { kind } : isRir(rir) ? { rir } : {}) };
+})]));
 };
 
 /** Écarte d'une sauvegarde les éléments abîmés qui empêcheraient de la charger. Une
@@ -727,9 +841,11 @@ list('cycleDoneIds', (k) => typeof k === 'string');
 if (Array.isArray(out.history)) {
 out.history = (out.history as HistoryEntry[]).map((h) => {
 const progress = repairProgress(h.exerciseProgress);
-if (progress === h.exerciseProgress) return h;
+const badDate = h.editedAt !== undefined && !Number.isFinite(h.editedAt);
+if (progress === h.exerciseProgress && !badDate) return h;
 damaged = true;
-return { ...h, exerciseProgress: progress };
+const { editedAt, ...rest } = h;
+return { ...rest, exerciseProgress: progress, ...(editedAt !== undefined && !badDate ? { editedAt } : {}) };
 });
 }
 for (const key of ['customPrograms', 'archivedPrograms']) {
@@ -746,6 +862,11 @@ damaged = true;
 } else {
 const progress = repairProgress(s.exerciseProgress);
 if (progress !== s.exerciseProgress) { out.session = { ...s, exerciseProgress: progress }; damaged = true; }
+if (s.extraExercises !== undefined && !(Array.isArray(s.extraExercises) && s.extraExercises.every(isExercise))) {
+const extras: unknown[] = Array.isArray(s.extraExercises) ? s.extraExercises : [];
+out.session = { ...(out.session as WorkoutSession), extraExercises: extras.filter(isExercise) };
+damaged = true;
+}
 }
 }
 // Copie de ce qui est sur le disque avant que la version réparée ne le remplace.
@@ -765,6 +886,8 @@ theme: 'dark',
 themeMode: 'dark',
 wakeLockEnabled: true,
 customRestSeconds: {},
+exerciseNotes: {},
+deletedIds: {},
 accentTheme: 'red',
 customAccentColor: '#e03030',
 amoledMode: false,
@@ -855,7 +978,7 @@ if (!base) return;
 const workout = applyAdaptation(base, adaptation);
 // Tous les exercices retirés par l'adaptation : on ne crée pas de séance vide.
 if (workout.exercises.length === 0) return;
-setSessionWorkoutOverride(adaptation ? workout : null);
+installSessionWorkout({ dayId }, adaptation);
 try {
 if (notifSupported && Notification.permission === 'default') Notification.requestPermission();
 } catch (_) {}
@@ -902,10 +1025,15 @@ const updated = { ...session.exerciseProgress };
 // exercice absent de la progression sauvegardée — le spread d'undefined plantait.
 updated[exerciseId] = [...(updated[exerciseId] ?? [])];
 while (updated[exerciseId].length < setIndex) updated[exerciseId].push({ weight: '', reps: '', completed: false });
-updated[exerciseId][setIndex] = { ...entry, completed: true };
-// Reporter le poids sur la série suivante
+// L'échauffement et la réserve survivent à une correction au crayon.
+const previous = updated[exerciseId][setIndex];
+const kind = entry.kind ?? previous?.kind;
+const rir = kind ? undefined : entry.rir ?? previous?.rir;
+updated[exerciseId][setIndex] = { weight: entry.weight, reps: entry.reps, completed: true, ...(kind ? { kind } : {}), ...(rir ? { rir } : {}) };
+// Reporter le poids sur la série suivante, mais pas celui d'un échauffement sur
+// une série de travail (ni l'inverse).
 const nextIdx = setIndex + 1;
-if (nextIdx < updated[exerciseId].length && !updated[exerciseId][nextIdx].completed) {
+if (nextIdx < updated[exerciseId].length && !updated[exerciseId][nextIdx].completed && updated[exerciseId][nextIdx].kind === kind) {
 updated[exerciseId][nextIdx] = { ...updated[exerciseId][nextIdx], weight: entry.weight };
 }
 set({
@@ -966,10 +1094,11 @@ const updated = { ...session.exerciseProgress };
 updated[currentEx.id] = [...(updated[currentEx.id] ?? [])];
 while (updated[currentEx.id].length < session.currentSetIndex) updated[currentEx.id].push({ weight: '', reps: '', completed: false });
 // Le poids du jour passe à la série suivante, comme après une série validée.
-const carried = updated[currentEx.id][session.currentSetIndex]?.weight;
+const skipped = updated[currentEx.id][session.currentSetIndex];
+const carried = skipped?.weight;
 const nextSet = updated[currentEx.id][session.currentSetIndex + 1];
-if (carried && nextSet && !nextSet.completed) updated[currentEx.id][session.currentSetIndex + 1] = { ...nextSet, weight: carried };
-updated[currentEx.id][session.currentSetIndex] = { weight: '', reps: '—', completed: true };
+if (carried && nextSet && !nextSet.completed && nextSet.kind === skipped.kind) updated[currentEx.id][session.currentSetIndex + 1] = { ...nextSet, weight: carried };
+updated[currentEx.id][session.currentSetIndex] = skippedSet(skipped);
 set({ session: { ...session, exerciseProgress: updated } });
 get().advanceSession();
 },
@@ -984,7 +1113,7 @@ const currentEx = workout.exercises[session.currentExerciseIndex];
 if (!currentEx) return;
 const updated = { ...session.exerciseProgress };
 updated[currentEx.id] = (updated[currentEx.id] ?? []).map(e =>
-e.completed ? e : { weight: '', reps: '—', completed: true }
+e.completed ? e : skippedSet(e)
 );
 // Exercice suivant qui a encore une série à faire (en repartant du début s'il
 // en reste derrière nous, faits dans le désordre) : sauter le dernier exercice
@@ -1029,11 +1158,11 @@ if (!isCuttable(ex, protectedGroupIds)) continue;
 const entries = updated[ex.id] ?? [];
 const alreadyStarted = entries.some((e) => e.completed);
 if (alreadyStarted) continue;
-updated[ex.id] = entries.map(() => ({ weight: '', reps: '—', completed: true }));
+updated[ex.id] = entries.map(skippedSet);
 }
 const firstUnfinished = workout.exercises.findIndex((ex) => {
 const entries = updated[ex.id] ?? [];
-const total = Math.max(ex.sets, entries.length);
+const total = entries.length || ex.sets; // une série retirée ne revient pas
 return entries.filter((e) => e.completed).length < total;
 });
 // Au sein de cet exercice, la 1ère série pas encore faite (ex: si c'est
@@ -1088,7 +1217,26 @@ const planned = getBaseWorkout(session.dayId)?.exercises.find((e) => e.id === ex
 if (shown && planned && shown !== planned) updated[exerciseId] = shown;
 else delete updated[exerciseId];
 }
-set({ session: { ...session, exerciseNameOverrides: updated } });
+// La charge prévue pour l'autre mouvement n'a pas de sens ici : on repart de la
+// dernière fois du mouvement réellement fait.
+const ex = getWorkout(session.dayId)?.exercises.find((e) => e.id === exerciseId);
+const done = updated[exerciseId] ?? ex?.name;
+let exerciseProgress = session.exerciseProgress;
+if (ex && done && done !== (session.exerciseNameOverrides?.[exerciseId] ?? ex.name)) {
+const { history } = get();
+const last = updated[exerciseId] ? getLastSetsByName(history, done) : getLastExerciseSets(history, exerciseId);
+const planned = done === ex.name && !isTimedTarget(ex.targetReps) ? ex.defaultWeight ?? '' : '';
+let rank = 0;
+exerciseProgress = {
+...exerciseProgress,
+[exerciseId]: (exerciseProgress[exerciseId] ?? []).map((s) => {
+if (isWarmup(s)) return s.completed ? s : { ...s, weight: '' };
+const mine = rank++;
+return s.completed ? s : { ...s, weight: loadFrom(last, mine) ?? planned };
+}),
+};
+}
+set({ session: { ...session, exerciseNameOverrides: updated, exerciseProgress } });
 },
 
 // Activer/désactiver le repos entre les 2 exercices d'un superset pour
@@ -1109,13 +1257,137 @@ addSet: (exerciseId) => {
 const { session } = get();
 if (!session) return;
 const updated = { ...session.exerciseProgress };
-const lastEntry = updated[exerciseId]?.[updated[exerciseId].length - 1];
-updated[exerciseId] = [
-...(updated[exerciseId] ?? []),
-{ weight: lastEntry?.weight ?? '', reps: '', completed: false },
-];
+const sets = updated[exerciseId] ?? [];
+// Une série de travail, donc la charge de la dernière série de travail : ni celle
+// d'un échauffement, ni le vide laissé par une série passée.
+const working = sets.filter((s) => !isWarmup(s) && s.reps !== '—');
+const ex = getWorkout(session.dayId)?.exercises.find((e) => e.id === exerciseId);
+const weight = working[working.length - 1]?.weight ?? (ex ? startingLoad(get(), ex, 0) : '');
+updated[exerciseId] = [...sets, { weight, reps: '', completed: false }];
 set({ session: { ...session, exerciseProgress: updated } });
 },
+
+// Retirer la dernière série pas encore faite. Ne termine jamais la séance : c'est
+// à l'utilisateur de le décider (voir SessionScreen).
+removeSet: (exerciseId) => {
+const { session } = get();
+if (!session || session.isComplete) return;
+const sets = session.exerciseProgress[exerciseId] ?? [];
+const removed = sets.map((s) => s.completed).lastIndexOf(false);
+if (sets.length < 2 || removed === -1) return;
+const kept = sets.filter((_, i) => i !== removed);
+const exerciseProgress = { ...session.exerciseProgress, [exerciseId]: kept };
+const exercises = getWorkout(session.dayId)?.exercises ?? [];
+const exIdx = exercises.findIndex((e) => e.id === exerciseId);
+let { currentExerciseIndex, currentSetIndex } = session;
+if (exIdx === currentExerciseIndex && currentSetIndex > removed) {
+currentSetIndex -= 1; // les séries d'après ont reculé d'un rang
+} else if (exIdx === currentExerciseIndex && currentSetIndex === removed) {
+const open = kept.findIndex((s) => !s.completed);
+const step = open !== -1 ? { exerciseIndex: exIdx, setIndex: open } : getNextStep(
+exercises, exIdx, kept.length - 1,
+(ex) => exerciseProgress[ex.id]?.length || ex.sets,
+session.disabledSupersetGroupIds ?? [],
+setDoneIn(exerciseProgress),
+);
+currentExerciseIndex = step.exerciseIndex ?? exIdx;
+currentSetIndex = step.exerciseIndex === null ? kept.length - 1 : step.setIndex;
+}
+set({ session: { ...session, exerciseProgress, currentExerciseIndex, currentSetIndex } });
+},
+
+// Échauffement ↔ série de travail, même après coup.
+toggleSetWarmup: (exerciseId, setIndex) => {
+const { session } = get();
+const entry = session?.exerciseProgress[exerciseId]?.[setIndex];
+if (!session || session.isComplete || !entry) return;
+const sets = [...session.exerciseProgress[exerciseId]];
+// La réserve ne concerne que les séries de travail : elle s'en va avec.
+const { kind, rir: _rir, ...rest } = entry;
+sets[setIndex] = kind ? rest : { ...rest, kind: 'warmup' };
+// La charge de cette série a déjà été reportée sur la suivante : on annule ce
+// report si c'était un échauffement, on le fait si c'était une série de travail.
+const next = sets[setIndex + 1];
+if (isPerformedSet(entry) && next && !next.completed && !isWarmup(next)) {
+if (kind) {
+sets[setIndex + 1] = { ...next, weight: entry.weight };
+} else if (next.weight === entry.weight) {
+const before = sets.slice(0, setIndex).filter((s) => isPerformedSet(s) && !isWarmup(s));
+const ex = getWorkout(session.dayId)?.exercises.find((e) => e.id === exerciseId);
+sets[setIndex + 1] = { ...next, weight: before[before.length - 1]?.weight ?? (ex ? startingLoad(get(), ex, 0) : '') };
+}
+}
+set({ session: { ...session, exerciseProgress: { ...session.exerciseProgress, [exerciseId]: sets } } });
+},
+
+setSetRir: (exerciseId, setIndex, rir) => {
+const { session } = get();
+const entry = session?.exerciseProgress[exerciseId]?.[setIndex];
+if (!session || session.isComplete || !entry || !isPerformedSet(entry) || isWarmup(entry)) return;
+const { rir: _old, ...rest } = entry;
+const sets = [...session.exerciseProgress[exerciseId]];
+sets[setIndex] = rir === null ? rest : { ...rest, rir };
+set({ session: { ...session, exerciseProgress: { ...session.exerciseProgress, [exerciseId]: sets } } });
+},
+
+addExtraExercise: (ex) => {
+const { session, sessionAdaptation, history } = get();
+if (!session || session.isComplete) return 'exists';
+if (getWorkout(session.dayId)?.exercises.some((e) => e.id === ex.id)) return 'exists';
+// Un gainage se compte en secondes, pas en répétitions.
+const added: Exercise = isTimedExercise(ex.id) ? { ...ex, targetReps: '30-45 s' } : ex;
+const last = getLastExerciseSets(history, ex.id);
+const allDone = Object.values(session.exerciseProgress).flat().every((s) => s.completed);
+const next: WorkoutSession = {
+...session,
+extraExercises: [...(session.extraExercises ?? []), added],
+exerciseProgress: {
+...session.exerciseProgress,
+[ex.id]: Array.from({ length: added.sets }, (_, i) => ({ weight: loadFrom(last, i) ?? '', reps: '', completed: false })),
+},
+};
+const workout = installSessionWorkout(next, sessionAdaptation);
+// Tout était fait : sans ça, plus aucune série ne serait active à l'écran.
+if (allDone && workout) {
+next.currentExerciseIndex = workout.exercises.length - 1;
+next.currentSetIndex = 0;
+}
+set({ session: next });
+return 'added';
+},
+
+removeExtraExercise: (exerciseId) => {
+const { session, sessionAdaptation } = get();
+if (!session || session.isComplete || !session.extraExercises?.some((e) => e.id === exerciseId)) return false;
+if ((session.exerciseProgress[exerciseId] ?? []).some(isPerformedSet)) return false;
+const removed = getWorkout(session.dayId)?.exercises.findIndex((e) => e.id === exerciseId) ?? -1;
+const { [exerciseId]: _sets, ...exerciseProgress } = session.exerciseProgress;
+const { [exerciseId]: _name, ...exerciseNameOverrides } = session.exerciseNameOverrides ?? {};
+const next: WorkoutSession = {
+...session,
+exerciseProgress,
+extraExercises: session.extraExercises.filter((e) => e.id !== exerciseId),
+...(session.exerciseNameOverrides ? { exerciseNameOverrides } : {}),
+};
+const exercises = installSessionWorkout(next, sessionAdaptation)?.exercises ?? [];
+if (removed !== -1 && session.currentExerciseIndex > removed) {
+next.currentExerciseIndex -= 1;
+} else if (session.currentExerciseIndex === removed) {
+// On était dessus : première série encore à faire, sinon la toute dernière.
+const open = exercises.findIndex((e) => (exerciseProgress[e.id] ?? []).some((s) => !s.completed));
+next.currentExerciseIndex = open !== -1 ? open : Math.max(0, exercises.length - 1);
+const sets = exerciseProgress[exercises[next.currentExerciseIndex]?.id] ?? [];
+next.currentSetIndex = open !== -1 ? sets.findIndex((s) => !s.completed) : Math.max(0, sets.length - 1);
+}
+set({ session: next });
+return true;
+},
+
+setExerciseNote: (key, text) => set((state) => {
+const { [key]: _old, ...others } = state.exerciseNotes;
+const note = text.trim().slice(0, NOTE_MAX_LENGTH).trim();
+return { exerciseNotes: note ? { ...others, [key]: note } : others };
+}),
 
 advanceSession: () => {
 const { session } = get();
@@ -1124,6 +1396,9 @@ const workout = getWorkout(session.dayId);
 if (!workout) return;
 const currentEx = workout.exercises[session.currentExerciseIndex];
 if (!currentEx) return;
+// Déjà sur une série à faire (exercice ajouté pendant le retour au calme) : avancer
+// la sauterait.
+if (session.exerciseProgress[currentEx.id]?.[session.currentSetIndex]?.completed === false) return;
 // Position suivante calculee par getNextStep : gere la rotation A->B->C
 // des supersets/tri-sets (voir utils/supersets.ts) autant que le simple
 // enchainement serie -> serie -> exercice suivant.
@@ -1131,7 +1406,7 @@ const step = getNextStep(
 workout.exercises,
 session.currentExerciseIndex,
 session.currentSetIndex,
-(ex) => session.exerciseProgress[ex.id]?.length ?? ex.sets,
+(ex) => session.exerciseProgress[ex.id]?.length || ex.sets,
 session.disabledSupersetGroupIds ?? [],
 setDoneIn(session.exerciseProgress),
 );
@@ -1246,18 +1521,46 @@ deleteHistoryEntry: (id) => {
   const cycleStart = Math.max(...history.filter((h) => getWorkout(h.dayId)?.dayNumber === 1).map((h) => h.date));
   const stillDone = entry.date < cycleStart
     || remaining.some((h) => h.dayId === entry.dayId && h.date >= cycleStart);
-  // Le record de régularité redescend seulement si l'historique l'expliquait
-  // encore en entier : après un changement d'objectif, ou avec des séances sorties
-  // de la limite, on ne peut pas le recalculer, donc on le garde.
-  const before = longestWeekStreak(history, weeklySessionGoal);
-  const after = longestWeekStreak(remaining, weeklySessionGoal);
-  const recordLost = history.length < HISTORY_LIMIT && before >= bestWeekStreak && after < before;
   set({
-    ...(recordLost ? { bestWeekStreak: Math.min(bestWeekStreak, after) } : {}),
+    bestWeekStreak: bestStreakAfter(history, remaining, bestWeekStreak, weeklySessionGoal),
     history: remaining,
+    deletedIds: markDeleted(get().deletedIds, [id]),
     totalSessionsCompleted: Math.max(0, totalSessionsCompleted - 1),
     ...(stillDone ? {} : { cycleDoneIds: cycleDoneIds.filter((d) => d !== entry.dayId) }),
   });
+},
+
+updateHistoryEntry: (id, patch) => {
+const { history, bestWeekStreak, weeklySessionGoal } = get();
+const old = history.find((h) => h.id === id);
+if (!old) return false;
+// Champ par champ : l'identifiant et le jour de la séance ne changent jamais.
+const entry: HistoryEntry = {
+...old,
+exerciseProgress: patch.exerciseProgress ?? old.exerciseProgress,
+durationMs: patch.durationMs ?? old.durationMs,
+date: patch.date ?? old.date,
+editedAt: Date.now(),
+};
+if (!Object.values(entry.exerciseProgress).flat().some(isPerformedSet)) return false;
+if (!Number.isFinite(entry.durationMs) || entry.durationMs < 0) return false;
+if (!Number.isFinite(entry.date) || (patch.date !== undefined && patch.date > Date.now())) return false;
+if ('note' in patch) {
+const note = patch.note?.trim();
+if (note) entry.note = note; else delete entry.note;
+}
+if ('rpe' in patch) {
+// La charge d'entraînement vient de l'effort : sans lui, elle n'existe plus.
+if (patch.rpe === undefined) { delete entry.rpe; delete entry.trainingLoad; }
+else if (patch.rpe >= 1 && patch.rpe <= 10) entry.rpe = patch.rpe;
+else return false;
+}
+entry.tonnage = computeTonnage(entry.exerciseProgress);
+if (entry.rpe !== undefined) entry.trainingLoad = computeTrainingLoad(entry.rpe, effectiveMinutes(entry) * 60000);
+const updated = history.map((h) => (h.id === id ? entry : h));
+if (entry.date !== old.date) updated.sort((a, b) => b.date - a.date);
+set({ history: updated, bestWeekStreak: bestStreakAfter(history, updated, bestWeekStreak, weeklySessionGoal) });
+return true;
 },
 
 abandonSession: () => {
@@ -1454,12 +1757,12 @@ setCustomAccentColor: (hex) => set({ customAccentColor: hex, accentTheme: 'custo
 setAmoledMode: (enabled) => set({ amoledMode: enabled }),
 setBodyDiagramEnabled: (enabled) => set({ bodyDiagramEnabled: enabled }),
 
-addCardioEntry: (type, durationMin, rpe, stats, caloriesOverride) => {
+addCardioEntry: (type, durationMin, rpe, stats, caloriesOverride, date) => {
 const kcalPerHour = get().cardioKcalPerHour[type] ?? DEFAULT_CARDIO_KCAL_PER_HOUR[type];
 const entry: CardioEntry = {
 id: `cardio-${Date.now()}`,
 type,
-date: Date.now(),
+date: date !== undefined && Number.isFinite(date) ? Math.min(date, Date.now()) : Date.now(),
 durationMin,
 calories: caloriesOverride != null && caloriesOverride > 0
 ? Math.round(caloriesOverride)
@@ -1468,7 +1771,8 @@ rpe,
 stats,
 };
 set((state) => ({
-cardioHistory: [entry, ...state.cardioHistory].slice(0, HISTORY_LIMIT),
+// Le tri ne sert qu'à une activité enregistrée après coup.
+cardioHistory: [entry, ...state.cardioHistory].sort((a, b) => b.date - a.date).slice(0, HISTORY_LIMIT),
 totalCardioSessions: state.totalCardioSessions + 1,
 }));
 },
@@ -1477,7 +1781,7 @@ set((state) => {
 const remaining = state.cardioHistory.filter((e) => e.id !== id);
 if (remaining.length === state.cardioHistory.length) return {};
 // Le compteur des badges redescend, comme pour la musculation.
-return { cardioHistory: remaining, totalCardioSessions: Math.max(0, state.totalCardioSessions - 1) };
+return { cardioHistory: remaining, totalCardioSessions: Math.max(0, state.totalCardioSessions - 1), deletedIds: markDeleted(state.deletedIds, [id]) };
 });
 },
 setCardioKcalPerHour: (type, value) => {
@@ -1578,7 +1882,9 @@ const entry: BodyWeightEntry = {
 set((state) => ({ bodyWeightHistory: [entry, ...state.bodyWeightHistory].slice(0, HISTORY_LIMIT) }));
 },
 deleteBodyWeightEntry: (id) => {
-set((state) => ({ bodyWeightHistory: state.bodyWeightHistory.filter((e) => e.id !== id) }));
+set((state) => (state.bodyWeightHistory.some((e) => e.id === id)
+? { bodyWeightHistory: state.bodyWeightHistory.filter((e) => e.id !== id), deletedIds: markDeleted(state.deletedIds, [id]) }
+: {}));
 },
 
 // Change le programme actif — ne touche jamais aux autres programmes
@@ -1594,7 +1900,7 @@ set((state) => {
 const customPrograms = [...state.customPrograms, program];
 const archivedPrograms = state.archivedPrograms.filter((p) => p.id !== program.id);
 syncCustomWorkoutsRegistry(customPrograms, archivedPrograms);
-return { customPrograms, archivedPrograms };
+return { customPrograms, archivedPrograms, deletedIds: markDeleted(state.deletedIds, [program.id], true) };
 });
 },
 
@@ -1646,10 +1952,13 @@ get().upsertCustomProgram(mergedProgram);
 // Seules les séances réellement gardées comptent comme ajoutées : sinon réimporter
 // un très gros fichier gonflait le total à chaque fois.
 const keptIds = new Set(kept.map((h) => h.id));
-const added = fresh.filter((e) => keptIds.has(e.id)).length;
+const addedIds = fresh.filter((e) => keptIds.has(e.id)).map((e) => e.id);
+const added = addedIds.length;
 const dropped = merged.length - kept.length;
 set((state) => ({
 history: kept,
+// Une séance supprimée puis réimportée est voulue : la fusion ne doit pas la retirer.
+deletedIds: markDeleted(state.deletedIds, addedIds, true),
 totalSessionsCompleted: state.totalSessionsCompleted + added,
 bestWeekStreak: Math.max(state.bestWeekStreak, longestWeekStreak(kept, state.weeklySessionGoal)),
 }));
@@ -1665,7 +1974,7 @@ const customPrograms = exists
 : [...state.customPrograms, program];
 const archivedPrograms = state.archivedPrograms.filter((p) => p.id !== program.id);
 syncCustomWorkoutsRegistry(customPrograms, archivedPrograms);
-return { customPrograms, archivedPrograms };
+return { customPrograms, archivedPrograms, deletedIds: markDeleted(state.deletedIds, [program.id], true) };
 });
 },
 removeCustomProgram: (id) => {
@@ -1683,6 +1992,7 @@ syncCustomWorkoutsRegistry(customPrograms, archivedPrograms);
 return {
 customPrograms,
 archivedPrograms,
+deletedIds: markDeleted(state.deletedIds, [id]),
 // Si le programme actif vient d'être supprimé, on retombe sur
 // Strict V10 plutôt que de laisser l'accueil sans séances.
 ...(state.activeProgramId === id ? { activeProgramId: 'strict-v10', cycleDoneIds: [] } : {}),
@@ -1765,6 +2075,8 @@ theme: state.theme,
 themeMode: state.themeMode,
 wakeLockEnabled: state.wakeLockEnabled,
 customRestSeconds: state.customRestSeconds,
+exerciseNotes: state.exerciseNotes,
+deletedIds: state.deletedIds,
 accentTheme: state.accentTheme,
 fontScale: state.fontScale,
 homeSections: state.homeSections,
@@ -1857,6 +2169,10 @@ if (hadPriorState && p.mesocycleId !== MESOCYCLE_ID) {
 merged.currentWeek = getMesocycleWeekForDate(new Date());
 }
 merged.mesocycleId = MESOCYCLE_ID;
+// Ajoutés le 28 décembre 2026 : absents des sauvegardes d'avant. Contenu vérifié,
+// car il voyage aussi par la synchro cloud.
+merged.exerciseNotes = cleanNotes(p.exerciseNotes ?? current.exerciseNotes);
+merged.deletedIds = cleanDeletedIds(p.deletedIds ?? current.deletedIds);
 merged.homeSections = { ...current.homeSections, ...(p.homeSections ?? {}) };
 // Même précaution que pour homeSections : un bloc ajouté plus tard doit
 // apparaître avec sa valeur par défaut au lieu d'être absent du réglage
@@ -1912,14 +2228,17 @@ merged.archivedPrograms = (p.archivedPrograms ?? current.archivedPrograms)
 // getWorkout() les retrouve dès le premier rendu après le chargement.
 syncCustomWorkoutsRegistry(merged.customPrograms, merged.archivedPrograms);
 
-// Une séance adaptée doit rester adaptée après un rechargement de
+// Une séance adaptée, ou avec un exercice ajouté, doit le rester après un rechargement de
 // l'appli (fermeture de l'onglet, PWA relancée en pleine séance) :
 // on réinstalle la surcouche tout de suite, avant le premier rendu.
 // Placé APRÈS syncCustomWorkoutsRegistry pour que les séances issues
 // d'un programme importé soient déjà retrouvables.
-if (merged.session && !merged.session.isComplete && merged.sessionAdaptation) {
-const base = getBaseWorkout(merged.session.dayId);
-setSessionWorkoutOverride(base ? applyAdaptation(base, merged.sessionAdaptation) : null);
+if (merged.session && !merged.session.isComplete) {
+const workout = installSessionWorkout(merged.session, merged.sessionAdaptation);
+// Un exercice ajouté illisible a été écarté : la position peut pointer dans le vide.
+if (workout && !workout.exercises[merged.session.currentExerciseIndex]) {
+merged.session = { ...merged.session, currentExerciseIndex: 0, currentSetIndex: 0 };
+}
 } else {
 setSessionWorkoutOverride(null);
 }

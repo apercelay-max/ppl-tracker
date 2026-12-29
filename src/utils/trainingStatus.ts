@@ -1,5 +1,5 @@
 import type { CardioEntry, HistoryEntry } from '../data/types';
-import { repsCount } from './weight';
+import { isWorkingSet, repsCount } from './weight';
 import { isTimedExercise } from './muscleMap';
 import { MAX_SESSION_MS, MINUTES_PER_SET, effectiveMinutes, getMuscleRecoverySummary, recordedLoad } from './training';
 import { dayNumber } from './streak';
@@ -97,7 +97,7 @@ const performanceTrend = (history: HistoryEntry[], now: number): { trend: Perfor
       if (isTimedExercise(exId)) continue; // des secondes : pas de 1RM
       let best = 0;
       for (const s of sets) {
-        if (!s.completed) continue;
+        if (!isWorkingSet(s)) continue;
         const w = parseFloat(s.weight);
         const r = repsCount(s.reps);
         // Epley n'est fiable qu'en séries courtes.

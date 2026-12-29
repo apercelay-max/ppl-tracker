@@ -54,6 +54,10 @@ export interface SetEntry {
     weight: string;   // Saisie libre ("PDC", "45.5", …)
   reps: string;     // Saisie libre ("10", "AMRAP", "45 s", …)
   completed: boolean;
+  /** Série d'échauffement : ni volume, ni record, ni conseil. Absent = série de travail. */
+  kind?: 'warmup';
+  /** Répétitions qu'on aurait encore pu faire : 1 = « 0-1 », 2 = « 2 », 3 = « 3+ ». */
+  rir?: 1 | 2 | 3;
 }
 
 export interface ExerciseProgress {
@@ -73,6 +77,10 @@ export interface WorkoutSession {
     idleMs?: number;
     exerciseNameOverrides?: { [exerciseId: string]: string };
     disabledSupersetGroupIds?: string[];
+    /** Exercices ajoutés pour aujourd'hui seulement, après ceux du programme (qui
+     *  n'est pas modifié). Pas copié dans l'historique : leurs ids « cat-… » suffisent
+     *  à retrouver le nom. */
+    extraExercises?: Exercise[];
     /** Salle où la séance est faite (voir Réglages → Mes salles). */
     gymId?: string;
     /** Salle de passage (hôtel, maison, dehors) décrite pour CETTE séance
@@ -99,6 +107,8 @@ export interface HistoryEntry {
   // trace, une série faite sur un AUTRE mouvement venait grossir la courbe et
   // les records de l'exercice prévu au programme.
   exerciseNameOverrides?: { [exerciseId: string]: string };
+  /** Dernière correction à la main (ms) : entre deux appareils, la plus récente gagne. */
+  editedAt?: number;
 }
 
 // ─── Timer ────────────────────────────────────────────────────────────────

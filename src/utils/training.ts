@@ -1,8 +1,8 @@
-import { formatWithUnit, isPerformedSet, isTimedTarget, repsCount, snapKg } from './weight';
+import { formatWithUnit, isPerformedSet, isTimedTarget, isWarmupSet, isWorkingSet, repsCount, snapKg } from './weight';
 import { ExerciseProgress, HistoryEntry, SetEntry, WorkoutDay } from '../data/types';
 import { WORKOUTS, getBaseWorkout } from '../data/workouts';
 import { findCatalogExercise } from './catalogMatch';
-import { baseGroupOf, isMuscleGroup, isTimedExercise, lookupExercise, primaryGroupOf, resolveExerciseMuscles, volumeGroupOf } from './muscleMap';
+import { NAME_ID_PREFIX, baseGroupOf, isMuscleGroup, isTimedExercise, lookupExercise, primaryGroupOf, resolveExerciseMuscles, volumeGroupOf } from './muscleMap';
 import { calendarDaysSince, dayNumber } from './streak';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -10,7 +10,8 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Tonnage = somme (poids × reps) sur toutes les séries complétées où le
  * poids et les reps sont numériques. Les séries au poids du corps ("PDC")
- * ou sautées ne comptent pas dans le tonnage (convention classique).
+ * ou sautées ne comptent pas dans le tonnage (convention classique), ni les
+ * échauffements : bien s'échauffer ferait croire à une progression.
  */
 /**
  * Vrai si, ce jour-là, l'exercice avait été REMPLACÉ par un autre mouvement.
@@ -26,7 +27,7 @@ export const computeTonnage = (exerciseProgress: ExerciseProgress): number => {
   for (const [exId, entries] of Object.entries(exerciseProgress)) {
     if (isTimedExercise(exId)) continue; // 10 kg × 45 secondes ne font pas 450 kg
     for (const e of entries) {
-      if (!e.completed) continue;
+      if (!isWorkingSet(e)) continue;
       const w = parseFloat(e.weight);
       const r = repsCount(e.reps);
       if (!isNaN(w) && !isNaN(r)) total += w * r;
@@ -155,7 +156,7 @@ export const compareSessionToHistory = (
 
 // Gardé en mémoire : les courbes le redemandent pour chaque série de chaque séance.
 const nameKeys = new Map<string, string>();
-const nameKey = (name: string): string => {
+export const nameKey = (name: string): string => {
   let key = nameKeys.get(name);
   if (key === undefined) {
     key = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -164,53 +165,170 @@ const nameKey = (name: string): string => {
   return key;
 };
 
+/**
+ * Clé d'un exercice tel qu'il est FAIT : son identifiant, ou « nom:… » s'il est
+ * remplacé (l'identifiant reste alors celui de l'exercice prévu). Sert de clé aux
+ * notes personnelles, et d'identifiant virtuel aux fonctions de lecture ci-dessous.
+ */
+export const noteKeyFor = (exerciseId: string, replacementName?: string | null): string =>
+  replacementName && nameKey(replacementName) ? `${NAME_ID_PREFIX}${nameKey(replacementName)}` : exerciseId;
+
+/** L'exercice réellement fait ce jour-là sous cet identifiant. */
+const doneIdIn = (entry: HistoryEntry, id: string): string => noteKeyFor(id, entry.exerciseNameOverrides?.[id]);
+
 // Le nom est lu dans la séance de l'entrée : d'anciens ids ont désigné d'autres mouvements.
 const nameInEntry = (entry: HistoryEntry, id: string): string | undefined =>
-  getBaseWorkout(entry.dayId)?.exercises.find((e) => e.id === id)?.name ?? lookupExercise(id)?.name;
+  entry.exerciseNameOverrides?.[id]
+  || (getBaseWorkout(entry.dayId)?.exercises.find((e) => e.id === id)?.name ?? lookupExercise(id)?.name);
 
-/** Toutes les séries de ce mouvement dans une séance, ou null s'il n'y est pas. */
-const setsInEntry = (entry: HistoryEntry, exerciseId: string): SetEntry[] | null => {
-  const wanted = lookupExercise(exerciseId)?.name;
-  const key = wanted ? nameKey(wanted) : null;
-  let out: SetEntry[] | null = null;
+/** Mouvement cherché dans l'historique : par son identifiant, son nom, ou les deux. */
+interface ExerciseRef { id: string | null; key: string | null }
+
+const refByName = (name: string): ExerciseRef => ({ id: null, key: nameKey(name) || null });
+
+const refById = (exerciseId: string): ExerciseRef => {
+  if (exerciseId.startsWith(NAME_ID_PREFIX)) return refByName(exerciseId.slice(NAME_ID_PREFIX.length));
+  const name = lookupExercise(exerciseId)?.name;
+  return { id: exerciseId, key: name ? nameKey(name) : null };
+};
+
+/** Avec le nom affiché en plus : si ce n'est pas un nom de cet identifiant, c'est un
+ *  remplaçant, et les séries de l'exercice prévu ne doivent pas s'y mélanger. */
+const refByExercise = (history: HistoryEntry[], ex: { id: string; name: string }): ExerciseRef => {
+  const key = nameKey(ex.name);
+  const known = lookupExercise(ex.id)?.name;
+  const ownsName = !ex.id.startsWith(NAME_ID_PREFIX) && (
+    !known || nameKey(known) === key
+    || history.some((entry) => {
+      if (!entry.exerciseProgress[ex.id] || wasSubstituted(entry, ex.id)) return false;
+      return nameKey(nameInEntry(entry, ex.id) ?? '') === key;
+    })
+  );
+  return { id: ownsName ? ex.id : null, key };
+};
+
+/** Où ce mouvement a été fait dans une séance. Le nom RÉELLEMENT fait décide : une
+ *  série faite en remplacement compte pour le remplaçant, pas pour l'exercice prévu. */
+const matchesInEntry = (entry: HistoryEntry, ref: ExerciseRef): { doneId: string; sets: SetEntry[] }[] => {
+  const out: { doneId: string; sets: SetEntry[] }[] = [];
   for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
-    if (wasSubstituted(entry, id)) continue;
-    if (id !== exerciseId) {
-      const name = key && nameInEntry(entry, id);
-      if (!name || nameKey(name) !== key) continue;
+    if (id !== ref.id || wasSubstituted(entry, id)) {
+      const name = ref.key && nameInEntry(entry, id);
+      if (!name || nameKey(name) !== ref.key) continue;
     }
-    out = out ? [...out, ...sets] : sets;
+    out.push({ doneId: doneIdIn(entry, id), sets });
   }
   return out;
+};
+
+/** Toutes les séries de ce mouvement dans une séance, sans les échauffements, ou null s'il n'y est pas. */
+const setsInEntry = (entry: HistoryEntry, ref: ExerciseRef): SetEntry[] | null => {
+  const found = matchesInEntry(entry, ref);
+  if (found.length === 0) return null;
+  const sets = found.length === 1 ? found[0].sets : found.flatMap((m) => m.sets);
+  // Relu des milliers de fois par les courbes : pas de copie quand il n'y a rien à retirer.
+  return sets.some(isWarmupSet) ? sets.filter((s) => !isWarmupSet(s)) : sets;
+};
+
+/** Séries de la séance la plus récente où `read` en trouve de réellement faites. */
+const lastSets = (history: HistoryEntry[], read: (entry: HistoryEntry) => SetEntry[] | null): SetEntry[] | null => {
+  for (const entry of history) {
+    const sets = read(entry);
+    // Une série « passée » (reps « — ») est marquée completed mais n'a rien de
+    // réellement fait : sans ce filtre, un exercice sauté (ou coupé par
+    // « Raccourcir la séance ») masquait la vraie dernière perf.
+    if (sets && sets.some(isWorkingSet)) {
+      // Préremplissage : un 60,01 hérité d'une saisie en lbs se relit 60.
+      return sets.map((s) => {
+        const w = parseFloat(s.weight);
+        return !isNaN(w) && snapKg(w) !== w ? { ...s, weight: String(snapKg(w)) } : s;
+      });
+    }
+  }
+  return null;
 };
 
 /**
  * Retrouve les séries de la dernière séance où cet exercice a été fait
  * (peu importe le jour PPL), pour afficher "Dernière fois : Xkg × Y" sur
  * chaque ligne de série. `history` est déjà trié du plus récent au plus
- * ancien (unshift à chaque fin de séance).
+ * ancien (unshift à chaque fin de séance). Les échauffements n'y sont pas : la
+ * 1re série de travail se compare à la 1re série de travail.
  */
 export const getLastExerciseSets = (history: HistoryEntry[], exerciseId: string): SetEntry[] | null => {
   // D'abord le même identifiant : Push A et Push B peuvent viser d'autres reps.
   // Le même mouvement sous un autre id ne sert que s'il n'a jamais été fait ici.
-  const own = (entry: HistoryEntry) =>
-    wasSubstituted(entry, exerciseId) ? null : entry.exerciseProgress[exerciseId] ?? null;
-  for (const read of [own, (entry: HistoryEntry) => setsInEntry(entry, exerciseId)]) {
-    for (const entry of history) {
-      const sets = read(entry);
-      // Une série « passée » (reps « — ») est marquée completed mais n'a rien de
-      // réellement fait : sans ce filtre, un exercice sauté (ou coupé par
-      // « Raccourcir la séance ») masquait la vraie dernière perf.
-      if (sets && sets.some(isPerformedSet)) {
-        // Préremplissage : un 60,01 hérité d'une saisie en lbs se relit 60.
-        return sets.map((s) => {
-          const w = parseFloat(s.weight);
-          return !isNaN(w) && snapKg(w) !== w ? { ...s, weight: String(snapKg(w)) } : s;
-        });
+  const ref = refById(exerciseId);
+  return lastSets(history, (entry) => setsInEntry(entry, { id: ref.id, key: null }))
+    ?? lastSets(history, (entry) => setsInEntry(entry, ref));
+};
+
+/** Même chose pour un exercice de remplacement, connu seulement par son nom. */
+export const getLastSetsByName = (history: HistoryEntry[], name: string): SetEntry[] | null =>
+  lastSets(history, (entry) => setsInEntry(entry, refByName(name)));
+
+/** Remplaçants déjà utilisés à la place de cet exercice, le plus récent d'abord :
+ *  la même machine est souvent prise, autant reproposer le même échange. */
+export const getUsedReplacements = (history: HistoryEntry[], exerciseId: string): string[] => {
+  const names = new Map<string, string>();
+  for (const entry of history) {
+    const name = entry.exerciseNameOverrides?.[exerciseId];
+    if (!name || names.has(nameKey(name)) || !entry.exerciseProgress[exerciseId]?.some(isPerformedSet)) continue;
+    names.set(nameKey(name), name);
+  }
+  return [...names.values()];
+};
+
+/** Dernières séances de cet exercice, de la plus récente à la plus ancienne. Les
+ *  échauffements y sont : c'est un carnet à relire, pas une statistique. */
+export const getExerciseSessions = (
+  history: HistoryEntry[],
+  ex: { id: string; name: string },
+  limit = 8
+): { entryId: string; date: number; note?: string; sets: SetEntry[] }[] => {
+  const ref = refByExercise(history, ex);
+  const out: { entryId: string; date: number; note?: string; sets: SetEntry[] }[] = [];
+  for (const entry of history) {
+    if (out.length >= limit) break;
+    const sets = matchesInEntry(entry, ref).flatMap((m) => m.sets).filter(isPerformedSet);
+    if (sets.length === 0) continue;
+    out.push({ entryId: entry.id, date: entry.date, ...(entry.note ? { note: entry.note } : {}), sets });
+  }
+  return out;
+};
+
+/**
+ * Progression sans charge : elle se lit en répétitions (ou en secondes pour le
+ * gainage). Sert aussi à dater la dernière fois, avec ou sans charge.
+ */
+export const getBodyweightProgress = (history: HistoryEntry[], ex: { id: string; name: string }) => {
+  const ref = refByExercise(history, ex);
+  const points: { date: number; value: number }[] = [];
+  const units = new Set<'reps' | 's'>();
+  let lastDate: number | null = null;
+  for (const entry of history) {
+    let best = 0;
+    for (const { doneId, sets } of matchesInEntry(entry, ref)) {
+      for (const s of sets) {
+        if (!isWorkingSet(s)) continue;
+        lastDate = Math.max(lastDate ?? 0, entry.date);
+        const timed = isTimedExercise(doneId) || isTimedTarget(s.reps);
+        const n = parseInt(s.reps, 10) * (/min/i.test(s.reps) ? 60 : 1);
+        if (!(n > 0)) continue;
+        units.add(timed ? 's' : 'reps');
+        best = Math.max(best, n);
       }
     }
+    if (best > 0) points.push({ date: entry.date, value: best });
   }
-  return null;
+  // Secondes et répétitions mélangées : ni courbe ni record comparables.
+  const unit = units.size === 1 ? [...units][0] : null;
+  return {
+    lastDate,
+    unit,
+    points: unit ? points.reverse() : [], // plus ancien → plus récent
+    best: unit ? Math.max(...points.map((p) => p.value)) : 0,
+  };
 };
 
 export type LoadStatus = {
@@ -276,11 +394,11 @@ export const getAllExercises = (history: HistoryEntry[]): { id: string; name: st
   // réellement faits (sinon la liste est noyée d'exercices d'un programme
   // qu'on ne suit pas).
   const done = new Set<string>();
-  // Une série passée ou faite sur un mouvement de remplacement ne compte pas :
-  // l'exercice apparaîtrait sans aucune perf à montrer.
+  // Une série passée, d'échauffement ou faite sur un mouvement de remplacement ne
+  // compte pas : l'exercice apparaîtrait sans aucune perf à montrer.
   for (const entry of history) {
     for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
-      if (!wasSubstituted(entry, id) && sets.some(isPerformedSet)) done.add(id);
+      if (!wasSubstituted(entry, id) && sets.some(isWorkingSet)) done.add(id);
     }
   }
   const list = history.length === 0 ? [...ALL_EXERCISES] : ALL_EXERCISES.filter((e) => done.has(e.id));
@@ -314,6 +432,15 @@ export const getAllExercises = (history: HistoryEntry[]): { id: string; name: st
     names.add(key);
     return true;
   });
+  // Les remplaçants qu'aucun programme ne contient : leur seul identifiant est leur nom.
+  for (const entry of history) {
+    for (const [id, name] of Object.entries(entry.exerciseNameOverrides ?? {})) {
+      const key = name ? nameKey(name) : '';
+      if (!key || names.has(key) || !entry.exerciseProgress[id]?.some(isWorkingSet)) continue;
+      names.add(key);
+      unique.push({ id: noteKeyFor(id, name), name, muscleGroup: entryGroupOf(entry, id) ?? 'AUTRE' });
+    }
+  }
   allExercisesCache.set(history, unique);
   return unique;
 };
@@ -333,13 +460,35 @@ export const getAllExercises = (history: HistoryEntry[]): { id: string; name: st
 export const getMaxWeightEver = (history: HistoryEntry[], exerciseId: string): number => {
   let max = 0;
   if (isTimedExercise(exerciseId)) return max;
+  const ref = refById(exerciseId);
   for (const entry of history) {
-    const sets = setsInEntry(entry, exerciseId);
+    const sets = setsInEntry(entry, ref);
     if (!sets) continue;
     for (const s of sets) {
-      if (!s.completed) continue;
+      if (!isWorkingSet(s)) continue;
       const w = snapKg(parseFloat(s.weight));
       if (!isNaN(w) && w > max) max = w;
+    }
+  }
+  return max;
+};
+
+/** Même chose pour un exercice de remplacement, connu par son nom. 0 si aucune charge. */
+export const getMaxWeightByName = (history: HistoryEntry[], name: string): number =>
+  nameKey(name) ? getMaxWeightEver(history, `${NAME_ID_PREFIX}${nameKey(name)}`) : 0;
+
+/** Plus grand nombre de répétitions faites SANS charge (tractions, pompes…), 0 si aucune.
+ *  Les séries lestées n'entrent pas : 8 tractions avec 10 kg ne se comparent pas à 12 sans rien. */
+export const getMaxRepsEver = (history: HistoryEntry[], exerciseId: string, replacementName?: string | null): number => {
+  const doneId = noteKeyFor(exerciseId, replacementName);
+  if (isTimedExercise(doneId)) return 0; // des secondes
+  const ref = refById(doneId);
+  let max = 0;
+  for (const entry of history) {
+    for (const s of setsInEntry(entry, ref) ?? []) {
+      if (!isWorkingSet(s) || parseFloat(s.weight) > 0) continue;
+      const reps = repsCount(s.reps);
+      if (reps > max) max = reps;
     }
   }
   return max;
@@ -348,12 +497,13 @@ export const getMaxWeightEver = (history: HistoryEntry[], exerciseId: string): n
 export const getExerciseWeightHistory = (history: HistoryEntry[], exerciseId: string): ExerciseHistoryPoint[] => {
   const points: ExerciseHistoryPoint[] = [];
   if (isTimedExercise(exerciseId)) return points;
+  const ref = refById(exerciseId);
   for (const entry of history) {
-    const sets = setsInEntry(entry, exerciseId);
+    const sets = setsInEntry(entry, ref);
     if (!sets) continue;
     let max = 0;
     for (const s of sets) {
-      if (!s.completed) continue;
+      if (!isWorkingSet(s)) continue;
       const w = snapKg(parseFloat(s.weight));
       if (!isNaN(w) && w > max) max = w;
     }
@@ -380,12 +530,14 @@ export interface E1RMPoint {
  */
 export const getExerciseE1RMHistory = (history: HistoryEntry[], exerciseId: string): E1RMPoint[] => {
   const points: E1RMPoint[] = [];
+  if (isTimedExercise(exerciseId)) return points;
+  const ref = refById(exerciseId);
   for (const entry of history) {
-    const sets = isTimedExercise(exerciseId) ? null : setsInEntry(entry, exerciseId);
+    const sets = setsInEntry(entry, ref);
     if (!sets) continue;
     let best = 0;
     for (const s of sets) {
-      if (!s.completed) continue;
+      if (!isWorkingSet(s)) continue;
       const w = parseFloat(s.weight);
       const r = repsCount(s.reps);
       if (isNaN(w) || isNaN(r) || r <= 0) continue;
@@ -400,11 +552,13 @@ export const getExerciseE1RMHistory = (history: HistoryEntry[], exerciseId: stri
 /** Meilleur 1RM estimé jamais atteint sur un exercice (formule d'Epley). */
 export const getMaxE1RMEver = (history: HistoryEntry[], exerciseId: string): number => {
   let max = 0;
+  if (isTimedExercise(exerciseId)) return max;
+  const ref = refById(exerciseId);
   for (const entry of history) {
-    const sets = isTimedExercise(exerciseId) ? null : setsInEntry(entry, exerciseId);
+    const sets = setsInEntry(entry, ref);
     if (!sets) continue;
     for (const s of sets) {
-      if (!s.completed) continue;
+      if (!isWorkingSet(s)) continue;
       const w = parseFloat(s.weight);
       const r = repsCount(s.reps);
       if (isNaN(w) || isNaN(r) || r <= 0) continue;
@@ -430,12 +584,13 @@ const personalRecords = (history: HistoryEntry[]): PersonalRecordEvent[] => {
 
   for (const entry of [...history].reverse()) { // plus ancien → plus récent
     const inEntry = new Map<string, { exerciseId: string; name?: string; max: number }>();
-    for (const [exerciseId, sets] of Object.entries(entry.exerciseProgress)) {
-      if (wasSubstituted(entry, exerciseId) || isTimedExercise(exerciseId)) continue;
-      const name = nameInEntry(entry, exerciseId);
-      const key = name ? nameKey(name) : exerciseId;
+    for (const [id, sets] of Object.entries(entry.exerciseProgress)) {
+      const exerciseId = doneIdIn(entry, id);
+      if (isTimedExercise(exerciseId)) continue;
+      const name = nameInEntry(entry, id);
+      const key = name ? nameKey(name) : id;
       for (const s of sets) {
-        if (!s.completed) continue;
+        if (!isWorkingSet(s)) continue;
         const w = snapKg(parseFloat(s.weight));
         if (!isNaN(w) && w > (inEntry.get(key)?.max ?? 0)) inEntry.set(key, { exerciseId, name, max: w });
       }
@@ -542,8 +697,8 @@ export interface PlateauExercise {
  *    plateau ;
  *  - l'exercice doit avoir été fait récemment, sinon ce n'est pas un plateau
  *    mais un exercice abandonné ;
- *  - les séances où l'exercice a été remplacé sont déjà exclues en amont, par
- *    getExerciseE1RMHistory.
+ *  - les séances où l'exercice a été remplacé sont déjà comptées en amont pour
+ *    le remplaçant, par getExerciseE1RMHistory.
  *
  * Le 1RM estimé est une ESTIMATION (formule d'Epley) : à lire comme une
  * tendance, pas comme une mesure de force.
@@ -625,7 +780,7 @@ export const groupsForHistory = (history: HistoryEntry[]): string[] => {
   const worked = new Set<string>();
   for (const entry of history) {
     for (const [exId, sets] of Object.entries(entry.exerciseProgress)) {
-      if (!sets.some(isPerformedSet)) continue;
+      if (!sets.some(isWorkingSet)) continue;
       const group = entryGroupOf(entry, exId);
       if (group) worked.add(group);
     }
@@ -653,7 +808,7 @@ export const getMuscleGroupsStatus = (history: HistoryEntry[]): MuscleGroupStatu
     for (const entry of history) {
       if (entry.date > now) continue; // horloge faussée : sinon « -3 j »
       const worked = Object.entries(entry.exerciseProgress).some(
-        ([exId, sets]) => entryGroupOf(entry, exId) === group && sets.some(isPerformedSet)
+        ([exId, sets]) => entryGroupOf(entry, exId) === group && sets.some(isWorkingSet)
       );
       if (worked) { lastDate = entry.date; break; } // history triée du + récent au + ancien
     }
@@ -717,7 +872,7 @@ export const getMuscleRecoveryStatus = (history: HistoryEntry[]): MuscleRecovery
     for (const entry of history) {
       if (entry.date > now) continue; // horloge faussée : sinon « -3 j »
       const worked = Object.entries(entry.exerciseProgress).some(
-        ([exId, sets]) => entryGroupOf(entry, exId) === group && sets.some(isPerformedSet)
+        ([exId, sets]) => entryGroupOf(entry, exId) === group && sets.some(isWorkingSet)
       );
       if (worked) { lastDate = entry.date; break; } // history triée du + récent au + ancien
     }
@@ -789,9 +944,9 @@ export const getMuscleGroupVolume = (history: HistoryEntry[], weeks = 4, program
     if (entry.date < cutoff || entry.date > now) continue;
     for (const [exId, sets] of Object.entries(entry.exerciseProgress)) {
       const group = entryGroupOf(entry, exId);
-      if (!group || isTimedExercise(exId)) continue;
+      if (!group || isTimedExercise(doneIdIn(entry, exId))) continue;
       for (const s of sets) {
-        if (!s.completed) continue;
+        if (!isWorkingSet(s)) continue;
         const w = parseFloat(s.weight);
         const r = repsCount(s.reps);
         if (!isNaN(r)) {
@@ -911,7 +1066,7 @@ export const getBodyIntensityFromHistory = (history: HistoryEntry[], days = 9): 
     for (const [exId, sets] of Object.entries(entry.exerciseProgress)) {
       const group = entryGroupOf(entry, exId);
       if (!group) continue;
-      const completedCount = sets.filter(isPerformedSet).length;
+      const completedCount = sets.filter(isWorkingSet).length;
       if (completedCount > 0) setsByGroup[group] = (setsByGroup[group] ?? 0) + completedCount;
     }
   }
@@ -983,7 +1138,7 @@ export interface EffectiveVolume {
 
 /**
  * Séries effectives par muscle et par semaine sur les `weeks` dernières
- * semaines. Compte toutes les séries validées, quel que soit le programme
+ * semaines. Compte toutes les séries de travail, quel que soit le programme
  * qui les a produites (voir muscleMap).
  *
  * Une série non chiffrée (poids du corps, gainage au temps) compte comme
@@ -998,7 +1153,7 @@ export const getEffectiveWeeklySets = (history: HistoryEntry[], weeks = 1): Effe
   for (const entry of history) {
     if (entry.date < cutoff || entry.date > now) continue;
     for (const [exId, sets] of Object.entries(entry.exerciseProgress)) {
-      const done = sets.filter(isPerformedSet).length;
+      const done = sets.filter(isWorkingSet).length;
       if (done === 0) continue;
       const overrideName = entry.exerciseNameOverrides?.[exId];
       // Un exercice peut créditer deux fois le même groupe une fois les alias
@@ -1040,7 +1195,7 @@ export const getDirectSetsByHead = (history: HistoryEntry[], weeks = 1): { group
   for (const entry of history) {
     if (entry.date < cutoff || entry.date > now) continue;
     for (const [exId, sets] of Object.entries(entry.exerciseProgress)) {
-      const done = sets.filter(isPerformedSet).length;
+      const done = sets.filter(isWorkingSet).length;
       if (done === 0) continue;
       const groups = new Set<string>();
       for (const { group, weight } of resolveExerciseMuscles(exId, entry.exerciseNameOverrides?.[exId])) {
@@ -1131,7 +1286,7 @@ export const rpeOfSet = (weight: number, reps: number, e1rm: number): number | n
 // quand tu y arrives, tu montes d'un cran et tu repars du bas.
 //
 // Volontairement conservateur : on ne propose de monter que si toutes les
-// séries prévues ont été faites, et on ne propose jamais de baisser sur une
+// séries de travail de la séance ont été faites (échauffements à part), et on ne propose jamais de baisser sur une
 // seule mauvaise série (un mauvais jour n'est pas une régression).
 
 export interface LoadSuggestion {
@@ -1153,7 +1308,7 @@ export const parseRepRange = (targetReps: string): { min: number; max: number; o
 };
 
 export const suggestNextLoad = (
-  lastSets: SetEntry[],
+  setsLastTime: SetEntry[],
   targetReps: string,
   plannedSets: number,
   incrementKg: number,
@@ -1162,6 +1317,7 @@ export const suggestNextLoad = (
   const range = parseRepRange(targetReps);
   if (!range || isTimedTarget(targetReps)) return null; // une durée n'a pas de fourchette de reps
 
+  const lastSets = setsLastTime.filter((s) => !isWarmupSet(s));
   const done = lastSets.filter(isPerformedSet); // une série « passée » (reps « — ») n'est pas une perf
   if (done.length === 0) return null;
 
@@ -1170,7 +1326,10 @@ export const suggestNextLoad = (
   if (weights.length === 0 || reps.length !== done.length) return null;
 
   const weight = Math.max(...weights);
-  const allSetsDone = done.length >= plannedSets;
+  // Une série retirée exprès ne bloque pas la montée, une série passée si. Et il en
+  // faut au moins la moitié : une seule bonne série ne prouve rien.
+  const neededSets = Math.min(plannedSets, Math.max(lastSets.length, Math.ceil(plannedSets / 2)));
+  const allSetsDone = done.length >= neededSets;
   const everySetAtTop = reps.every((r) => r >= range.max);
   const worstSet = Math.min(...reps);
   // Les répétitions ne prouvent quelque chose qu'à la charge où elles ont été

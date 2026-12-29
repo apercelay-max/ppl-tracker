@@ -94,3 +94,10 @@ export const repsCount = (reps: string): number => (isTimedTarget(reps) ? NaN : 
 /** Série réellement faite : validée ET pas simplement « passée » (reps = « — »). */
 export const isPerformedSet = (s: { completed: boolean; reps: string }): boolean =>
   s.completed && s.reps !== '—';
+
+/** Série d'échauffement : elle prépare, elle ne dit rien du niveau. (`reps` : juste pour reconnaître une série.) */
+export const isWarmupSet = (s: { reps: string; kind?: 'warmup' }): boolean => s.kind === 'warmup';
+
+/** Série de travail : réellement faite ET pas un échauffement. C'est elle qu'on compte partout. */
+export const isWorkingSet = (s: { completed: boolean; reps: string; kind?: 'warmup' }): boolean =>
+  isPerformedSet(s) && !isWarmupSet(s);

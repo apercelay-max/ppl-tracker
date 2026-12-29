@@ -4,7 +4,7 @@ import { DumbbellIcon, ChartIcon, ListIcon, TimerIcon } from './NavIcons';
 // Barre du bas pendant une seance : meme traitement "verre liquide" que la
 // NavBar principale (voir NavBar.tsx), reduite a 2 onglets fixes (pas de
 // tiroir +, pas d'epinglage) puisque c'est une mini barre contextuelle.
-// D'autres onglets pourront s'ajouter ici plus tard (Leo, juillet 2026).
+// D'autres onglets pourront s'ajouter ici plus tard.
 
 export type SessionTabId = 'exercise' | 'stats' | 'programme' | 'repos';
 

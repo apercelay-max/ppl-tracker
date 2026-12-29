@@ -23,7 +23,7 @@
 // Chaque constante porte sa source : si un jour tu changes un chiffre,
 // tu sais ce que tu contredis.
 
-import { formatWithUnit, isPerformedSet, isTimedTarget } from './weight';
+import { formatWithUnit, isTimedTarget, isWarmupSet, isWorkingSet } from './weight';
 import type { HistoryEntry, SetEntry, WorkoutDay } from '../data/types';
 import { computeTonnage, parseRepRange, detectPlateaus, getDirectSetsByHead, getEffectiveWeeklySets, suggestNextLoad } from './training';
 import { calendarDaysSince } from './streak';
@@ -95,12 +95,15 @@ const numericReps = (entry: SetEntry): number | null => {
  * fourchette n'a pas besoin de commentaire, et un conseil à chaque série
  * deviendrait du bruit qu'on arrête de lire.
  *
+ * Les échauffements sont ignorés : légers exprès, ils feraient conseiller de
+ * monter. « Série 2 » est donc la 2e série de travail, comme à l'écran.
+ *
  * `formatKg` est fourni par l'appelant pour que le poids s'affiche dans
  * l'unité choisie (kg ou lbs) sans que ce module ait à la connaître.
  * `baseKg` est le poids de la barre (0 pour les haltères et les machines).
  */
 export const getSetCoaching = (
-  sets: SetEntry[],
+  allSets: SetEntry[],
   targetReps: string,
   incrementKg: number,
   formatKg: (kg: number) => string,
@@ -108,6 +111,8 @@ export const getSetCoaching = (
 ): CoachTip | null => {
   const range = parseRepRange(targetReps);
   if (!range || isTimedTarget(targetReps) || !isFinite(incrementKg) || incrementKg <= 0) return null;
+
+  const sets = allSets.filter((s) => !isWarmupSet(s));
 
   // Plus rien à faire sur cet exercice : un conseil de charge n'aurait plus
   // de série sur laquelle s'appliquer.
@@ -204,7 +209,8 @@ export const getNextTimeSuggestion = (
 ): CoachTip | null => {
   const range = parseRepRange(targetReps);
   if (!range || !isFinite(incrementKg) || incrementKg <= 0) return null;
-  const suggestion = suggestNextLoad(sets.filter(isPerformedSet), targetReps, plannedSets, incrementKg, formatKg);
+  // Séries passées comprises : elles comptent comme non réussies.
+  const suggestion = suggestNextLoad(sets, targetReps, plannedSets, incrementKg, formatKg);
   if (!suggestion) return null;
   const weight = Math.round(suggestion.weight * 100) / 100;
   if (suggestion.kind === 'up') {
@@ -237,7 +243,7 @@ const agoLabel = (ts: number): string => {
 const groupLabel = (group: string): string => group.charAt(0) + group.slice(1).toLowerCase();
 
 const countCompletedSets = (entry: HistoryEntry): number =>
-  Object.values(entry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isPerformedSet).length, 0);
+  Object.values(entry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isWorkingSet).length, 0);
 
 const tonnageOf = (entry: HistoryEntry): number => entry.tonnage ?? computeTonnage(entry.exerciseProgress);
 
@@ -253,7 +259,7 @@ const readLoadFit = (entry: HistoryEntry, workout: WorkoutDay | undefined): { to
   if (!workout) return { tooHeavy, tooLight };
 
   for (const exercise of workout.exercises) {
-    const sets = entry.exerciseProgress[exercise.id];
+    const sets = entry.exerciseProgress[exercise.id]?.filter((s) => !isWarmupSet(s));
     if (!sets) continue;
     // Un exercice remplacé en séance a été fait sur un autre mouvement : sa
     // fourchette n'est plus celle du programme, on ne le juge pas.

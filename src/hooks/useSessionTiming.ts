@@ -64,7 +64,8 @@ export const useSessionTiming = (
 
   for (const ex of workout.exercises) {
     const entries = session.exerciseProgress[ex.id] ?? [];
-    const totalSets = Math.max(ex.sets, entries.length);
+    // Les séries de la séance, pas celles du programme : une série retirée ne revient pas.
+    const totalSets = entries.length || ex.sets;
     const doneCount = entries.filter((e) => e.completed).length;
     const perSetSeconds = (SECONDS_PER_SET + (customRestSeconds[ex.id] ?? ex.restSeconds)) * factor;
     doneSets += doneCount;
