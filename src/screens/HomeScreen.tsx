@@ -1,4 +1,4 @@
-import { isPerformedSet } from '../utils/weight';
+import { isWorkingSet } from '../utils/weight';
 import React, { useEffect, useRef, useState } from 'react';
 import { DataIcon } from '../components/DataIcon';
 import { MESOCYCLE_WEEKS, getMesocycleWeekForDate, getProgressionWeek, getWorkout } from '../data/workouts';
@@ -27,7 +27,7 @@ import { IconActivity, IconBarChart, IconBattery, IconClock, IconClose, IconGaug
 import { useFlip } from '../hooks/useFlip';
 import { useScrollTilt } from '../hooks/useScrollTilt';
 import { GoalNumber } from '../components/GoalNumber';
-import { DELETED_SESSION_NAME, deletedWorkout, formatReps, formatTotal, sentenceCase, shortExerciseName, splitTotal } from '../utils/homeProgram';
+import { DELETED_SESSION_NAME, deletedWorkout, formatReps, formatTotal, isCycleComplete, sentenceCase, shortExerciseName, splitTotal } from '../utils/homeProgram';
 import { formatWithUnit } from '../utils/weight';
 
 const CARDIO_TYPES: CardioActivityType[] = ['velo', 'marche', 'course', 'autre'];
@@ -276,6 +276,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   // Remonté ici (et non juste au-dessus de « prochaine séance ») parce que le
   // rappel superset a besoin de savoir si la prochaine séance est un Push.
   const nextWorkout = activeProgram.workouts.find((w) => !cycleDoneIds.includes(w.id)) ?? activeProgram.workouts[0];
+  // Cycle bouclé : on repart de la première séance, donc on le dit et on ne grise plus la liste.
+  const cycleComplete = isCycleComplete(activeProgram, cycleDoneIds);
 
   const cycleSection = homeSections.cycle && activeProgramId === 'strict-v10' && (
     <div key="cycle" className="glass-card" style={{ ...weekCard, ...(homeSectionColors.cycle ? { borderLeft: `3px solid ${cycleColor}` } : {}) }}>
@@ -329,7 +331,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
         {activeProgram.workouts.map((workout, idx) => {
           const accent = activeProgram.dayAccents[workout.id] ?? FALLBACK_ACCENT;
           const typeLabel = activeProgram.dayTypeLabels[workout.id] ?? '';
-          const isDone = cycleDoneIds.includes(workout.id);
+          const isDone = !cycleComplete && cycleDoneIds.includes(workout.id);
           return (
             <button
               key={workout.id}
@@ -705,16 +707,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const showProgram = isWide && !homeEditMode;
 
   const nextSessionSection = homeSections.nextSession && !resumeWorkout && nextWorkout && (
-    <section key="nextSession" className="glass-card home-hero" aria-label="Prochaine séance">
+    <section key="nextSession" className="glass-card home-hero" aria-label={cycleComplete ? 'Cycle terminé, on repart' : 'Prochaine séance'}>
       {/* Sur téléphone ce conteneur disparaît de la mise en page (display: contents) : la carte garde ses deux blocs, comme avant. */}
       <div className="home-hero-left">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="home-hero-head">
             <span className="home-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--h-text2)' }}>
               <span style={{ width: 8, height: 8, borderRadius: 4, background: dayAccent }} aria-hidden="true" />
-              Prochaine séance
+              {cycleComplete ? 'Cycle terminé, on repart' : 'Prochaine séance'}
             </span>
-            <span className="home-small">{[activeProgram.dayTypeLabels[nextWorkout.id], `J${nextWorkout.dayNumber}`].filter(Boolean).join(' · ')}</span>
+            <span className="home-small" style={{ whiteSpace: 'nowrap' }}>{[activeProgram.dayTypeLabels[nextWorkout.id], `J${nextWorkout.dayNumber}`].filter(Boolean).join(' · ')}</span>
           </div>
           <h2 className="home-hero-title">{nextWorkout.name}</h2>
           <div className="home-chips">
@@ -764,7 +766,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
   const lastSessionSection = homeSections.lastSession && lastEntry && (() => {
     const lastWorkoutMeta = getWorkout(lastEntry.dayId);
     const tonnage = lastEntry.tonnage ?? computeTonnage(lastEntry.exerciseProgress);
-    const setsCount = Object.values(lastEntry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isPerformedSet).length, 0);
+    const setsCount = Object.values(lastEntry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isWorkingSet).length, 0);
     const durationMin = Math.round(lastEntry.durationMs / 60000);
     const accent = activeProgram.dayAccents[lastEntry.dayId] ?? FALLBACK_ACCENT;
     return (

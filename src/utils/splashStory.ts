@@ -1,7 +1,7 @@
 import type { HistoryEntry } from '../data/types';
 import { getWorkout } from '../data/workouts';
 import { computeTonnage } from './training';
-import { isPerformedSet, kgToLbs, type WeightUnit } from './weight';
+import { isWorkingSet, kgToLbs, type WeightUnit } from './weight';
 
 /**
  * Petite carte affichée sur l'écran de démarrage : un souvenir de la dernière
@@ -44,10 +44,11 @@ const exerciseName = (entry: HistoryEntry, id: string): string =>
   ?? getWorkout(entry.dayId)?.exercises.find((e) => e.id === id)?.name
   ?? id;
 
+// Séries de travail seulement : un échauffement lourd n'est pas un record.
 const bestSet = (entry: HistoryEntry, id: string): { w: number; r: number } | null => {
   let best: { w: number; r: number } | null = null;
   for (const s of entry.exerciseProgress[id] ?? []) {
-    if (!isPerformedSet(s)) continue;
+    if (!isWorkingSet(s)) continue;
     const w = parseFloat((s.weight ?? '').replace(',', '.'));
     const r = parseInt(s.reps, 10);
     if (isNaN(w) || w <= 0) continue;
@@ -91,13 +92,16 @@ const findRecord = (history: HistoryEntry[], unit: WeightUnit): SplashStory | nu
 };
 
 const recapDetails = (last: HistoryEntry, unit: WeightUnit) => {
-  const sets = Object.values(last.exerciseProgress).flat().filter(isPerformedSet).length;
-  const exercises = Object.values(last.exerciseProgress).filter((s) => s.some(isPerformedSet)).length;
+  const sets = Object.values(last.exerciseProgress).flat().filter(isWorkingSet).length;
+  const exercises = Object.values(last.exerciseProgress).filter((s) => s.some(isWorkingSet)).length;
   const tonnage = last.tonnage ?? computeTonnage(last.exerciseProgress);
   const d: { label: string; value: string }[] = [];
   if (last.durationMs > 0) d.push({ label: 'Durée', value: `${Math.max(1, Math.round(last.durationMs / 60000))} min` });
-  d.push({ label: 'Exercices', value: nf(exercises) });
-  d.push({ label: 'Séries faites', value: nf(sets) });
+  // Séance faite seulement d'échauffements : « 0 série » n'aurait pas de sens.
+  if (sets > 0) {
+    d.push({ label: 'Exercices', value: nf(exercises) });
+    d.push({ label: 'Séries faites', value: nf(sets) });
+  }
   if (tonnage > 0) d.push({ label: 'Charge totale', value: fmtW(tonnage, unit) });
   if (last.rpe) d.push({ label: 'Ressenti', value: `${last.rpe}/10` });
   return { d, tonnage };

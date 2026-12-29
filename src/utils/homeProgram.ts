@@ -30,3 +30,8 @@ export const splitTotal = (kg: number, unit: WeightUnit): { num: string; unit: s
 /** Le programme importé a été supprimé : on ne montre jamais son identifiant technique. */
 export const DELETED_SESSION_NAME = 'Séance supprimée du programme';
 export const deletedWorkout = { name: DELETED_SESSION_NAME, exercises: [] } as unknown as WorkoutDay;
+
+/** Toutes les séances du programme sont faites : l'accueil annonce alors un nouveau cycle, au lieu de
+ *  proposer une séance affichée en même temps comme « Fait ce cycle ». */
+export const isCycleComplete = (program: { workouts: { id: string }[] }, cycleDoneIds: string[]): boolean =>
+  program.workouts.length > 0 && program.workouts.every((w) => cycleDoneIds.includes(w.id));

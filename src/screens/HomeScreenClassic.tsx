@@ -1,11 +1,11 @@
 // Version « classique » de l'accueil, gardée à l'identique pour le réglage
 // Style de l'interface → Classique. Le style actuel est dans HomeScreen.tsx.
-import { isPerformedSet } from '../utils/weight';
+import { isWorkingSet } from '../utils/weight';
 import React, { useEffect, useRef, useState } from 'react';
 import { DataIcon } from '../components/DataIcon';
 import { MESOCYCLE_WEEKS, getMesocycleWeekForDate, getProgressionWeek, getWorkout } from '../data/workouts';
 import { getProgram } from '../data/programs';
-import { DELETED_SESSION_NAME, deletedWorkout, formatTotal, shortExerciseName } from '../utils/homeProgram';
+import { DELETED_SESSION_NAME, deletedWorkout, formatTotal, isCycleComplete, shortExerciseName } from '../utils/homeProgram';
 import { formatWithUnit } from '../utils/weight';
 import { useWorkoutStore, CARDIO_TYPE_LABELS } from '../store/workoutStore';
 import type { HomeSectionKey } from '../store/workoutStore';
@@ -281,6 +281,8 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
   // Remonté ici (et non juste au-dessus de « prochaine séance ») parce que le
   // rappel superset a besoin de savoir si la prochaine séance est un Push.
   const nextWorkout = activeProgram.workouts.find((w) => !cycleDoneIds.includes(w.id)) ?? activeProgram.workouts[0];
+  // Cycle bouclé : on repart de la première séance, donc on le dit et on ne grise plus la liste.
+  const cycleComplete = isCycleComplete(activeProgram, cycleDoneIds);
 
   const cycleSection = homeSections.cycle && activeProgramId === 'strict-v10' && (
     <div key="cycle" className="glass-card" style={{ ...weekCard, ...(homeSectionColors.cycle ? { borderLeft: `3px solid ${cycleColor}` } : {}) }}>
@@ -334,7 +336,7 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
         {activeProgram.workouts.map((workout, idx) => {
           const accent = activeProgram.dayAccents[workout.id] ?? FALLBACK_ACCENT;
           const typeLabel = activeProgram.dayTypeLabels[workout.id] ?? '';
-          const isDone = cycleDoneIds.includes(workout.id);
+          const isDone = !cycleComplete && cycleDoneIds.includes(workout.id);
           return (
             <button
               key={workout.id}
@@ -669,7 +671,7 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
         <span style={{ display: 'inline-flex' }}><IconTarget size={20} color={nextColor} /></span>
       </div>
       <div style={{ textAlign: 'left', flex: 1, minWidth: 0 }}>
-        <p style={{ color: nextColor, fontSize: 9, fontWeight: 700, letterSpacing: 1.5, marginBottom: 3 }}>PROCHAINE SÉANCE</p>
+        <p style={{ color: nextColor, fontSize: 9, fontWeight: 700, letterSpacing: 1.5, marginBottom: 3 }}>{cycleComplete ? 'CYCLE TERMINÉ, ON REPART' : 'PROCHAINE SÉANCE'}</p>
         <p style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 800 }}>{nextWorkout.name}</p>
         <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>{nextWorkout.muscleGroups}</p>
         {/* Grand écran : la place est là, on montre le programme d'un coup d'œil. */}
@@ -695,7 +697,7 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
   const lastSessionSection = homeSections.lastSession && lastEntry && (() => {
     const lastWorkoutMeta = getWorkout(lastEntry.dayId);
     const tonnage = lastEntry.tonnage ?? computeTonnage(lastEntry.exerciseProgress);
-    const setsCount = Object.values(lastEntry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isPerformedSet).length, 0);
+    const setsCount = Object.values(lastEntry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isWorkingSet).length, 0);
     const durationMin = Math.round(lastEntry.durationMs / 60000);
     const accent = activeProgram.dayAccents[lastEntry.dayId] ?? FALLBACK_ACCENT;
     return (

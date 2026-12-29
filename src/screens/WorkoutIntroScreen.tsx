@@ -7,9 +7,8 @@ import { Exercise } from '../data/types';
 import { getMuscleRecoveryStatus, getLastExerciseSets } from '../utils/training';
 import { getProgressionWeek } from '../data/workouts';
 import { formatWeightForDisplay, weightUnitLabel } from '../utils/weight';
-import { findCatalogExercise } from '../utils/catalogMatch';
-import { getGuide } from '../data/exercisesCatalog';
 import { ExerciseAnimation } from '../components/ExerciseAnimation';
+import { ExerciseGuide } from '../components/ExerciseGuide';
 import { useWorkoutStore } from '../store/workoutStore';
 import { SessionAdaptSheet } from '../components/SessionAdaptSheet';
 import { GymPickerSheet } from '../components/GymPickerSheet';
@@ -300,8 +299,6 @@ onTouchStart={onHandleTouchStart}
 <div className={uiStyle === 'classique' ? undefined : uiStyle === 'sport' ? 'sv2-tokens ui-sport' : uiStyle === 'epure' ? 'sv2-tokens ui-epure' : 'sv2-tokens'}>
 {(() => {
 const ex = detailExercise;
-const catalog = findCatalogExercise(ex.id, ex.name);
-const guide = catalog ? getGuide(catalog) : undefined;
 const last = getLastExerciseSets(history, ex.id)?.filter((s) => s.completed && s.reps !== '—') ?? [];
 const rest = ex.restMode === 'superset' && ex.supersetOrder === 1
 ? 'Enchaîné avec le suivant'
@@ -330,18 +327,10 @@ Number.isFinite(parseFloat(s.weight))
 </p>
 )}
 {ex.notes && <p style={previewText}>Note du coach : {ex.notes}</p>}
-{guide && (
-<>
 <button onClick={() => setHowOpen((v) => !v)} style={howBtn} aria-expanded={howOpen}>
 {howOpen ? 'Masquer les explications' : 'Comment faire ?'}
 </button>
-{howOpen && (
-<ol style={{ ...previewText, paddingLeft: 18 }}>
-{guide.steps.map((step) => <li key={step} style={{ marginBottom: 4 }}>{step}</li>)}
-</ol>
-)}
-</>
-)}
+{howOpen && <div style={guideBox}><ExerciseGuide exerciseId={ex.id} name={ex.name} /></div>}
 <button
 onClick={() => { closeSheet(); handleStartClick(); }}
 style={{ ...startBtn, flex: 'none', background: `linear-gradient(135deg, ${accent}, var(--brand-2))` }}
@@ -503,7 +492,9 @@ maxHeight: '85vh', overflowY: 'auto', willChange: 'transform',
 };
 const sheetHandleZone: React.CSSProperties = {
 padding: '14px 0 12px', margin: '0 -20px 4px', touchAction: 'none', cursor: 'grab',
-display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', minHeight: 44,
+display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 44,
+// Collée en haut : la fiche dépliée est longue, et la croix doit rester à portée.
+position: 'sticky', top: 0, zIndex: 1, background: 'var(--bg-card-solid, var(--bg-card))',
 };
 const sheetHandle: React.CSSProperties = {
 width: 36, height: 4, borderRadius: 2, background: 'var(--border-strong)',
@@ -531,6 +522,8 @@ border: '1px solid var(--h-line, var(--border-mid))', color: 'var(--h-text2, var
 const previewText: React.CSSProperties = {
 margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--h-text2, var(--text-secondary))',
 };
+// Même couleur que la note juste au-dessus : le gris du guide était trop pâle ici en style Sport.
+const guideBox = { '--text-muted': 'var(--h-text2, var(--text-secondary))' } as React.CSSProperties;
 const howBtn: React.CSSProperties = {
 alignSelf: 'flex-start', minHeight: 40, fontSize: 13, fontWeight: 700, cursor: 'pointer',
 color: 'var(--h-text2, var(--text-secondary))', textDecoration: 'underline',
