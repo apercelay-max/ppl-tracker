@@ -17,7 +17,7 @@
 // Aucun appel réseau ici, aucune dépendance au store : une fonction pure,
 // qu'on peut appeler dans un test avec un historique fabriqué.
 
-import { isPerformedSet, isTimedTarget } from './weight';
+import { isTimedTarget, isWorkingSet } from './weight';
 import type { BodyWeightEntry, HistoryEntry, WorkoutDay } from '../data/types';
 import type { CoachNewProgram, CoachProgramView, CoachProposal } from './coachPatch';
 import type { TrainingProfile } from './onboardingQuiz';
@@ -28,12 +28,13 @@ import {
   bucketByWeek,
   computeTonnage,
   detectPlateaus,
+  getAllExercises,
   getEffectiveWeeklySets,
   getExerciseE1RMHistory,
+  nameKey,
   parseRepRange,
-  wasSubstituted,
 } from './training';
-import { lookupExercise, primaryGroupOf } from './muscleMap';
+import { NAME_ID_PREFIX, isTimedExercise, lookupExercise, primaryGroupOf } from './muscleMap';
 import { calendarDaysSince } from './streak';
 
 /** Plafond de séries par muscle et par semaine à cet âge : le même que celui
@@ -326,8 +327,9 @@ const numericReps = (reps: string): number | null => {
 
 const tonnageOf = (entry: HistoryEntry): number => entry.tonnage ?? computeTonnage(entry.exerciseProgress);
 
+// Sans les échauffements : les compter ferait croire à plus de volume que le travail réel.
 const countCompletedSets = (entry: HistoryEntry): number =>
-  Object.values(entry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isPerformedSet).length, 0);
+  Object.values(entry.exerciseProgress).reduce((sum, sets) => sum + sets.filter(isWorkingSet).length, 0);
 
 /**
  * Où se situe la dernière série faite par rapport à la fourchette visée.
@@ -418,16 +420,20 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
     seen: boolean;
   }
   const aggs = new Map<string, Agg>();
+  const known = getAllExercises(input.history);
+  const knownById = new Map(known.map((e) => [e.id, e]));
+  const knownByName = new Map(known.map((e) => [nameKey(e.name), e]));
   for (const entry of windowed) {
-    for (const [exId, sets] of Object.entries(entry.exerciseProgress)) {
-      // Une séance où l'exercice a été REMPLACÉ a été faite sur un autre
-      // mouvement : la mélanger à la série de l'exercice prévu fausserait la
-      // tendance (même filtre que training.ts).
-      if (wasSubstituted(entry, exId)) continue;
-      // Une série « passée » (reps « — ») n'est pas une perf : elle ne compte ni
-      // comme séance de l'exercice ni comme dernière série.
-      const done = sets.filter(isPerformedSet);
+    for (const [plannedId, sets] of Object.entries(entry.exerciseProgress)) {
+      // Une série « passée » (reps « — ») ou d'échauffement n'est pas une perf : elle
+      // ne compte ni comme séance de l'exercice ni comme dernière série.
+      const done = sets.filter(isWorkingSet);
       if (done.length === 0) continue;
+      // Exercice REMPLACÉ ce jour-là : la séance compte pour le mouvement réellement
+      // fait, jamais pour celui qui était prévu (même règle que training.ts).
+      const replacement = entry.exerciseNameOverrides?.[plannedId];
+      const exId = replacement ? knownByName.get(nameKey(replacement))?.id : plannedId;
+      if (!exId) continue;
 
       let agg = aggs.get(exId);
       if (!agg) { agg = { id: exId, sessions: 0, seen: false }; aggs.set(exId, agg); }
@@ -444,15 +450,18 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
     }
   }
 
+  // Un remplaçant qu'aucun programme ne contient n'a son vrai nom que dans cette liste.
+  const labelOf = (id: string): string | null =>
+    (id.startsWith(NAME_ID_PREFIX) ? knownById.get(id)?.name : nameOf(id)) ?? null;
   const exercises: DigestExercise[] = [];
   // Les plus travaillés d'abord : c'est là que se joue la progression. Les
   // exercices sans nom sont écartés AVANT la coupe, pour ne pas occuper une place.
   const ordered = Array.from(aggs.values())
-    .filter((a) => nameOf(a.id) !== null)
+    .filter((a) => labelOf(a.id) !== null)
     .sort((a, b) => b.sessions - a.sessions)
     .slice(0, MAX_EXERCISES);
   for (const agg of ordered) {
-    const name = nameOf(agg.id) as string;
+    const name = labelOf(agg.id) as string;
 
     // Le 1RM estimé se lit sur la fenêtre uniquement, sinon la « tendance »
     // partirait d'une séance vieille de six mois.
@@ -470,11 +479,12 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
     const target = findTargetReps(agg.id, input);
 
     const item: DigestExercise = { name, sessions: agg.sessions };
-    const group = primaryGroupOf(agg.id);
-    if (group) item.group = group;
+    const group = primaryGroupOf(agg.id) ?? knownById.get(agg.id)?.muscleGroup;
+    if (group && group !== 'AUTRE') item.group = group; // « AUTRE » n'apprend rien au modèle
     if (target) item.target = target;
     if (agg.lastKg !== undefined) item.lastKg = agg.lastKg;
-    if (agg.lastReps !== undefined) item.lastReps = agg.lastReps;
+    // Gainage ajouté en séance : sans cible « 30 s » à côté, ses secondes passeraient pour des répétitions.
+    if (agg.lastReps !== undefined && (target || !isTimedExercise(agg.id))) item.lastReps = agg.lastReps;
     if (bestE1rm !== undefined) item.bestE1rm = bestE1rm;
     if (trendPct !== undefined) item.e1rmTrendPct = trendPct;
     const fit = fitOf(agg.lastReps ?? null, target);

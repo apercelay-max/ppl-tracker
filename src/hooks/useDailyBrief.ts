@@ -5,7 +5,7 @@ import { getWorkout } from '../data/workouts';
 import { buildCoachDigest } from '../utils/coachDigest';
 import { COACH_KEY_EVENT, readStoredApiKey, requestCoachAi } from '../utils/coachAi';
 import {
-  DAILY_CLEARED_EVENT, buildDailyPlan, readCachedDaily, todayKey, writeCachedDaily,
+  DAILY_CLEARED_EVENT, buildDailyPlan, lastEditOf, readCachedDaily, todayKey, writeCachedDaily,
   type CachedDaily, type DailyPlan,
 } from '../utils/dailyBrief';
 
@@ -84,6 +84,9 @@ export const useDailyBrief = (enabled: boolean): DailyBriefState => {
     history, program, cycleDoneIds, weeklySessionGoal, firstName: trainingProfile?.firstName, gym, unit,
   });
 
+  // Une séance corrigée change les chiffres du résumé : il est à refaire aussi.
+  const edited = lastEditOf(history);
+
   const clearRetry = () => {
     if (retryTimer.current !== null) {
       clearTimeout(retryTimer.current);
@@ -92,7 +95,7 @@ export const useDailyBrief = (enabled: boolean): DailyBriefState => {
   };
 
   const generate: () => Promise<void> = useCallback(async () => {
-    const key = `${history.length}|${plan.workoutId ?? ''}|${unit}|${todayKey()}`;
+    const key = `${history.length}|${edited}|${plan.workoutId ?? ''}|${unit}|${todayKey()}`;
     if (inFlight.current) {
       // Une séance (ou un nouveau jour) est arrivée pendant un appel : le résumé en
       // cours de rédaction sera déjà périmé, on en refera un juste après. Même
@@ -118,7 +121,7 @@ export const useDailyBrief = (enabled: boolean): DailyBriefState => {
         rerunAfter.current = true;
       } else if (response.ok && response.mode === 'daily') {
         const fresh: CachedDaily = {
-          daily: response.daily, day: todayKey(), sessions: history.length,
+          daily: response.daily, day: todayKey(), sessions: history.length, edited,
           workoutId: plan.workoutId, unit, model: response.model,
         };
         setCached(fresh);
@@ -150,14 +153,14 @@ export const useDailyBrief = (enabled: boolean): DailyBriefState => {
     }
     // `plan` est recalculé à chaque rendu ; les entrées qui comptent sont listées ci-dessous.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, trainingProfile, bodyWeightHistory, program.name, weeklySessionGoal, plan.workoutId, unit, today]);
+  }, [history, edited, trainingProfile, bodyWeightHistory, program.name, weeklySessionGoal, plan.workoutId, unit, today]);
   generateRef.current = generate;
 
   // Pas de nouvelle tentative différée une fois l'appli démontée.
   useEffect(() => clearRetry, []);
 
   const upToDate = cached !== null && cached.day === todayKey()
-    && cached.sessions === history.length && cached.workoutId === plan.workoutId
+    && cached.sessions === history.length && (cached.edited ?? 0) === edited && cached.workoutId === plan.workoutId
     && (cached.unit ?? 'kg') === unit;
 
   // Clé enregistrée ou retirée dans l'écran Coach : la carte de l'accueil ne
@@ -194,7 +197,7 @@ export const useDailyBrief = (enabled: boolean): DailyBriefState => {
     void generate();
     // Une seule tentative automatique par changement de séance : pas de boucle si l'appel échoue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, history.length, plan.workoutId, unit, today]);
+  }, [enabled, history.length, edited, plan.workoutId, unit, today]);
 
   return { cached: cached?.day === todayKey() ? cached : null, plan, loading, error, needsKey, refresh: () => { void generate(); } };
 };

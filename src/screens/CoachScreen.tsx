@@ -5,6 +5,7 @@ import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
 import { getProgram } from '../data/programs';
 import { buildCoachDigest } from '../utils/coachDigest';
+import { lastEditOf } from '../utils/dailyBrief';
 import {
   buildCatalogIndex, buildCoachProgram, buildProgramView, isCoachProgram, validateNewProgram,
   validateProposal,
@@ -139,7 +140,10 @@ const screenClass = useScreenClass();
     return qs.slice(0, 4);
   }, [digest]);
 
-  const staleBrief = cached !== null && cached.sessions !== history.length;
+  const staleBrief = cached === null ? null
+    : cached.sessions !== history.length ? 'nouvelle séance depuis, le bilan est à refaire'
+    : lastEditOf(history) > cached.at ? 'une séance a été corrigée depuis, le bilan est à refaire'
+    : null;
 
   /** Range l'erreur d'une réponse à côté de ce qui l'a provoquée. */
   const handleResponse = (response: CoachAiResponse, where: 'briefError' | 'chatError'): boolean => {
@@ -424,7 +428,7 @@ const screenClass = useScreenClass();
 
             <p style={metaLine}>
               {formatWhen(cached.at)} · {cached.model}
-              {staleBrief && ' · nouvelle séance depuis, le bilan est à refaire'}
+              {staleBrief && ` · ${staleBrief}`}
             </p>
           </div>
         ) : (

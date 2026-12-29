@@ -23,6 +23,8 @@ export interface CachedDaily {
   day: string;
   /** Séances de l'historique à la génération : une nouvelle séance périme le résumé. */
   sessions: number;
+  /** Dernière correction d'une séance passée : elle change les chiffres sans changer leur nombre. */
+  edited?: number;
   /** Séance conseillée au moment de la génération. */
   workoutId?: string;
   /** Unité des chiffres cités par le texte (absent = kg). */
@@ -42,6 +44,10 @@ export const todayKey = (): string => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+/** Date de la dernière correction à la main dans l'historique, 0 s'il n'y en a pas. */
+export const lastEditOf = (history: HistoryEntry[]): number =>
+  history.reduce((max, e) => Math.max(max, e.editedAt ?? 0), 0);
 
 export const readCachedDaily = (): CachedDaily | null => {
   try {
