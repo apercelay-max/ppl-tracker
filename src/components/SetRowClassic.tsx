@@ -6,10 +6,10 @@ import { RollNumber } from './RollNumber';
 import { DrawnCheck } from './DrawnCheck';
 import { SetEntry } from '../data/types';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
-import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput, isTimedTarget, formatWithUnit } from '../utils/weight';
+import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput, isTimedTarget, isWarmupSet, formatWithUnit } from '../utils/weight';
 import { solvePlates, nearestAchievable, describePlates } from '../utils/plates';
 import type { CoachTip } from '../utils/coach';
-import { drafts, durationUnit, targetLabel, emptyLoadLabel, type LoadKind, formatLoad, invalidSetReason, weightPlaceholder } from './SetRow';
+import { drafts, durationUnit, targetLabel, emptyLoadLabel, type LoadKind, formatLoad, invalidSetReason, weightPlaceholder, warmupToggleLabel } from './SetRow';
 
 interface SetRowProps {
   setNumber: number;
@@ -44,6 +44,8 @@ interface SetRowProps {
   coachHint?: CoachTip | null;
   // Ce que vaut une charge vide sur cet exercice (voir loadKind).
   load?: LoadKind;
+  // Échauffement ↔ série de travail, en touchant le numéro de la série.
+  onToggleWarmup?: () => void;
 }
 
 const parseTargetRange = (targetReps: string): [number, number] | null => {
@@ -69,8 +71,9 @@ const numericWeightOnly = (w: string | undefined | null): string =>
 export const SetRowClassic: React.FC<SetRowProps> = ({
   setNumber, targetReps, defaultWeight, entry, isCurrent, onComplete, onEdit, lastTime, previousMaxWeight,
   previousEntry, draftKey, stepKg, fill,
-  barKg, validateSignal, coachHint, load = 'bodyweight',
+  barKg, validateSignal, coachHint, load = 'bodyweight', onToggleWarmup,
 }) => {
+  const warmup = isWarmupSet(entry);
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const setWeightUnit = useWorkoutStore((s) => s.setWeightUnit);
   const timed = isTimedTarget(targetReps);
@@ -172,8 +175,9 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     edit(String(Math.max(0, Math.round((base + delta) * f) / f)), reps);
   };
 
+  const keepKind = warmup ? { kind: 'warmup' as const } : {};
   const setIsValid = isValidSetInput(weight, reps, weightUnit);
-  const handleValidate = () => { if (!setIsValid) return; drafts.delete(draftKey); onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true }); };
+  const handleValidate = () => { if (!setIsValid) return; drafts.delete(draftKey); onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true, ...keepKind }); };
 
   // ── Validation « mains libres » (secousse du téléphone) ────────────────
   // Le champ reps peut être vide : dans ce cas on prend le bas de la
@@ -194,11 +198,13 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     if (validateSignal === undefined || validateSignal === firstSignalRef.current) return;
     firstSignalRef.current = validateSignal;
     if (!isCurrent || entry.completed) return;
+    // Une fenêtre est ouverte par-dessus (fiche de l'exercice) : on ne voit pas la série.
+    if (document.querySelector('[aria-modal="true"]')) return;
     const range = parseTargetRange(targetReps);
     const effectiveReps = reps || (range ? String(range[0]) : '');
     if (!isValidSetInput(weight, effectiveReps, weightUnit)) return;
     drafts.delete(draftKey);
-    onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps: effectiveReps, completed: true });
+    onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps: effectiveReps, completed: true, ...keepKind });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [validateSignal]);
 
@@ -238,7 +244,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
   // la frappe — indépendant du "Nouveau record !" (bandeau + confettis)
   // qui, lui, se déclenche après validation dans SessionScreen.
   const currentWeightKg = parseFloat(parseWeightInputToKg(weight, weightUnit));
-  const isLivePR = isCurrent && !entry.completed && setIsValid && !isNaN(currentWeightKg)
+  const isLivePR = !warmup && isCurrent && !entry.completed && setIsValid && !isNaN(currentWeightKg)
     && typeof previousMaxWeight === 'number' && previousMaxWeight > 0 && currentWeightKg > previousMaxWeight;
 
   // Petit rappel "Dernière fois" affiché sous chaque série, quand on a
@@ -274,17 +280,26 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     }
   }
 
+  // Dans la voix du lecteur d'écran, un échauffement n'a pas de numéro.
+  const setName = warmup ? "l'échauffement" : `la série ${setNumber}`;
+  const numberNode = (box: React.CSSProperties, content: React.ReactNode) => onToggleWarmup ? (
+    <button type="button" className="set-warmup" aria-pressed={warmup} onClick={onToggleWarmup}
+      aria-label={warmupToggleLabel(warmup, setNumber)} title={warmupToggleLabel(warmup, setNumber)}>
+      {warmup ? warmupMark : <span style={box}>{content}</span>}
+    </button>
+  ) : warmup ? <span className="set-warmup" style={{ width: 28, flexShrink: 0 }}>{warmupMark}</span> : <div style={box}>{content}</div>;
+
   // ── Série sautée ──────────────────────────────────────────────────────
   if (entry.completed && entry.reps === '—') {
     return (
       <div style={rowWrap}>
         <div style={rowDone}>
           <div style={doneNumBadge}>
-            <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>S</span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 13, fontWeight: 800 }}>{setNumber}</span>
+            {!warmup && <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>S</span>}
+            <span style={{ color: 'var(--text-muted)', fontSize: 13, fontWeight: 800 }}>{warmup ? 'É' : setNumber}</span>
           </div>
           <span style={{ flex: 1, color: 'var(--text-muted)', fontSize: 13, fontStyle: 'italic' }}>passée</span>
-          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier" aria-label={`Modifier la série ${setNumber}`}>✎</button>}
+          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier" aria-label={`Modifier ${setName}`}>✎</button>}
         </div>
         {lastTimeHint && <p style={lastTimeText}>{lastTimeHint}</p>}
       </div>
@@ -293,14 +308,15 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
 
   // ── Série validée ─────────────────────────────────────────────────────
   if (entry.completed) {
-    const outOfRange = isRepOutOfRange(entry.reps, targetReps);
+    // Un échauffement est léger exprès : la fourchette ne le concerne pas.
+    const outOfRange = !warmup && isRepOutOfRange(entry.reps, targetReps);
     return (
       <div style={rowWrap}>
         <div style={rowDone} className={justValidated ? 'row-fresh' : undefined}>
-          <div style={doneNumBadge}>
+          {numberNode(doneNumBadge, <>
             <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>S</span>
             <span style={{ color: outOfRange ? '#f5a623' : '#4CAF50', fontSize: 13, fontWeight: 800 }}>{setNumber}</span>
-          </div>
+          </>)}
           {(load !== 'none' || entry.weight) && (
             <div style={donePillWeight}>
               <span style={{ color: 'var(--text-secondary)', fontSize: 9, letterSpacing: 0.5 }}>{weightUnitLabel(weightUnit).toUpperCase()}</span>
@@ -321,7 +337,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
           <span className={justValidated ? 'check-pop' : undefined} style={{ color: outOfRange ? '#f5a623' : '#4CAF50', fontSize: 13, width: 20, textAlign: 'center', flexShrink: 0, fontWeight: 700 }}>
             {outOfRange ? '!' : <DrawnCheck draw={justValidated} />}
           </span>
-          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier cette série" aria-label={`Modifier la série ${setNumber}`}>✎</button>}
+          {onEdit && <button onClick={onEdit} style={editBtn} title="Modifier cette série" aria-label={`Modifier ${setName}`}>✎</button>}
         </div>
         {lastTimeHint && <p style={lastTimeText}>{lastTimeHint}</p>}
       </div>
@@ -333,8 +349,8 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
     return (
       <div style={rowWrap}>
         <div style={rowPending}>
-          <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 700, width: 22, textAlign: 'center', flexShrink: 0 }}>{setNumber}</span>
-          <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{targetLabel(targetReps)}</span>
+          {numberNode(pendingNum, setNumber)}
+          <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{warmup ? 'Échauffement' : targetLabel(targetReps)}</span>
         </div>
         {/* Pendant le repos, la prochaine série n'est pas encore active : c'est
             pourtant LE moment où le conseil sert, tant qu'on peut encore aller
@@ -355,9 +371,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
       {/* Deux rangées : sur une seule, la charge saisie devenait illisible sur téléphone. */}
       <div style={rowActive}>
         <div style={activeLine}>
-          <div style={activeNumBadge}>
-            <span style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 800 }}>{setNumber}</span>
-          </div>
+          {numberNode(activeNumBadge, <span style={{ color: 'var(--brand-1)', fontSize: 14, fontWeight: 800 }}>{setNumber}</span>)}
           {load !== 'none' && (
             <>
               <button type="button" onClick={() => handleWeightStep(-weightStep)} style={weightStepBtn}
@@ -379,7 +393,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
             <input style={inputField} type="text" inputMode="numeric" value={reps} aria-label={`${timed ? repsName : 'Répétitions'}, série ${setNumber}`}
               onChange={(e) => handleRepsChange(e.target.value)} placeholder={repsName} onFocus={(e) => e.target.select()}
               onKeyDown={(e) => e.key === 'Enter' && handleValidate()} />
-            <span style={inputUnit}>{targetLabel(targetReps)}</span>
+            <span style={inputUnit}>{warmup ? 'Échauffement' : targetLabel(targetReps)}</span>
           </div>
           <button className={'validate-btn' + (isLivePR ? ' validate-btn-pr' : '')} style={{
             ...validateBtn,
@@ -391,7 +405,7 @@ export const SetRowClassic: React.FC<SetRowProps> = ({
             backgroundSize: isLivePR ? '300% 300%' : undefined,
             cursor: setIsValid ? 'pointer' : 'not-allowed',
             boxShadow: isLivePR ? undefined : (setIsValid ? '0 4px 14px rgba(var(--brand-1-rgb),0.35)' : 'none'),
-          }} onClick={handleValidate} disabled={!setIsValid} aria-label={`Valider la série ${setNumber}${isLivePR ? ', record en vue' : ''}`}
+          }} onClick={handleValidate} disabled={!setIsValid} aria-label={`Valider ${setName}${isLivePR ? ', record en vue' : ''}`}
             title={isLivePR ? 'Nouveau record en vue !' : undefined}><IconCheck size={14} /></button>
         </div>
       </div>
@@ -451,6 +465,8 @@ const donePillWeight: React.CSSProperties = { flex: 1, background: 'var(--bg-ele
 const donePillReps: React.CSSProperties = { flex: 1, borderRadius: 10, padding: '5px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, border: '1px solid' };
 const editBtn: React.CSSProperties = { width: 40, height: 40, borderRadius: 10, flexShrink: 0, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-dim)', fontSize: 19, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' };
 const rowPending: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '7px 6px 2px' };
+const pendingNum: React.CSSProperties = { color: 'var(--text-muted)', fontSize: 12, fontWeight: 700, width: 22, textAlign: 'center', flexShrink: 0 };
+const warmupMark = <span style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 800 }}>É</span>;
 const activeNumBadge: React.CSSProperties = { width: 28, height: 28, borderRadius: 8, background: 'rgba(var(--brand-1-rgb),0.12)', border: '1px solid rgba(var(--brand-1-rgb),0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 };
 const activeLine: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6 };
 const rowActive: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 8px', background: 'var(--bg-red-tint)', borderRadius: 12, border: '1px solid #3a1818' };

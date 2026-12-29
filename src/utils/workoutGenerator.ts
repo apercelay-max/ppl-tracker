@@ -266,8 +266,9 @@ const pickExercise = (
 /** Durée d'un exercice (travail + repos) en secondes. */
 const exerciseSeconds = (ex: Exercise) => ex.sets * (SECONDS_PER_SET + ex.restSeconds);
 
-/** Convertit un exercice du catalogue en exercice de séance. */
-const toSessionExercise = (cat: CatalogExercise, goal: Goal, setsOverride?: number, beginner = false): Exercise => {
+/** Convertit un exercice du catalogue en exercice de séance. Sert aussi à l'ajout
+ *  pendant la séance, où aucun objectif n'est demandé : d'où la valeur par défaut. */
+export const toSessionExercise = (cat: CatalogExercise, goal: Goal = 'hypertrophie', setsOverride?: number, beginner = false): Exercise => {
   let base = cat.pattern === 'Gainage'
     ? HOLD_SCHEME
     : cat.type === 'Polyarticulaire' ? SCHEMES[goal].compound : SCHEMES[goal].isolation;

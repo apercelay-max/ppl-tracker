@@ -1,12 +1,13 @@
-import { isPerformedSet } from '../utils/weight';
+import { isPerformedSet, isTimedTarget, isWarmupSet, isWorkingSet, repsCount, snapKg } from '../utils/weight';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useWorkoutStore, useActiveGym, buzz } from '../store/workoutStore';
 import { useSessionChrono } from '../hooks/useSessionChrono';
 import { useHeartRate } from '../hooks/useHeartRate';
 import { getWorkout, getProgressionWeek } from '../data/workouts';
+import { isTimedExercise } from '../utils/muscleMap';
 import { getNextStep, setDoneIn, isChained, supersetMemberIndexes } from '../utils/supersets';
 import { ExerciseCard, rirForExercise } from '../components/ExerciseCard';
-import { formatLoad } from '../components/SetRow';
+import { formatLoad, loadKind } from '../components/SetRow';
 import { ExerciseCardClassic } from '../components/ExerciseCardClassic';
 import { InlineRestBar } from '../components/InlineRestBar';
 import { useScreenClass } from '../hooks/useScreenClass';
@@ -29,8 +30,10 @@ import { usesBarbell } from '../utils/gymAdapt';
 import { IconActivity, IconBell, IconClock, IconClose, IconDumbbell, IconFlame, IconLightbulb, IconMoon, IconPlate, IconScale, IconSettings, IconShare, IconSun, IconTarget, IconThumbsUp, IconTrendingUp, IconTrophy, IconUtensils, IconVibrate, IconWind } from '../components/Icons';
 import { useRestTimer } from '../hooks/useRestTimer';
 import { useShakeToValidate } from '../hooks/useShakeToValidate';
-import { computeTonnage, computeTrainingLoad, compareSessionToHistory, getWorkoutBodyIntensity, getMaxWeightEver, effectiveMinutes, getLastExerciseSets } from '../utils/training';
-import { SetEntry, Exercise, ExerciseProgress, HistoryEntry } from '../data/types';
+import { computeTonnage, computeTrainingLoad, compareSessionToHistory, getWorkoutBodyIntensity, getMaxWeightEver, getMaxWeightByName, getMaxRepsEver, effectiveMinutes, getLastExerciseSets, getLastSetsByName, noteKeyFor } from '../utils/training';
+import { toSessionExercise } from '../utils/workoutGenerator';
+import type { CatalogExercise } from '../data/exercisesCatalog';
+import { SetEntry, Exercise, ExerciseProgress, HistoryEntry, WorkoutSession } from '../data/types';
 import { InfoTip } from '../components/InfoTip';
 import { RecordMedal } from '../components/RecordMedal';
 import { RollNumber } from '../components/RollNumber';
@@ -92,18 +95,66 @@ useSessionCalories(dayId, startTime, pausedAt);
 return null;
 };
 
-type SessionPR = { name: string; before: number; after: number };
+// L'exercice tel qu'il est FAIT : remplacé, il ne garde ni la note ni la charge prévues.
+// (Une séance adaptée note aussi ses noms : là, le nom est déjà le bon.)
+const asDone = (ex: Exercise, replacement?: string): Exercise =>
+replacement && replacement !== ex.name ? { ...ex, name: replacement, notes: '', defaultWeight: '' } : ex;
+
+// Séries de travail d'un exercice : un échauffement n'avance pas la séance.
+const countSets = (entries: SetEntry[] | undefined, planned: number) => {
+const work = (entries ?? []).filter((e) => !isWarmupSet(e));
+return { done: work.filter((e) => e.completed).length, total: entries?.length ? work.length : planned };
+};
+
+type SetRecord = { before: number; after: number; unit: 'kg' | 'reps' };
+type SessionPR = SetRecord & { name: string };
+const liftOf = (s: SetEntry): number => snapKg(parseFloat(s.weight)) || 0;
+// Seulement sans charge : 8 tractions lestées ne se comparent pas à 12 sans rien.
+const repsOf = (s: SetEntry): number => (parseFloat(s.weight) > 0 ? 0 : repsCount(s.reps) || 0);
+const best = (sets: SetEntry[], value: (s: SetEntry) => number) => Math.max(0, ...sets.map(value));
+
+/** Record battu par ces séries de travail, ou null. Une première fois n'en est pas un.
+ *  `already` : séries déjà faites aujourd'hui, qu'il faut battre aussi. */
+const findRecord = (
+past: HistoryEntry[], planned: Exercise, replacement: string | undefined, sets: SetEntry[], already: SetEntry[] = [],
+): SetRecord | null => {
+const lift = best(sets, liftOf);
+if (lift > best(already, liftOf)) {
+const before = replacement ? getMaxWeightByName(past, replacement) : getMaxWeightEver(past, planned.id);
+if (before > 0 && lift > before) return { before, after: lift, unit: 'kg' };
+}
+// Une durée n'est pas un nombre de reps, et une charge oubliée n'est pas du poids du corps.
+if (isTimedTarget(planned.targetReps) || loadKind(asDone(planned, replacement)) === 'loaded') return null;
+const reps = best(sets, repsOf);
+if (reps <= best(already, repsOf)) return null;
+const before = getMaxRepsEver(past, planned.id, replacement);
+return before > 0 && reps > before ? { before, after: reps, unit: 'reps' } : null;
+};
+
 // Calculés à partir des séries plutôt que mémorisés : la liste survit à un détour
 // par les Réglages et suit les corrections. `past` = l'historique sans cette séance.
 const getSessionPRs = (
 exercises: Exercise[], progress: ExerciseProgress,
 overrides: Record<string, string> | undefined, past: HistoryEntry[],
-): SessionPR[] => exercises.flatMap((ex) => {
-if (overrides?.[ex.id]) return [];
-const before = getMaxWeightEver(past, ex.id);
-const after = Math.max(0, ...(progress[ex.id] ?? []).filter(isPerformedSet).map((s) => parseFloat(s.weight) || 0));
-return before > 0 && after > before ? [{ name: ex.name, before, after }] : [];
-});
+): SessionPR[] => {
+const byName = new Map<string, SessionPR>();
+for (const ex of exercises) {
+const sets = (progress[ex.id] ?? []).filter(isWorkingSet);
+const record = sets.length > 0 ? findRecord(past, ex, overrides?.[ex.id], sets) : null;
+if (!record) continue;
+const name = overrides?.[ex.id] ?? ex.name;
+// Le même mouvement deux fois dans la séance : un seul record, le meilleur.
+const other = byName.get(name);
+if (!other || (other.unit === record.unit && record.after > other.after)) byName.set(name, { name, ...record });
+}
+return [...byName.values()];
+};
+
+// Séance où il ne reste rien à faire parce qu'on a RETIRÉ une série ou un exercice.
+// Hors du composant : au retour des Réglages, il ne faut pas la terminer d'office.
+let emptiedDay: string | null = null;
+const nothingLeft = (session: WorkoutSession | null | undefined): boolean =>
+!!session && Object.values(session.exerciseProgress).flat().every((s) => s.completed);
 
 // Échauffement cardio en cours : en mémoire pour survivre au détour par les Réglages.
 let warmupMemo: { startTime: number; endAt: number | null; hidden: boolean } | null = null;
@@ -149,6 +200,12 @@ const isEpure = uiStyle === 'epure';
 const Card = isNewStyle ? ExerciseCard : ExerciseCardClassic;
 const RestBar = isNewStyle ? InlineRestBar : InlineRestBarClassic;
 const addSet = useWorkoutStore((s) => s.addSet);
+const removeSet = useWorkoutStore((s) => s.removeSet);
+const toggleSetWarmup = useWorkoutStore((s) => s.toggleSetWarmup);
+const setSetRir = useWorkoutStore((s) => s.setSetRir);
+const addExtraExercise = useWorkoutStore((s) => s.addExtraExercise);
+const removeExtraExercise = useWorkoutStore((s) => s.removeExtraExercise);
+const exerciseNotes = useWorkoutStore((s) => s.exerciseNotes);
 const abandonSession = useWorkoutStore((s) => s.abandonSession);
 const finishSession = useWorkoutStore((s) => s.finishSession);
 const sessionPausedAt = useWorkoutStore((s) => s.sessionPausedAt);
@@ -237,6 +294,12 @@ const [prepChoice, setPrepChoice] = useState<boolean | null>(null);
 // Feuille « Arrêter la séance ? » — déclarée ici (avant les return conditionnels)
 // pour respecter l'ordre des hooks.
 const [stopSheetOpen, setStopSheetOpen] = useState(false);
+useEffect(() => {
+if (!stopSheetOpen) return;
+const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setStopSheetOpen(false); };
+window.addEventListener('keydown', onKey);
+return () => window.removeEventListener('keydown', onKey);
+}, [stopSheetOpen]);
 
 // ── Détection de record personnel (PR) ───────────────────────────────────
 const [prBanner, setPrBanner] = useState<string | null>(null);
@@ -385,7 +448,9 @@ useEffect(() => {
   const cur = st.session;
   if (!cur || cur.dayId !== dayId || cur.isComplete) return;
   const all = Object.values(cur.exerciseProgress).flat();
-  if (all.length > 0 && all.every((x) => x.completed)) st.finishSession();
+  if (all.length === 0 || !all.every((x) => x.completed)) return;
+  if (emptiedDay === dayId) setStopSheetOpen(true);
+  else st.finishSession();
   // eslint-disable-next-line react-hooks/exhaustive-deps
 }, []);
 
@@ -397,7 +462,7 @@ useEffect(() => {
 useEffect(() => {
   const st = useWorkoutStore.getState();
   const cur = st.session;
-  if (!cur || cur.dayId !== dayId || cur.isComplete || st.timer.isRunning) return;
+  if (!cur || cur.dayId !== dayId || cur.isComplete || st.timer.isRunning || nothingLeft(cur)) return;
   const ex = getWorkout(dayId)?.exercises[cur.currentExerciseIndex];
   if (ex && cur.exerciseProgress[ex.id]?.[cur.currentSetIndex]?.completed) st.advanceSession();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -602,13 +667,15 @@ useWorkoutStore.setState({ session: { ...cur, exerciseProgress: progress } });
 const returnFromEdit = useCallback((edit: EditRestore) => {
 restoreSessionPosition(edit.exerciseIndex, edit.setIndex);
 const st = useWorkoutStore.getState();
+// Plus rien à faire (série retirée) : avancer terminerait la séance sans demander.
+if (nothingLeft(st.session)) { emptiedDay = dayId; setStopSheetOpen(true); return; }
 const ex = workout?.exercises[edit.exerciseIndex];
 if (ex && !st.timer.isRunning && st.session?.exerciseProgress[ex.id]?.[edit.setIndex]?.completed) {
 pendingSetKeyRef.current = null;
 timerAlreadyElapsedRef.current = false;
 advanceSession();
 }
-}, [workout, restoreSessionPosition, advanceSession]);
+}, [workout, dayId, restoreSessionPosition, advanceSession]);
 
 // Continuer pendant une pause laissait le chrono figé, donc une durée enregistrée
 // trop courte. Avant toute lecture de la séance : reprendre la modifie.
@@ -629,26 +696,21 @@ flashShakeToast('Série validée — secousse détectée');
 // ne contient que les séances déjà terminées, donc c'est bien "ton
 // record d'avant aujourd'hui" qu'on compare au poids qui vient d'être
 // saisi.
-const newWeight = parseFloat(entry.weight);
-// Exercice remplacé pendant la séance : le record de l'exercice d'origine ne
-// s'applique pas au mouvement réellement fait (voir wasSubstituted).
 const liveSession = useWorkoutStore.getState().session;
-const substituted = !!liveSession?.exerciseNameOverrides?.[exerciseId];
-if (!isNaN(newWeight) && !substituted) {
-const historyMax = getMaxWeightEver(history, exerciseId);
+const todaySets = liveSession?.exerciseProgress[exerciseId] ?? [];
+const plannedEx = workout?.exercises.find((e) => e.id === exerciseId);
+emptiedDay = null;
+if (plannedEx && !isWarmupSet(entry) && !(todaySets[setIndex] && isWarmupSet(todaySets[setIndex]))) {
+// Remplacé pendant la séance : on compare au passé du mouvement réellement fait.
+const replacement = liveSession?.exerciseNameOverrides?.[exerciseId];
 // Un record déjà battu plus tôt dans CETTE séance devient la barre à
 // dépasser : sinon chaque série au même poids (le poids est reporté d'une
 // série à l'autre) rejouait « Nouveau record ! », vibration et confettis.
-let previousMax = historyMax;
-(liveSession?.exerciseProgress[exerciseId] ?? []).forEach((s, i) => {
-if (i === setIndex || !isPerformedSet(s)) return;
-const w = parseFloat(s.weight);
-if (!isNaN(w) && w > previousMax) previousMax = w;
-});
-if (historyMax > 0 && newWeight > previousMax) {
-const exerciseName = workout?.exercises.find((e) => e.id === exerciseId)?.name ?? '';
+const already = todaySets.filter((s, i) => i !== setIndex && isWorkingSet(s));
+const record = findRecord(history, plannedEx, replacement, [entry], already);
+if (record) {
 if (prTimeoutRef.current) clearTimeout(prTimeoutRef.current);
-setPrBanner(exerciseName);
+setPrBanner(`${replacement ?? plannedEx.name}${record.unit === 'reps' ? ` · ${record.after} reps` : ''}`);
 prTimeoutRef.current = setTimeout(() => setPrBanner(null), 3500);
 buzz([80, 40, 80, 40, 160]);
 if (ultraAnimationsEnabled) fireConfetti();
@@ -848,6 +910,63 @@ if (key) editSet(key.exerciseId, key.setIndex);
 flashUndoToast();
 }, [editSet, flashUndoToast]);
 
+// Avant de retirer quelque chose : les séries rouvertes au crayon reprennent leur
+// valeur, et la séance sa vraie position si on était encore sur la correction.
+const leaveEdit = () => {
+const edit = editRestoreRef.current;
+const cur = useWorkoutStore.getState().session;
+if (!edit || !cur) return;
+const pointerKey = `${workout?.exercises[cur.currentExerciseIndex]?.id}:${cur.currentSetIndex}`;
+restoreOriginals();
+editRestoreRef.current = null;
+if (pointerKey === edit.editedKey) returnFromEdit(edit);
+};
+
+// La fin du repos terminerait la séance toute seule : on coupe le repos et on demande.
+const askIfNothingLeft = () => {
+if (!nothingLeft(useWorkoutStore.getState().session)) return;
+skipTimer();
+pendingSetKeyRef.current = null;
+skipTimerAdvanceRef.current = false;
+timerAlreadyElapsedRef.current = false;
+emptiedDay = dayId;
+setStopSheetOpen(true);
+};
+
+const handleRemoveSet = (exerciseId: string) => {
+resumeIfPaused();
+leaveEdit();
+const setsOf = () => useWorkoutStore.getState().session?.exerciseProgress[exerciseId] ?? [];
+const before = setsOf();
+const removed = before.map((s) => s.completed).lastIndexOf(false);
+removeSet(exerciseId);
+if (setsOf().length === before.length) return;
+// Le repos en cours reste rattaché à SA série, qui a pu reculer d'un rang.
+const key = pendingSetKeyRef.current;
+if (key?.exerciseId === exerciseId && key.setIndex > removed) pendingSetKeyRef.current = { exerciseId, setIndex: key.setIndex - 1 };
+askIfNothingLeft();
+};
+
+/** Vrai si l'exercice est maintenant celui en cours : il était déjà dans la séance. */
+const handleAddExercise = (cat: CatalogExercise): boolean => {
+const ex = toSessionExercise(cat);
+if (addExtraExercise(ex) === 'exists') {
+switchToExercise(ex.id);
+flashToast('Déjà dans ta séance : le voici');
+return true;
+}
+emptiedDay = null;
+flashToast("Ajouté, seulement pour aujourd'hui");
+return false;
+};
+
+const handleRemoveExtra = (exerciseId: string) => {
+leaveEdit();
+if (!removeExtraExercise(exerciseId)) { flashToast('Déjà commencé : il reste dans ta séance'); return; }
+flashToast('Exercice retiré');
+askIfNothingLeft();
+};
+
 // Programme supprimé : sans cet écran, « Chargement… » restait affiché sans issue.
 if (!workout) {
 return (
@@ -912,7 +1031,7 @@ const step = getNextStep(
 exercises,
 restRefExIdx,
 restRefSetIdx,
-(ex) => session.exerciseProgress[ex.id]?.length ?? ex.sets,
+(ex) => session.exerciseProgress[ex.id]?.length || ex.sets,
 session.disabledSupersetGroupIds ?? [],
 setDoneIn(session.exerciseProgress),
 );
@@ -930,14 +1049,17 @@ const handleAbandon = () => setStopSheetOpen(true);
 const reopenedCount = Object.values(editRestoreRef.current?.originals ?? {})
 .filter((o) => isPerformedSet(o.entry) && !session.exerciseProgress[o.exerciseId]?.[o.setIndex]?.completed).length;
 const performedSetsCount = Object.values(session.exerciseProgress).flat().filter(isPerformedSet).length + reopenedCount;
+// Le même nombre qu'en haut de l'écran, sauf s'il n'y a que des échauffements.
+const shownSetsCount = Object.values(session.exerciseProgress).flat().filter(isWorkingSet).length + reopenedCount || performedSetsCount;
 const handleFinish = () => {
 restoreOriginals();
 editRestoreRef.current = null;
 finishSession();
 };
 
-const totalSets = exercises.reduce((sum, ex) => sum + (session.exerciseProgress[ex.id]?.length ?? ex.sets), 0);
-const completedSets = Object.values(session.exerciseProgress).flat().filter((s) => s.completed).length;
+const setCounts = exercises.map((ex) => countSets(session.exerciseProgress[ex.id], ex.sets));
+const totalSets = setCounts.reduce((sum, c) => sum + c.total, 0);
+const completedSets = setCounts.reduce((sum, c) => sum + c.done, 0);
 const progressPct = totalSets > 0 ? (completedSets / totalSets) * 100 : 0;
 
 // Grouper les exercices en superset pairs
@@ -967,20 +1089,15 @@ const restBarTargetIndex = restRefEx
 : (session.exerciseProgress[restRefEx.id]?.length ?? 0))
 : undefined;
 // Un exercice remplacé s'annonce sous son nouveau nom, sans la note de l'ancien.
-// (Une séance adaptée note aussi ses noms : là, le nom est déjà le bon.)
 const nextOverride = nextInfo.exercise ? session.exerciseNameOverrides?.[nextInfo.exercise.id] : undefined;
-const nextReplaced = !!nextOverride && nextOverride !== nextInfo.exercise?.name;
 // Série rouverte au crayon : la carte propose « Annuler la modification ».
 const isEditing = (exerciseId: string) => !!editRestoreRef.current?.originals[`${exerciseId}:${currentSetIdx}`];
-const withOverride = (ex: Exercise): Exercise => {
-const name = session.exerciseNameOverrides?.[ex.id];
-return name && name !== ex.name ? { ...ex, name, notes: '' } : ex;
-};
+const withOverride = (ex: Exercise): Exercise => asDone(ex, session.exerciseNameOverrides?.[ex.id]);
 // Pour installer la machine suivante pendant le repos : séries, cible et charge
-// de la dernière fois (inconnue pour un exercice remplacé).
+// de la dernière fois.
 const nextDetails = (ex: Exercise): string => {
 const count = session.exerciseProgress[ex.id]?.length ?? ex.sets;
-const last = nextReplaced ? undefined : getLastExerciseSets(history, ex.id)?.find(isPerformedSet);
+const last = (nextOverride ? getLastSetsByName(history, nextOverride) : getLastExerciseSets(history, ex.id))?.find(isWorkingSet);
 const load = formatLoad(last?.weight, weightUnit);
 return ` · ${count} x ${ex.targetReps}${load ? ` · dernière fois ${load} x ${last!.reps}` : ''}`;
 };
@@ -989,7 +1106,21 @@ const restBarLabel = nextInfo.exercise
 : undefined;
 // Quand on change d'exercice, on affiche la note technique du prochain
 // exercice pendant le repos, pour que l'utilisateur la lise avant d'attaquer.
-const restBarNote = !stayingSameExercise && !nextReplaced ? nextInfo.exercise?.notes : undefined;
+// La sienne d'abord (réglage du siège, prise…).
+const nextOwnNote = nextInfo.exercise ? exerciseNotes[noteKeyFor(nextInfo.exercise.id, nextOverride)] : undefined;
+const nextCoachNote = nextInfo.exercise ? withOverride(nextInfo.exercise).notes : undefined;
+const restBarNote = stayingSameExercise ? undefined
+: nextOwnNote ? `Ma note : ${nextOwnNote}${nextCoachNote ? `\nNote du coach : ${nextCoachNote}` : ''}` : nextCoachNote;
+
+// « En réserve » : pour la série qui a lancé ce repos. Sans objet pour un
+// échauffement, une série passée ou un exercice au temps.
+const effortKey = timerIsRunning ? pendingRestKey : null;
+const effortSet = effortKey ? session.exerciseProgress[effortKey.exerciseId]?.[effortKey.setIndex] : undefined;
+const restEffort = effortKey && effortSet && restRefEx && isWorkingSet(effortSet)
+&& !isTimedTarget(restRefEx.targetReps) && !isTimedTarget(effortSet.reps)
+&& !isTimedExercise(noteKeyFor(restRefEx.id, session.exerciseNameOverrides?.[restRefEx.id]))
+? { value: effortSet.rir ?? null, onChange: (v: 1 | 2 | 3 | null) => setSetRir(effortKey.exerciseId, effortKey.setIndex, v) }
+: undefined;
 
 const restBarNode = timerIsRunning ? (
 <RestBar
@@ -1005,6 +1136,7 @@ onAdd={handleAddRest}
 isPaused={isPaused}
 onTogglePause={handleToggleRestPause}
 onUndo={handleUndoRest}
+effort={restEffort}
 />
 ) : null;
 
@@ -1039,15 +1171,17 @@ devient incompréhensible. */}
 )}
 </>
 );
+// Un échauffement validé compte ici : la préparation n'a plus à s'afficher.
+const nothingStarted = !Object.values(session.exerciseProgress).flat().some((s) => s.completed);
 const preSessionNode = (
 <>
-{lastSessionNote && (isDeck || (completedSets === 0 && currentExIdx === 0 && currentSetIdx === 0)) && (
+{lastSessionNote && (isDeck || (nothingStarted && currentExIdx === 0 && currentSetIdx === 0)) && (
 <div className="glass-card" style={lastNoteBanner}>
 <p style={lastNoteLabel}>Note de la dernière fois</p>
 <p style={lastNoteText}>{lastSessionNote}</p>
 </div>
 )}
-{bodyDiagramEnabled && bodyDiagramVisible && (isDeck || (completedSets === 0 && currentExIdx === 0 && currentSetIdx === 0)) && (
+{bodyDiagramEnabled && bodyDiagramVisible && (isDeck || (nothingStarted && currentExIdx === 0 && currentSetIdx === 0)) && (
 <div className="glass-card" style={bodyDiagramCard}>
 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
 {isDeck ? (
@@ -1063,7 +1197,7 @@ const preSessionNode = (
 {(isDeck || bodyDiagramOpen) && <div style={{ marginTop: 8 }}><BodyDiagram intensity={bodyIntensity} /></div>}
 </div>
 )}
-{cardioVisible && (isDeck || (completedSets === 0 && currentExIdx === 0 && currentSetIdx === 0)) && (
+{cardioVisible && (isDeck || (nothingStarted && currentExIdx === 0 && currentSetIdx === 0)) && (
 <div className="glass-card glass-blue" style={cardioCard}>
 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: cardioRunning ? 10 : 6 }}>
 <span style={{ display: 'inline-flex' }}><IconActivity size={20} color="#5560cc" /></span>
@@ -1091,7 +1225,7 @@ const preSessionNode = (
 )}
 </>
 );
-const atStart = completedSets === 0 && currentExIdx === 0 && currentSetIdx === 0;
+const atStart = nothingStarted && currentExIdx === 0 && currentSetIdx === 0;
 const prepItems = [
 bodyDiagramEnabled && bodyDiagramVisible ? 'muscles' : null,
 cardioVisible ? 'échauffement' : null,
@@ -1160,6 +1294,8 @@ onSetComplete={noop}
 onSkipSet={noop}
 onSkipExercise={noop}
 onAddSet={noop}
+onRemoveSet={noop}
+onToggleWarmup={noop}
 // Même signal que la carte vivante : une SetRow qui reçoit « undefined » puis un
 // nombre en devenant la carte du centre prend ce changement pour une secousse
 // et valide la série toute seule (voir le commentaire dans SetRow.tsx).
@@ -1188,6 +1324,8 @@ onEditSet={(setIndex) => handleEditSet(exercise.id, setIndex)}
 onSkipSet={isCur ? handleSkipSet : undefined}
 onSkipExercise={isCur ? handleSkipExercise : undefined}
 onAddSet={() => addSet(exercise.id)}
+onRemoveSet={isCur ? () => handleRemoveSet(exercise.id) : undefined}
+onToggleWarmup={(setIndex) => toggleSetWarmup(exercise.id, setIndex)}
 onSwitchTo={() => switchToExercise(exercise.id)}
 restBar={isRestTarget ? restBarNode : null}
 restBarIndex={isRestTarget ? (restElsewhere ? currentSetIdx : restBarTargetIndex) : undefined}
@@ -1208,16 +1346,15 @@ const deckRestBar = isDeck && timerIsRunning ? (
 
 const deckCards: DeckCard[] = [
 { key: 'intro', title: 'Échauffement et muscles', chip: cardioVisible ? 'À faire' : 'Fait', chipOk: !cardioVisible },
-...exercises.map((ex) => {
+...exercises.map((ex, i) => {
+const { done: doneN, total: n } = setCounts[i];
 const entries = session.exerciseProgress[ex.id] ?? [];
-const doneN = entries.filter((e) => e.completed).length;
-const n = entries.length || ex.sets;
 return {
 key: ex.id,
 title: session.exerciseNameOverrides?.[ex.id] ?? ex.name,
 chip: `${doneN}/${n} séries`,
-chipOk: n > 0 && doneN === n,
-meta: `${ex.sets} × ${ex.targetReps}`,
+chipOk: entries.length > 0 && entries.every((e) => e.completed),
+meta: `${n} × ${ex.targetReps}`,
 };
 }),
 ];
@@ -1260,6 +1397,8 @@ session={session}
 onSwitchTo={(exerciseId) => { setOnIntro(false); switchToExercise(exerciseId); close(); }}
 onToggleSupersetRest={toggleSupersetRest}
 onSetNameOverride={setExerciseNameOverride}
+onAddExercise={(cat) => { if (handleAddExercise(cat)) { setOnIntro(false); close(); } }}
+onRemoveExtra={handleRemoveExtra}
 />
 )}
 />
@@ -1274,7 +1413,7 @@ return (
 <div style={prBannerStyle} className={ultraAnimationsEnabled ? 'ultra-pop-glow' : 'fade-in'}>
 <RecordMedal size={36} />
 <div>
-<p style={{ color: '#fff', fontSize: 13, fontWeight: 800 }}>Nouveau record !</p>
+<p style={{ color: '#fff', fontSize: 13, fontWeight: 800 }}>Nouveau record !</p>
 <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11 }}>{prBanner}</p>
 </div>
 </div>
@@ -1361,11 +1500,9 @@ style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
 <div className="sv2-prog">
 <strong>{completedSets}<i> / {totalSets} séries{!isSport && !isDeck && <HeaderClock startTime={session.startTime} pausedAt={sessionPausedAt} />}</i></strong>
 <div className="sv2-segs">
-{exercises.map((ex) => {
-const entries = session.exerciseProgress[ex.id] ?? [];
-const n = entries.length || ex.sets;
-const doneN = entries.filter((e) => e.completed).length;
-return <div key={ex.id} style={{ flex: n }}><i style={{ width: `${Math.min(100, (doneN / n) * 100)}%` }} /></div>;
+{exercises.map((ex, i) => {
+const { done: doneN, total: n } = setCounts[i];
+return <div key={ex.id} style={{ flex: n }}><i style={{ width: `${n ? Math.min(100, (doneN / n) * 100) : 0}%` }} /></div>;
 })}
 </div>
 </div>
@@ -1512,6 +1649,8 @@ onEditSet={(setIndex) => handleEditSet(exercise.id, setIndex)}
 onSkipSet={exIdx === currentExIdx ? handleSkipSet : undefined}
 onSkipExercise={exIdx === currentExIdx ? handleSkipExercise : undefined}
 onAddSet={() => addSet(exercise.id)}
+onRemoveSet={exIdx === currentExIdx ? () => handleRemoveSet(exercise.id) : undefined}
+onToggleWarmup={(setIndex) => toggleSetWarmup(exercise.id, setIndex)}
 onSwitchTo={() => switchToExercise(exercise.id)}
 restBar={isRestTarget ? restBarNode : null}
 restBarIndex={isRestTarget ? restBarTargetIndex : undefined}
@@ -1542,6 +1681,8 @@ onEditSet={(setIndex) => handleEditSet(exercise.id, setIndex)}
 onSkipSet={exIdx === currentExIdx ? handleSkipSet : undefined}
 onSkipExercise={exIdx === currentExIdx ? handleSkipExercise : undefined}
 onAddSet={() => addSet(exercise.id)}
+onRemoveSet={exIdx === currentExIdx ? () => handleRemoveSet(exercise.id) : undefined}
+onToggleWarmup={(setIndex) => toggleSetWarmup(exercise.id, setIndex)}
 onSwitchTo={() => switchToExercise(exercise.id)}
 restBar={isRestTarget ? restBarNode : null}
 restBarIndex={isRestTarget ? restBarTargetIndex : undefined}
@@ -1577,6 +1718,8 @@ validateSignal={exIdx === currentExIdx ? shakeSignal : undefined}
             onSwitchTo={(exerciseId) => { switchToExercise(exerciseId); setSessionTab('exercise'); }}
             onToggleSupersetRest={toggleSupersetRest}
             onSetNameOverride={setExerciseNameOverride}
+            onAddExercise={(cat) => { if (handleAddExercise(cat)) setSessionTab('exercise'); }}
+            onRemoveExtra={handleRemoveExtra}
           />
         )}
         {sessionTab === 'repos' && timerIsRunning && (
@@ -1593,6 +1736,7 @@ validateSignal={exIdx === currentExIdx ? shakeSignal : undefined}
             isPaused={isPaused}
             onTogglePause={handleToggleRestPause}
             onUndo={handleUndoRest}
+            effort={restEffort}
           />
         )}
         {sessionPausedAt !== null && (
@@ -1650,10 +1794,10 @@ Recommencer à zéro
 {stopSheetOpen && (
 <div style={stopOverlay} onClick={() => setStopSheetOpen(false)}>
 <div style={stopSheet} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Arrêter la séance">
-<p style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 800, marginBottom: 6 }}>Arrêter la séance ?</p>
+<p style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 800, marginBottom: 6 }}>{nothingLeft(session) ? 'Il ne reste rien à faire' : 'Arrêter la séance ?'}</p>
 <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 16 }}>
 {performedSetsCount > 0
-? `Tu as fait ${performedSetsCount} série${performedSetsCount > 1 ? 's' : ''}. Tu peux les garder dans ton historique ou tout effacer.`
+? `Tu as fait ${shownSetsCount} série${shownSetsCount > 1 ? 's' : ''}. Tu peux les garder dans ton historique ou tout effacer.`
 : 'Tu n\'as pas encore validé de série : rien ne sera enregistré.'}
 </p>
 {performedSetsCount > 0 && (
@@ -1826,7 +1970,7 @@ const RPE_LABELS: Record<number, string> = {
 
 const CompletionScreen: React.FC<{
 workout: NonNullable<ReturnType<typeof getWorkout>>;
-session: { startTime: number; exerciseProgress: ExerciseProgress; dayId: string; isComplete: boolean; currentExerciseIndex: number; currentSetIndex: number; disabledSupersetGroupIds?: string[] };
+session: WorkoutSession;
 onBack: () => void;
 history: HistoryEntry[];
 }> = ({ workout, session, onBack, history }) => {
@@ -1855,8 +1999,11 @@ return () => clearTimeout(t);
 
 // Séries prévues au programme vs séries réellement faites : le récap affichait
 // le prévu (« 21 séries ») même quand une seule avait été validée.
-const plannedSets = workout.exercises.reduce((sum, ex) => sum + ex.sets, 0);
-const totalSets = Object.values(session.exerciseProgress).flat().filter(isPerformedSet).length;
+// (Séries ajoutées ou retirées comprises, échauffements à part.)
+const plannedSets = workout.exercises.reduce((sum, ex) => sum + countSets(session.exerciseProgress[ex.id], ex.sets).total, 0);
+const totalSets = Object.values(session.exerciseProgress).flat().filter(isWorkingSet).length;
+// Une séance d'échauffements seulement est enregistrée quand même.
+const nothingDone = !Object.values(session.exerciseProgress).flat().some(isPerformedSet);
 // Séance écourtée : moins de la moitié du prévu. On ne la juge ni ne la compare
 // à une séance complète (-95 % de tonnage n'aurait aucun sens).
 const isPartialSession = totalSets < plannedSets / 2;
@@ -1893,13 +2040,14 @@ const restMin = Math.min(Math.round(totalRestSeconds / 60), durationMin);
 // Records battus aujourd'hui, comparés aux séances d'avant.
 const records = getSessionPRs(
 workout.exercises, session.exerciseProgress,
-(session as { exerciseNameOverrides?: Record<string, string> }).exerciseNameOverrides,
+session.exerciseNameOverrides,
 history.filter((h) => h.id !== `${session.dayId}-${session.startTime}`),
 );
 const weightText = (kg: number) => `${formatWeightForDisplay(String(kg), weightUnit).replace('.', ',')} ${weightUnitLabel(weightUnit)}`;
+const recordText = (value: number, unit: SessionPR['unit']) => (unit === 'reps' ? `${value} reps` : weightText(value));
 
 const allEntries = workout.exercises.flatMap((ex) =>
-(session.exerciseProgress[ex.id] ?? []).filter((e) => e.completed && e.reps !== '—').map((e) => ({ reps: e.reps, targetReps: ex.targetReps }))
+(session.exerciseProgress[ex.id] ?? []).filter(isWorkingSet).map((e) => ({ reps: e.reps, targetReps: ex.targetReps }))
 );
 const outOfRangeCount = allEntries.filter((e) => isRepOutOfRange(e.reps, e.targetReps)).length;
 const pct = allEntries.length > 0 ? outOfRangeCount / allEntries.length : 0;
@@ -1917,8 +2065,9 @@ return { icon: <IconTarget size={20} color="#4CAF50" />, title: 'Exécution parf
 // séance qui vient de finir (marche donc dès la toute première séance).
 const nextTime = workout.exercises.flatMap((ex) => {
 const sets = session.exerciseProgress[ex.id] ?? [];
-if (!sets.some(isPerformedSet)) return [];
-const barType = usesBarbell(ex);
+if (!sets.some(isWorkingSet)) return [];
+const done = asDone(ex, session.exerciseNameOverrides?.[ex.id]);
+const barType = usesBarbell(done);
 const incrementKg = barType === 'Barre' || barType === 'Barre EZ'
 ? Math.min(...gym.plates) * 2
 : gym.otherIncrementKg;
@@ -1927,7 +2076,7 @@ sets, ex.targetReps, ex.sets,
 isFinite(incrementKg) ? incrementKg : gym.otherIncrementKg,
 (kg) => `${formatWeightForDisplay(String(kg), weightUnit).replace('.', ',')} ${weightUnitLabel(weightUnit)}`
 );
-return tip ? [{ id: ex.id, name: (session as { exerciseNameOverrides?: Record<string, string> }).exerciseNameOverrides?.[ex.id] ?? ex.name, tip }] : [];
+return tip ? [{ id: ex.id, name: done.name, tip }] : [];
 });
 
 const rec = getRec();
@@ -1943,7 +2092,7 @@ if (sharing) return;
 setSharing(true);
 try {
 const completedSetsCount = Object.values(session.exerciseProgress).reduce(
-(sum, sets) => sum + sets.filter(isPerformedSet).length,
+(sum, sets) => sum + sets.filter(isWorkingSet).length,
 0
 );
 const tonnageDisplayShare = toDisplayTonnage(tonnage);
@@ -1977,7 +2126,7 @@ setSharing(false);
 
 // Rien n'a été enregistré : pas de RPE ni de note (ils iraient sur la séance
 // précédente), pas de félicitations.
-if (totalSets === 0) {
+if (nothingDone) {
 return (
 <div className={screenClass} style={completeScreen}>
 <div style={{ maxWidth: 380, width: '100%', textAlign: 'center', margin: 'auto 0' }}>
@@ -2068,7 +2217,7 @@ RECORDS DU JOUR
 <div key={r.name} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
 <RecordMedal size={22} />
 <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px' }}>
-<strong style={{ color: 'var(--text-primary)' }}>{r.name}</strong> : {weightText(r.before)} → <strong style={{ color: 'var(--text-primary)' }}>{weightText(r.after)}</strong>
+<strong style={{ color: 'var(--text-primary)' }}>{r.name}</strong> : {recordText(r.before, r.unit)} → <strong style={{ color: 'var(--text-primary)' }}>{recordText(r.after, r.unit)}</strong>
 </p>
 </div>
 ))}
@@ -2168,7 +2317,8 @@ const prBannerStyle: React.CSSProperties = {
 position: 'fixed', top: 'max(14px, env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)',
 zIndex: 200, display: 'flex', alignItems: 'center', gap: 10,
 background: 'linear-gradient(135deg, #e8a020, #cc7a10)', borderRadius: 14, padding: '10px 16px',
-boxShadow: '0 8px 24px rgba(232,160,32,0.4)', maxWidth: '90%',
+boxShadow: '0 8px 24px rgba(232,160,32,0.4)', width: 'max-content', maxWidth: '90%',
+pointerEvents: 'none', // il passe devant les boutons du haut, qui doivent rester utilisables
 };
 // Fond (halo + var(--bg-base)) via .screen-ambient dans index.css, comme l'accueil.
 const container: React.CSSProperties = { height: '100dvh', display: 'flex', flexDirection: 'column' };
@@ -2197,6 +2347,7 @@ bottom: 'calc(max(10px, env(safe-area-inset-bottom)) + 86px)', zIndex: 60,
 background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
 borderRadius: 12, padding: '9px 14px', color: 'var(--text-primary)',
 fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap',
+pointerEvents: 'none', // un message ne doit pas avaler l'appui sur le bouton qu'il recouvre
 boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
 };
 

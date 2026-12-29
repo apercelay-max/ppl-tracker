@@ -1,4 +1,5 @@
 import React from 'react';
+import { RestEffort, type RestEffortValue } from './InlineRestBar';
 
 interface SessionRestBigProps {
   secondsLeft: number;
@@ -14,11 +15,13 @@ interface SessionRestBigProps {
   onTogglePause: () => void;
   /** Coupe le repos et rouvre la série qui l'a déclenché (validée par erreur). */
   onUndo?: () => void;
+  /** Répétitions en réserve sur la série qu'on vient de faire (facultatif). */
+  effort?: RestEffortValue;
 }
 
 export const SessionRestBig: React.FC<SessionRestBigProps> = ({
   secondsLeft, formattedTime, progress, finished, nextLabel, nextNote, onSkip, onReduce, onAdd,
-  isPaused, onTogglePause, onUndo,
+  isPaused, onTogglePause, onUndo, effort,
 }) => {
   const usesBrand = !finished && progress > 0.5;
   const accentColor = finished ? '#4CAF50' : usesBrand ? 'var(--brand-1)' : progress > 0.25 ? '#FF9800' : '#e03030';
@@ -42,6 +45,7 @@ export const SessionRestBig: React.FC<SessionRestBigProps> = ({
             <p style={noteText}>{nextNote}</p>
           </div>
         )}
+        {effort && <RestEffort effort={effort} style={{ marginBottom: 12 }} />}
         <div style={btnRow}>
           <button onClick={onReduce} style={sideBtn}>-30s</button>
           <button
@@ -72,7 +76,7 @@ const nextLabelStyle: React.CSSProperties = { color: 'var(--text-secondary)', fo
 const track: React.CSSProperties = { height: 10, background: 'var(--bg-elevated)', borderRadius: 5, overflow: 'hidden' };
 const fillBar: React.CSSProperties = { height: '100%', borderRadius: 5, transition: 'width 1s linear, background 0.3s' };
 const noteCard: React.CSSProperties = { background: 'var(--bg-gold-tint)', border: '1px solid var(--border-gold-tint)', borderRadius: 16, padding: '12px 16px', marginBottom: 16 };
-const noteText: React.CSSProperties = { color: 'var(--text-gold-body)', fontSize: 13, lineHeight: '18px' };
+const noteText: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 13, lineHeight: '18px', whiteSpace: 'pre-line' };
 const btnRow: React.CSSProperties = { display: 'flex', gap: 10, alignItems: 'center' };
 const sideBtn: React.CSSProperties = { width: 64, height: 52, borderRadius: 14, flexShrink: 0, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700, cursor: 'pointer' };
 const skipBtnBig: React.CSSProperties = { flex: 1, height: 52, borderRadius: 14, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', fontSize: 15, fontWeight: 700, cursor: 'pointer' };

@@ -3,14 +3,15 @@ import { IconCheck } from './Icons';
 import { Exercise, SetEntry } from '../data/types';
 import { getProgressionWeek, getWorkout } from '../data/workouts';
 import { findCatalogExercise } from '../utils/catalogMatch';
-import { SetRow, targetLabel, durationUnit, loadKind, formatLoad } from './SetRow';
+import { SetRow, drafts, targetLabel, durationUnit, loadKind, formatLoad } from './SetRow';
 import { InfoTip } from './InfoTip';
+import { ExerciseNameButton, ExerciseNoteLine, useReplacementName } from './ExerciseInfoSheet';
 import { ExerciseAnimation } from './ExerciseAnimation';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
 import { ICON_SIZE_PRESETS } from '../data/iconPrefs';
-import { getLastExerciseSets, getMaxWeightEver, suggestNextLoad, parseRepRange } from '../utils/training';
+import { getLastExerciseSets, getLastSetsByName, getMaxWeightByName, getMaxWeightEver, suggestNextLoad, parseRepRange } from '../utils/training';
 import { getSetCoaching, getStarterCoaching } from '../utils/coach';
-import { formatWeightForDisplay, weightUnitLabel, formatWithUnit, isTimedTarget } from '../utils/weight';
+import { formatWeightForDisplay, weightUnitLabel, formatWithUnit, isTimedTarget, isWarmupSet } from '../utils/weight';
 import { usesBarbell } from '../utils/gymAdapt';
 
 interface ExerciseCardProps {
@@ -40,6 +41,10 @@ interface ExerciseCardProps {
   validateSignal?: number;
   // Série rouverte au crayon : « Passer la série » annule alors la correction.
   editing?: boolean;
+  // Toucher le numéro d'une série : échauffement ↔ série de travail.
+  onToggleWarmup?: (setIndex: number) => void;
+  // Retire la dernière série pas encore faite.
+  onRemoveSet?: () => void;
 }
 
 const formatRest = (seconds: number): string => {
@@ -92,7 +97,7 @@ export const useNextOpenExercise = (exerciseId: string): string | null => useWor
 export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   exercise, setEntries, currentSetIndex, isActive, currentWeek, onSetComplete,
   onEditSet, onSkipSet, onSkipExercise, onAddSet, onSwitchTo, restBar, restBarIndex,
-  validateSignal, groupActive, editing,
+  validateSignal, groupActive, editing, onToggleWarmup, onRemoveSet,
 }) => {
   const [notesOpen, setNotesOpen] = useState(false);
   const [fill, setFill] = useState<{ idx: number; weight: string; reps: string; n: number } | null>(null);
@@ -102,15 +107,14 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   const animSize = ICON_SIZE_PRESETS[iconSize].anim;
   const customRestSeconds = useWorkoutStore((s) => s.customRestSeconds);
   const history = useWorkoutStore((s) => s.history);
-  // Exercice remplacé pendant cette séance : la dernière perf et le record de
-  // l'exercice d'origine ne valent pas pour le mouvement réellement fait
-  // (même règle que wasSubstituted pour l'historique).
-  const substituted = useWorkoutStore((s) => !!s.session && !s.session.isComplete && !!s.session.exerciseNameOverrides?.[exercise.id]);
-  const lastTimeSets = substituted ? null : getLastExerciseSets(history, exercise.id);
+  // Exercice remplacé pendant cette séance : la dernière perf et le record sont
+  // ceux du mouvement réellement fait, retrouvé par son nom.
+  const replacementName = useReplacementName(exercise.id);
+  const lastTimeSets = replacementName ? getLastSetsByName(history, replacementName) : getLastExerciseSets(history, exercise.id);
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
-  const previousMaxWeight = substituted ? 0 : getMaxWeightEver(history, exercise.id);
+  const previousMaxWeight = replacementName ? getMaxWeightByName(history, replacementName) : getMaxWeightEver(history, exercise.id);
   const lastBestSet = bestCompletedSet(lastTimeSets);
-  const currentBestSet = bestCompletedSet(setEntries);
+  const currentBestSet = bestCompletedSet(setEntries.filter((s) => !isWarmupSet(s)));
   let exerciseDeltaLabel: string | null = null;
   if (lastBestSet && currentBestSet) {
     const diffKg = currentBestSet.weight - lastBestSet.weight;
@@ -133,6 +137,17 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   const completedCount = setEntries.filter((s) => s.completed).length;
   const totalSets = setEntries.length;
   const allDone = completedCount === totalSets && totalSets > 0;
+  // Les échauffements ne comptent ni dans les numéros ni dans la comparaison avec la
+  // dernière fois : la 1re série de travail se lit en face de la 1re série de travail.
+  const workBefore = (idx: number) => setEntries.slice(0, idx).filter((s) => !isWarmupSet(s));
+  const workSets = setEntries.filter((s) => !isWarmupSet(s));
+  const workDone = workSets.filter((s) => s.completed).length;
+  const removableIdx = setEntries.map((s) => s.completed).lastIndexOf(false);
+  const removeSet = () => {
+    // Sinon « + Série » ferait revenir ce qu'on avait tapé dans la série retirée.
+    drafts.delete(`${dayId}:${exercise.id}:${removableIdx}`);
+    onRemoveSet?.();
+  };
   const nextOpenId = useNextOpenExercise(exercise.id);
   // addSet ne déplace pas le pointeur : sur un exercice fini, il resterait sur une série déjà validée.
   const addSetAndFocus = () => { onAddSet?.(); if (allDone) onSwitchTo?.(); };
@@ -157,7 +172,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   // série validée : une fois la séance lancée, la charge est déjà choisie.
   // L'incrément est celui de la salle si l'exercice se fait à la barre
   // (2 disques de 1,25 = 2,5 kg), sinon l'incrément fin (haltères, goupille).
-  const loadSuggestion = completedCount === 0
+  const loadSuggestion = workDone === 0
     ? suggestNextLoad(
         lastTimeSets ?? [],
         exercise.targetReps,
@@ -182,11 +197,11 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
         barKg ?? 0
       ) ??
       // Première série d'un exercice jamais fait : conseil de départ.
-      (!timed && load === 'loaded' && completedCount === 0 && (!lastTimeSets || lastTimeSets.length === 0) ? getStarterCoaching() : null)
+      (!timed && load === 'loaded' && workDone === 0 && (!lastTimeSets || lastTimeSets.length === 0) ? getStarterCoaching() : null)
     : null;
-  // La série qui reçoit le conseil : la première pas encore faite. Pendant le
+  // La série qui reçoit le conseil : la première de travail pas encore faite. Pendant le
   // repos elle n'est pas encore « courante », d'où l'index calculé à part.
-  const coachHintSetIdx = setEntries.findIndex((s) => !s.completed);
+  const coachHintSetIdx = setEntries.findIndex((s) => !s.completed && !isWarmupSet(s));
 
   const effectiveRest = customRestSeconds[exercise.id] ?? exercise.restSeconds;
   const restLabel =
@@ -209,10 +224,10 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <ExerciseAnimation exerciseId={exercise.id} size={Math.min(animSize, 40)} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <p className="sv2-card-name">{exercise.name}</p>
+            <ExerciseNameButton exercise={exercise}><span className="sv2-card-name">{exercise.name}</span></ExerciseNameButton>
             <p style={{ fontSize: 12, color: 'var(--h-muted)', marginTop: 2 }}>
-              {exercise.muscleGroup.toLowerCase()} · {totalSets} × {exercise.targetReps}
-              {completedCount > 0 ? ` · ${completedCount}/${totalSets} faites` : ''}
+              {exercise.muscleGroup.toLowerCase()} · {workSets.length || totalSets} × {exercise.targetReps}
+              {workDone > 0 ? ` · ${workDone}/${workSets.length} faites` : ''}
             </p>
           </div>
           {onSwitchTo && (
@@ -243,7 +258,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <ExerciseAnimation exerciseId={exercise.id} size={animSize} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          <p className="sv2-card-name">{exercise.name}</p>
+          <ExerciseNameButton exercise={exercise}><span className="sv2-card-name">{exercise.name}</span></ExerciseNameButton>
           {exerciseDeltaLabel && (
             <p style={{ margin: 0, fontSize: 12.5, fontWeight: 500, color: 'var(--h-muted)' }}>{exerciseDeltaLabel}</p>
           )}
@@ -258,7 +273,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           {loadSuggestion?.kind === 'up' && isActive && (
             <button type="button" style={useLoadBtn}
               onClick={() => setFill({
-                idx: currentSetIndex,
+                // Jamais sur un échauffement : la charge conseillée est celle du travail.
+                idx: coachHintSetIdx === -1 ? currentSetIndex : coachHintSetIdx,
                 weight: String(Math.round(loadSuggestion.weight * 100) / 100),
                 reps: String(parseRepRange(exercise.targetReps)?.min ?? ''),
                 n: (fill?.n ?? 0) + 1,
@@ -269,13 +285,17 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
         </div>
       </div>
 
+      <ExerciseNoteLine exerciseId={exercise.id} />
+
       {/* Objectif, lisible d'un coup d'œil */}
       <div className="sv2-pills">
-        {isActive && !allDone && <span className="key">Série {coachHintSetIdx === -1 ? totalSets : coachHintSetIdx + 1} sur {totalSets}</span>}
+        {isActive && !allDone && <span className="key">{setEntries[currentSetIndex]?.completed === false && isWarmupSet(setEntries[currentSetIndex])
+          ? 'Échauffement'
+          : `Série ${coachHintSetIdx === -1 ? workSets.length : workBefore(coachHintSetIdx).length + 1} sur ${workSets.length}`}</span>}
         <span className={isActive && !allDone ? 'key' : undefined}>{targetLabel(exercise.targetReps)}</span>
         {showRir && <span>{rir}<InfoTip term="RIR" size={14} /></span>}
         <span>Repos {restLabel}</span>
-        {completedCount > 0 && <span className={allDone ? 'good' : undefined}>Fait {completedCount}/{totalSets}</span>}
+        {workDone > 0 && <span className={allDone ? 'good' : undefined}>Fait {workDone}/{workSets.length}</span>}
       </div>
 
       {/* Séries */}
@@ -284,22 +304,23 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           <React.Fragment key={idx}>
             {restBarIndex === idx && restBar}
             <SetRow
-              setNumber={idx + 1}
+              setNumber={workBefore(idx).length + 1}
               targetReps={exercise.targetReps}
               defaultWeight={timed ? '' : exercise.defaultWeight ?? ''}
               entry={entry}
               isCurrent={isActive && idx === currentSetIndex}
               onComplete={(e) => onSetComplete(idx, e)}
               onEdit={onEditSet ? () => onEditSet(idx) : undefined}
-              previousEntry={setEntries[idx - 1]}
+              previousEntry={workBefore(idx).pop()}
               draftKey={`${dayId}:${exercise.id}:${idx}`}
               stepKg={incrementKg}
               fill={fill?.idx === idx ? fill : undefined}
-              lastTime={lastTimeSets?.[idx]}
+              lastTime={isWarmupSet(entry) ? undefined : lastTimeSets?.[workBefore(idx).length]}
               previousMaxWeight={previousMaxWeight}
               barKg={barKg}
               load={load}
               coachHint={idx === coachHintSetIdx ? coachHint : null}
+              onToggleWarmup={onToggleWarmup && exercise.muscleGroup !== 'CARDIO' ? () => onToggleWarmup(idx) : undefined}
               validateSignal={isActive && idx === currentSetIndex ? validateSignal : undefined}
             />
           </React.Fragment>
@@ -309,17 +330,21 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
 
       {/* Actions secondaires — seulement si exercice actif */}
       {isActive && !allDone && (onSkipSet || onSkipExercise || onAddSet) && (
-        <div className="sv2-secondary">
+        <div className={`sv2-secondary${onRemoveSet ? ' four' : ''}`}>
           {onSkipSet && <button onClick={onSkipSet}>{editing ? 'Annuler la modification' : 'Passer la série'}</button>}
-          {onAddSet && <button onClick={onAddSet} className="plus">+ Série</button>}
           {onSkipExercise && <button onClick={onSkipExercise}>Passer l'exercice</button>}
+          {/* Pendant une correction, la série rouverte n'est pas à retirer. */}
+          {onRemoveSet && !editing && (
+            <button onClick={removeSet} disabled={removableIdx === -1 || totalSets < 2} aria-label="Retirer une série">− Série</button>
+          )}
+          {onAddSet && <button onClick={onAddSet} className="plus" aria-label="Ajouter une série">+ Série</button>}
         </div>
       )}
 
       {/* Exercice déjà fini rouvert depuis le Programme : sinon plus rien à toucher */}
       {isActive && allDone && (
-        <div className="sv2-secondary">
-          {onAddSet && <button onClick={addSetAndFocus} className="plus">+ Série</button>}
+        <div className="sv2-secondary four">
+          {onAddSet && <button onClick={addSetAndFocus} className="plus" aria-label="Ajouter une série">+ Série</button>}
           {onSwitchTo && nextOpenId && (
             <button onClick={() => useWorkoutStore.getState().switchToExercise(nextOpenId)}>Exercice suivant à faire</button>
           )}

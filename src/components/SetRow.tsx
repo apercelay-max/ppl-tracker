@@ -5,7 +5,7 @@ import { DrawnCheck } from './DrawnCheck';
 import { Exercise, SetEntry } from '../data/types';
 import { inferEquipment } from '../utils/gymAdapt';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
-import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput, isTimedTarget, formatWithUnit } from '../utils/weight';
+import { formatWeightForDisplay, parseWeightInputToKg, weightUnitLabel, cleanWeightInput, cleanRepsInput, isValidSetInput, isTimedTarget, isWarmupSet, formatWithUnit } from '../utils/weight';
 import { solvePlates, nearestAchievable, describePlates } from '../utils/plates';
 import type { PlatePair } from '../utils/plates';
 import { PlatesViz } from './PlatesViz';
@@ -44,6 +44,8 @@ interface SetRowProps {
   coachHint?: CoachTip | null;
   // Ce que vaut une charge vide sur cet exercice (voir loadKind).
   load?: LoadKind;
+  // Échauffement ↔ série de travail, en touchant le numéro de la série.
+  onToggleWarmup?: () => void;
 }
 
 // Saisie pas encore validée, gardée hors du composant : changer d'onglet pendant la
@@ -103,6 +105,10 @@ export const invalidSetReason = (reps: string, valid: boolean, timed: boolean): 
 export const weightPlaceholder = (hint: string, load: LoadKind): string =>
   /^PDC/i.test(hint) ? 'PDC' : load === 'loaded' ? '?' : '0';
 
+/** Ce que fait le numéro d'une série quand on le touche. */
+export const warmupToggleLabel = (warmup: boolean, setNumber: number): string =>
+  warmup ? "Série d'échauffement, toucher pour la compter à nouveau" : `Série ${setNumber}, marquer comme échauffement`;
+
 const parseTargetRange = (targetReps: string): [number, number] | null => {
   const r = targetReps.match(/^(\d+)-(\d+)/); if (r) return [parseInt(r[1]), parseInt(r[2])];
   const p = targetReps.match(/^(\d+)\+/); if (p) return [parseInt(p[1]), 99];
@@ -126,8 +132,9 @@ const numericWeightOnly = (w: string | undefined | null): string =>
 export const SetRow: React.FC<SetRowProps> = ({
   setNumber, targetReps, defaultWeight, entry, isCurrent, onComplete, onEdit, lastTime, previousMaxWeight,
   previousEntry, draftKey, stepKg, fill,
-  barKg, validateSignal, coachHint, load = 'bodyweight',
+  barKg, validateSignal, coachHint, load = 'bodyweight', onToggleWarmup,
 }) => {
+  const warmup = isWarmupSet(entry);
   // Identifiants propres à cette ligne : la vue iPad affiche plusieurs cartes à la fois.
   const uid = useId();
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
@@ -232,8 +239,9 @@ export const SetRow: React.FC<SetRowProps> = ({
     edit(String(Math.max(0, Math.round((base + delta) * f) / f)), reps);
   };
 
+  const keepKind = warmup ? { kind: 'warmup' as const } : {};
   const setIsValid = isValidSetInput(weight, reps, weightUnit);
-  const handleValidate = () => { if (!setIsValid) return; drafts.delete(draftKey); onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true }); };
+  const handleValidate = () => { if (!setIsValid) return; drafts.delete(draftKey); onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps, completed: true, ...keepKind }); };
 
   // ── Validation « mains libres » (secousse du téléphone) ────────────────
   // Le champ reps peut être vide : dans ce cas on prend le bas de la
@@ -254,11 +262,13 @@ export const SetRow: React.FC<SetRowProps> = ({
     if (validateSignal === undefined || validateSignal === firstSignalRef.current) return;
     firstSignalRef.current = validateSignal;
     if (!isCurrent || entry.completed) return;
+    // Une fenêtre est ouverte par-dessus (fiche de l'exercice) : on ne voit pas la série.
+    if (document.querySelector('[aria-modal="true"]')) return;
     const range = parseTargetRange(targetReps);
     const effectiveReps = reps || (range ? String(range[0]) : '');
     if (!isValidSetInput(weight, effectiveReps, weightUnit)) return;
     drafts.delete(draftKey);
-    onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps: effectiveReps, completed: true });
+    onComplete({ weight: parseWeightInputToKg(weight, weightUnit), reps: effectiveReps, completed: true, ...keepKind });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [validateSignal]);
 
@@ -301,7 +311,7 @@ export const SetRow: React.FC<SetRowProps> = ({
   // la frappe — indépendant du "Nouveau record !" (bandeau + confettis)
   // qui, lui, se déclenche après validation dans SessionScreen.
   const currentWeightKg = parseFloat(parseWeightInputToKg(weight, weightUnit));
-  const isLivePR = isCurrent && !entry.completed && setIsValid && !isNaN(currentWeightKg)
+  const isLivePR = !warmup && isCurrent && !entry.completed && setIsValid && !isNaN(currentWeightKg)
     && typeof previousMaxWeight === 'number' && previousMaxWeight > 0 && currentWeightKg > previousMaxWeight;
 
   // Petit rappel "Dernière fois" affiché sous chaque série, quand on a
@@ -349,12 +359,17 @@ export const SetRow: React.FC<SetRowProps> = ({
     edit(weight, String(Math.max(0, current + delta)));
   };
 
+  const setNumberNode = (className: string, content: React.ReactNode) => onToggleWarmup ? (
+    <button type="button" className={`${className} set-warmup`} aria-pressed={warmup} onClick={onToggleWarmup}
+      aria-label={warmupToggleLabel(warmup, setNumber)} title={warmupToggleLabel(warmup, setNumber)}>{content}</button>
+  ) : <span className={`${className}${warmup ? ' set-warmup' : ''}`}>{content}</span>;
+
   // ── Série sautée ──────────────────────────────────────────────────────
   if (entry.completed && entry.reps === '—') {
     return (
       <div className="sv2-setwrap">
         <div className="sv2-set skipped">
-          <span className="n">{setNumber}</span>
+          <span className="n">{warmup ? 'É' : setNumber}</span>
           <span className="v" style={{ fontStyle: 'italic' }}>Passée</span>
           {onEdit ? <button onClick={onEdit} className="sv2-edit" title="Modifier">Modifier</button> : <span />}
         </div>
@@ -364,12 +379,13 @@ export const SetRow: React.FC<SetRowProps> = ({
 
   // ── Série validée ─────────────────────────────────────────────────────
   if (entry.completed) {
-    const outOfRange = isRepOutOfRange(entry.reps, targetReps);
+    // Un échauffement est léger exprès : la fourchette ne le concerne pas.
+    const outOfRange = !warmup && isRepOutOfRange(entry.reps, targetReps);
     const w = numericWeightOnly(entry.weight) ? formatWeightForDisplay(entry.weight, weightUnit).replace('.', ',') : null;
     return (
       <div className="sv2-setwrap">
         <div className={`sv2-set done${outOfRange ? ' warn' : ''}${justValidated ? ' fresh' : ''}`}>
-          <span className={`n${justValidated ? ' check-pop' : ''}`}>{outOfRange ? '!' : <DrawnCheck draw={justValidated} />}</span>
+          {setNumberNode(`n${justValidated ? ' check-pop' : ''}`, warmup ? 'É' : outOfRange ? '!' : <DrawnCheck draw={justValidated} />)}
           <span className="v">
             {w ? <><RollNumber value={w} animate={justValidated} /> {weightUnitLabel(weightUnit)} × </> : entry.weight ? `${entry.weight} × ` : timed || load === 'none' ? null : `${emptyLoadLabel(load)} × `}<b className={outOfRange ? 'amber-pulse' : undefined}><RollNumber value={entry.reps} animate={justValidated} delay={140} /></b>{unitSuffix}
             {outOfRange && <span style={{ color: 'var(--h-warn)', fontSize: 12, fontWeight: 500 }}> · hors fourchette</span>}
@@ -386,9 +402,9 @@ export const SetRow: React.FC<SetRowProps> = ({
     return (
       <div className="sv2-setwrap">
         <div className="sv2-set">
-          <span className="n">{setNumber}</span>
+          {setNumberNode('n', warmup ? 'É' : setNumber)}
           <span className="v">À faire</span>
-          <span className="t">{targetLabel(targetReps)}</span>
+          <span className="t">{warmup ? 'Échauffement' : targetLabel(targetReps)}</span>
         </div>
         {/* Pendant le repos, la prochaine série n'est pas encore active : c'est
             pourtant LE moment où le conseil sert, tant qu'on peut encore aller
@@ -409,9 +425,9 @@ export const SetRow: React.FC<SetRowProps> = ({
   return (
     <div className="sv2-setwrap">
       <div className="sv2-set now">
-        <span className="n">{setNumber}</span>
+        {setNumberNode('n', warmup ? 'É' : setNumber)}
         <span className="v">En cours</span>
-        <span className="t">{targetLabel(targetReps)}</span>
+        <span className="t">{warmup ? 'Échauffement' : targetLabel(targetReps)}</span>
       </div>
       <div className="sv2-entry">
         <div className="sv2-steppers" style={load === 'none' ? { gridTemplateColumns: '1fr' } : undefined}>
@@ -450,7 +466,7 @@ export const SetRow: React.FC<SetRowProps> = ({
           title={isLivePR ? 'Nouveau record en vue !' : undefined}
         >
           <IconCheck size={18} />
-          {invalidSetReason(reps, setIsValid, timed) ?? (isLivePR ? 'Valider · record en vue' : `Valider la série ${setNumber}`)}
+          {invalidSetReason(reps, setIsValid, timed) ?? (isLivePR ? 'Valider · record en vue' : warmup ? "Valider l'échauffement" : `Valider la série ${setNumber}`)}
         </button>
         {coachHint && (
           <p style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.4, color: COACH_TONE_COLOR[coachHint.tone] }}>

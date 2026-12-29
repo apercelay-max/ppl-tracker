@@ -1,7 +1,7 @@
 // Version « classique » de InlineRestBar, gardée à l'identique pour le réglage
 // Style de l'interface → Classique. Le style actuel est dans InlineRestBar.tsx.
 import React from 'react';
-import { useRestGo, useToggleRest } from './InlineRestBar';
+import { RestEffort, useRestGo, useToggleRest, type RestEffortValue } from './InlineRestBar';
 
 interface InlineRestBarProps {
   secondsLeft: number;
@@ -17,11 +17,13 @@ interface InlineRestBarProps {
   onTogglePause: () => void;
   /** Coupe le repos et rouvre la série qui l'a déclenché (validée par erreur). */
   onUndo?: () => void;
+  /** Répétitions en réserve sur la série qui vient d'être faite (facultatif). */
+  effort?: RestEffortValue;
 }
 
 export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
   secondsLeft, formattedTime, progress, finished, nextLabel, nextNote, onSkip, onReduce, onAdd,
-  isPaused, onTogglePause, onUndo,
+  isPaused, onTogglePause, onUndo, effort,
 }) => {
   const cancelGo = useRestGo(secondsLeft, isPaused);
   const toggle = useToggleRest(isPaused, onTogglePause);
@@ -58,6 +60,7 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
       </div>
       {/* Sur sa propre ligne : coincé entre les boutons, le libellé détaillé tenait sur 5 lignes. */}
       <p style={label}>{isPaused ? 'En pause' : finished ? "C'est reparti 💪" : (nextLabel ?? 'Repos')}</p>
+      {effort && <RestEffort effort={effort} style={{ marginTop: 8 }} />}
       {nextNote && (
         <p style={noteText}>💡 {nextNote}</p>
       )}
@@ -110,5 +113,5 @@ const undoBtn: React.CSSProperties = {
 };
 const noteText: React.CSSProperties = {
   position: 'relative', color: 'var(--text-muted)', fontSize: 11, lineHeight: '15px',
-  fontStyle: 'italic', marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(224,48,48,0.15)',
+  fontStyle: 'italic', whiteSpace: 'pre-line', marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(224,48,48,0.15)',
 };

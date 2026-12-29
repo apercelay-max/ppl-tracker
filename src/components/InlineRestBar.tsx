@@ -1,6 +1,25 @@
 import React, { useEffect, useRef } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import { fireShockwave } from '../utils/shockwave';
+import { InfoTip } from './InfoTip';
+
+type Rir = 1 | 2 | 3;
+export interface RestEffortValue { value: Rir | null; onChange: (v: Rir | null) => void }
+
+const RIR_CHOICES: { v: Rir; label: string }[] = [{ v: 1, label: '0-1' }, { v: 2, label: '2' }, { v: 3, label: '3+' }];
+
+/** « En réserve : 0-1 · 2 · 3+ ». Facultatif et sans effet sur le repos ; retoucher efface. */
+export const RestEffort: React.FC<{ effort: RestEffortValue; style?: React.CSSProperties }> = ({ effort, style }) => (
+  <div className="rest-effort" style={style} role="group" aria-label="Répétitions en réserve, facultatif">
+    <span>En réserve<InfoTip term="RIR" size={14} /></span>
+    <div>
+      {RIR_CHOICES.map(({ v, label }) => (
+        <button key={v} type="button" aria-pressed={effort.value === v} aria-label={`${label} en réserve`}
+          onClick={() => effort.onChange(effort.value === v ? null : v)}>{label}</button>
+      ))}
+    </div>
+  </div>
+);
 
 interface InlineRestBarProps {
   secondsLeft: number;
@@ -16,6 +35,8 @@ interface InlineRestBarProps {
   onTogglePause: () => void;
   /** Coupe le repos et rouvre la série qui l'a déclenché (validée par erreur). */
   onUndo?: () => void;
+  /** Répétitions en réserve sur la série qui vient d'être faite (facultatif). */
+  effort?: RestEffortValue;
 }
 
 // « GO » par-dessus l'écran : la carte de repos est retirée dès que le temps est
@@ -64,7 +85,7 @@ const DOT_RING = 44;
 // du téléphone. Styles dans index.css (.sv2-rest…).
 export const InlineRestBar: React.FC<InlineRestBarProps> = ({
   secondsLeft, formattedTime, progress, finished, nextLabel, nextNote, onSkip, onReduce, onAdd,
-  isPaused, onTogglePause, onUndo,
+  isPaused, onTogglePause, onUndo, effort,
 }) => {
   // La barre se remplit à mesure que le repos avance (progress va de 1 à 0).
   const elapsedPct = Math.max(0, Math.min(100, (1 - progress) * 100));
@@ -139,7 +160,8 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
             </button>
           )}
         </div>
-        {nextNote && <p className="sv2-rest-note" style={{ gridColumn: '1 / -1' }}>{nextNote}</p>}
+        {effort && <RestEffort effort={effort} />}
+        {nextNote && <p className="sv2-rest-note" style={{ gridColumn: '1 / -1', whiteSpace: 'pre-line' }}>{nextNote}</p>}
       </div>
     );
   }
@@ -150,6 +172,7 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
       <span key={clockKey} className={`sv2-rest-clock${clockClass}`}>{finished ? 'Go' : formattedTime}</span>
       <div className="sv2-rest-bar"><i style={{ width: `${finished ? 100 : elapsedPct}%` }} /></div>
       {nextLabel && <span className="sv2-rest-next">{nextLabel}</span>}
+      {effort && <RestEffort effort={effort} />}
       <div className="sv2-rest-ctrls">
         <button onClick={onReduce}>−30 s</button>
         <button onClick={toggle}>{isPaused ? 'Reprendre' : 'Pause'}</button>
@@ -163,7 +186,7 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
             ↶ Annuler le repos
           </button>
         )}
-      {nextNote && <p className="sv2-rest-note">{nextNote}</p>}
+      {nextNote && <p className="sv2-rest-note" style={{ whiteSpace: 'pre-line' }}>{nextNote}</p>}
     </div>
   );
 };

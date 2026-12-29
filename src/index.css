@@ -1017,12 +1017,19 @@ button { cursor: pointer; }
 .sv2-card-name { margin: 0; font-family: var(--h-cond); font-weight: 700; text-transform: uppercase; font-size: 30px; line-height: 0.95; color: var(--h-text); text-wrap: balance; overflow-wrap: anywhere; }
 .sv2-card.is-compact .sv2-card-name { font-family: inherit; text-transform: none; font-size: 15px; font-weight: 700; line-height: 1.25; color: var(--h-text2); }
 .sv2-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-.sv2-pills span { font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--h-line); color: var(--h-text2); }
-.sv2-pills span.key { border-color: var(--brand-1); color: var(--h-text); font-weight: 600; }
-.sv2-pills span.good { border-color: rgba(108,203,148,0.5); color: var(--h-good); font-weight: 600; }
+.sv2-pills > span { font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--h-line); color: var(--h-text2); }
+.sv2-pills > span.key { border-color: var(--brand-1); color: var(--h-text); font-weight: 600; }
+.sv2-pills > span.good { border-color: rgba(108,203,148,0.5); color: var(--h-good); font-weight: 600; }
 .sv2-secondary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.sv2-secondary button { height: 40px; border-radius: 999px; border: 1px solid var(--h-line); font-size: 12.5px; font-weight: 600; color: var(--h-muted); }
-.sv2-secondary button.plus { color: var(--h-good); }
+.sv2-secondary button { height: 40px; border-radius: 999px; border: 1px solid var(--h-line, var(--border-strong)); font-size: 12.5px; font-weight: 600; color: var(--h-muted, var(--text-muted)); }
+.sv2-secondary button.plus { color: var(--h-good, var(--classic-good)); }
+/* Quatre actions : à 4 sur une ligne, les textes seraient coupés sur téléphone. */
+.sv2-secondary.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Un bouton peut être caché (correction au crayon) : le dernier prend alors toute la ligne. */
+.sv2-secondary.four > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+/* Séance classique : ses boutons sont des rectangles pleins. */
+.screen-ambient .sv2-secondary.four button { border-radius: 10px; background: var(--bg-elevated); }
+.sv2-secondary.four button:disabled { opacity: 0.4; cursor: not-allowed; }
 .sv2-note-btn { display: flex; align-items: center; gap: 6px; align-self: flex-start; font-size: 13px; font-weight: 600; color: var(--h-text2); padding: 2px 0; }
 .sv2-note { font-size: 13px; line-height: 1.5; color: var(--h-text2); border-top: 1px solid var(--h-line); padding-top: 12px; }
 .sv2-switch { height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--h-line); color: var(--brand-1); font-size: 12.5px; font-weight: 600; flex-shrink: 0; }
@@ -1082,7 +1089,7 @@ button { cursor: pointer; }
 .sv2-rest-skip { width: 100%; height: 54px; border-radius: 999px; background: var(--grad); color: #fff; font-size: 16px; font-weight: 600; box-shadow: 0 6px 18px rgba(var(--brand-1-rgb),0.35); }
 .sv2-rest.over .sv2-rest-skip { background: var(--h-good); color: #07110C; box-shadow: none; }
 .sv2-rest-undo { padding: 6px 12px; background: none; color: var(--h-text2); font-size: 13px; font-weight: 600; }
-.sv2-rest-note { font-size: 12.5px; line-height: 1.45; color: var(--h-text2); border-top: 1px solid var(--h-line); padding-top: 10px; width: 100%; }
+.sv2-rest-note { white-space: pre-line; font-size: 12.5px; line-height: 1.45; color: var(--h-text2); border-top: 1px solid var(--h-line); padding-top: 10px; width: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
   .sv2-rest-bar > i, .sv2-segs > div > i, .sv2-validate { transition: none; }
@@ -1306,7 +1313,8 @@ button { cursor: pointer; }
   background: var(--h-text); color: var(--h-bg); box-shadow: none; border-radius: 999px; font-weight: 600;
 }
 .ui-epure .sv2-validate:disabled { background: var(--h-raised); color: var(--h-muted); }
-.ui-epure .sv2-validate.validate-btn-pr { color: #1a0f00; }
+/* Le fond doré avec : seul, ce texte brun était illisible sur le noir du bouton. */
+.ui-epure .sv2-validate.validate-btn-pr { background: #ffb21d; color: #1a0f00; }
 .ui-epure .home-start { width: auto; align-self: flex-start; padding: 0 26px; height: 48px; }
 .ui-epure .home-hero-last { text-align: left; }
 .ui-epure .sv2-secondary button, .ui-epure .sv2-rest-ctrls button { border: 0; background: var(--h-raised); }
@@ -1345,6 +1353,49 @@ button { cursor: pointer; }
 @keyframes epDot { from { transform: scale(0.2); opacity: 0.3; } to { transform: scale(1); opacity: 1; } }
 .ep-item > span { flex-shrink: 0; }
 .ui-epure .home-big i { font-family: var(--h-cond); font-weight: 300; }
+
+/* ─── Séance : échauffement, réserve, fiche et note de l'exercice ───────── */
+/* Aussi utilisé par le style classique, qui n'a pas les variables --h-* : d'où
+   les couleurs de repli. */
+
+/* « É » à la place du numéro : un rond autour, pour ne pas le lire comme un chiffre. */
+.set-warmup { position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; }
+.set-warmup::before { content: ""; position: absolute; z-index: -1; inset: 0; margin: auto; width: 24px; height: 24px; border-radius: 50%; border: 1.5px dashed var(--h-muted, var(--text-muted)); }
+.sv2-set .n.set-warmup { font-size: 16px; color: var(--h-text2); }
+.ui-sport .set-warmup::before { border-radius: 6px; }
+.ui-epure .set-warmup::before { border: 0; background: var(--h-raised); }
+/* Bouton rendu avant la bascule : tant que la série compte, pas de rond. */
+.set-warmup[aria-pressed="false"]::before { content: none; }
+.sv2-set .n.set-warmup[aria-pressed="false"] { font-size: 18px; color: var(--h-muted); }
+.sv2-set.now .n.set-warmup[aria-pressed="false"] { color: var(--brand-1); }
+.sv2-set.done .n.set-warmup[aria-pressed="false"] { color: var(--h-good); }
+.sv2-set.warn .n.set-warmup[aria-pressed="false"] { color: var(--h-warn); }
+/* 40 px pour le pouce ; les marges négatives gardent la hauteur de la ligne. */
+.sv2-set button.n, button.set-warmup { width: 40px; height: 40px; padding: 0; margin: -9px -6px; flex-shrink: 0; background: none; display: inline-flex; align-items: center; justify-content: center; }
+
+/* « En réserve : 0-1 · 2 · 3+ », facultatif : discret à côté des commandes du repos. */
+.rest-effort { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; width: 100%; font-size: 12.5px; font-weight: 600; color: var(--h-text2, var(--text-secondary)); }
+.rest-effort > div { display: flex; gap: 6px; }
+.rest-effort > div button { min-width: 48px; height: 40px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--h-line, var(--border-strong)); background: none; color: var(--h-text2, var(--text-secondary)); font-size: 13px; font-weight: 600; }
+.rest-effort > div button:is([aria-pressed="true"], [aria-checked="true"]) { border-color: var(--brand-1); background: rgba(var(--brand-1-rgb), 0.16); color: var(--h-text, var(--text-primary)); font-weight: 700; }
+@media (max-width: 359px) { .rest-effort { gap: 4px; } .rest-effort > div button { min-width: 40px; padding: 0 6px; } }
+.ui-sport .rest-effort > div button { border-radius: 8px; }
+.sp-rest .rest-effort, .sp-rest .ex-note-line { grid-column: 1 / -1; }
+/* Le repos classique n'espace pas ses lignes. */
+:not(.sv2-rest) > .rest-effort { margin-top: 8px; }
+.ui-epure .rest-effort { justify-content: flex-start; }
+.ui-epure .rest-effort > div button { border: 0; background: var(--h-raised); }
+.ui-epure .rest-effort > div button:is([aria-pressed="true"], [aria-checked="true"]) { background: var(--h-text); color: var(--h-bg); }
+
+/* Nom de l'exercice + « Fiche › » : toute la ligne se touche. */
+.ex-info-link { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 2px; max-width: 100%; min-width: 0; padding: 0; background: none; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--h-muted, var(--text-muted)); }
+button.ex-info-link { min-height: 40px; }
+.ex-info-link > * { min-width: 0; }
+.ex-info-link:focus-visible, .rest-effort button:focus-visible, .set-warmup:focus-visible, .sv2-set button.n:focus-visible { outline: 2px solid var(--brand-1); outline-offset: 2px; border-radius: 8px; }
+
+/* « Ma note : … » : coupée à 3 lignes sur la carte (texte entier dans la fiche), entière pendant le repos. */
+.ex-note-line { margin: 0; font-size: 12.5px; line-height: 1.45; text-align: left; color: var(--h-text2, var(--text-secondary)); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.sv2-rest .ex-note-line, .rest-effort ~ .ex-note-line { display: block; overflow: visible; width: 100%; }
 
 /* ─── Séance sur grand écran : exercices en cartes, glissements (SessionDeck) ─ */
 /* Voir components/SessionDeck.tsx. Les positions de repos sont ici ; pendant un
