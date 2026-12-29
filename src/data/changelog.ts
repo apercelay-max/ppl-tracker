@@ -14,6 +14,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-29-seance-historique',
+    title: 'Ta séance et ton historique, en plus complet',
+    items: [
+      'Séance : touche le nom d’un exercice pour ouvrir sa fiche, avec ta note personnelle, ton historique et « Comment faire ? ».',
+      'Touche le numéro d’une série pour la passer en échauffement (É), et indique si tu veux ce qu’il te restait en réserve.',
+      'Tu peux retirer une série, ou ajouter un exercice pour la séance du jour depuis l’onglet Programme.',
+      'Historique : « Modifier » corrige une séance passée, et le calendrier montre un point par séance.',
+      'Exercices : record, courbe et dernières séances, y compris pour un exercice de remplacement.',
+      'Les échauffements ne comptent plus dans les records ni dans le nombre de séries.',
+      'Quand toutes les séances du programme sont faites, l’accueil te propose de repartir sur un nouveau cycle.',
+    ],
+  },
+  {
     id: '2026-12-27-corrections-ecrans',
     title: 'Des écrans plus clairs et plus fiables',
     items: [
