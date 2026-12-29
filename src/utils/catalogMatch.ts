@@ -62,7 +62,11 @@ const movementOf = (tokens: Iterable<string>): string | undefined => {
   return undefined;
 };
 
-// Noms des programmes intégrés que les mots seuls rapprochent mal.
+// Noms des programmes intégrés que les mots seuls rapprochent mal. Seulement le
+// MÊME mouvement avec le même matériel : la fiche sert à l'apprendre, et aussi à
+// adapter la séance. Sans équivalent (unilatéral, mobilité du genou…), on ne met
+// rien. Le face pull à la barre reste sans fiche : celle du catalogue fait
+// prendre la corde, en prise neutre, que le programme écarte exprès.
 const ALIASES: Record<string, string> = {
   'rowing poulie basse assis': 'Tirage horizontal à la poulie',
   'planche gainage lateral': 'Gainage latéral',
@@ -70,6 +74,30 @@ const ALIASES: Record<string, string> = {
   'fentes marchees': 'Fentes marchées au poids du corps',
   'extensions mollets debout': 'Extensions mollets debout (machine)',
   'developpe militaire barre': 'Développé militaire debout',
+  'oiseau halteres poitrine appuyee (banc 30°)': 'Oiseau (élévations postérieures)',
+  // Pas « Tractions prise large » : sa photo montre un tirage derrière la nuque.
+  "tractions pronation prise large (mains ≈ 1,5 × largeur d'epaules)": 'Tractions (pronation)',
+  'curl debout halteres, supination stricte (coudes au corps)': 'Curl haltères',
+  'curl biceps halteres': 'Curl haltères',
+  'curl incline halteres (banc 45°), supination stricte': 'Curl incliné',
+  'tirage vertical poulie haute, barre large (assis sur le banc)': 'Tirage vertical prise large',
+  'tirage vertical poulie haute, barre large, excentrique 3 s': 'Tirage vertical prise large',
+  'elevations laterales halteres (debout, series longues)': 'Élévations latérales',
+  'elevations laterales poulie basse unilateral (cable devant le corps)': 'Élévations latérales à la poulie',
+  'dips (station), lestes au gilet': 'Dips (version pectoraux)',
+  'pompes sur poignees / halteres (amplitude complete)': 'Pompes',
+  'pompes lestees (gilet, mains largeur pecs)': 'Pompes',
+  'pompes lestees ou classiques': 'Pompes',
+  'extension triceps poulie haute, barre droite prise pronation': 'Extension triceps à la poulie',
+  'crunch cable a genoux': 'Crunch à la poulie',
+  'reverse crunch (enroulement bassin)': 'Crunch inversé',
+  'crunch enroulement bassin': 'Crunch inversé',
+  'gainage abdominal classique': 'Gainage (planche)',
+  'kickback fessier poulie basse unilateral (sangle de cheville)': 'Kickback fessier à la poulie',
+  'pont sur une jambe': 'Pont fessier unilatéral',
+  'squat gobelet (haltere)': 'Goblet squat',
+  'squats': 'Squat au poids du corps',
+  'rowing haltere unilateral (banc)': 'Rowing haltère à un bras',
 };
 
 const catalogTokens = EXERCISE_CATALOG.map((ex) => {
