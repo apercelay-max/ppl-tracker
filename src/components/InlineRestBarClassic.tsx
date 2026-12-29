@@ -1,7 +1,7 @@
 // Version « classique » de InlineRestBar, gardée à l'identique pour le réglage
 // Style de l'interface → Classique. Le style actuel est dans InlineRestBar.tsx.
 import React from 'react';
-import { RestEffort, useRestGo, useToggleRest, type RestEffortValue } from './InlineRestBar';
+import { RestEffort, splitNextNote, useRestGo, useToggleRest, type RestEffortValue } from './InlineRestBar';
 
 interface InlineRestBarProps {
   secondsLeft: number;
@@ -27,6 +27,7 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
 }) => {
   const cancelGo = useRestGo(secondsLeft, isPaused);
   const toggle = useToggleRest(isPaused, onTogglePause);
+  const { own: ownNote, coach: coachNote } = splitNextNote(nextNote);
   // progress va de 1 (début du repos) à 0 (temps écoulé). On garde des
   // couleurs d'urgence universelles (vert/orange/rouge) mais la couleur
   // "temps large" suit maintenant le thème choisi dans les réglages au
@@ -61,8 +62,10 @@ export const InlineRestBarClassic: React.FC<InlineRestBarProps> = ({
       {/* Sur sa propre ligne : coincé entre les boutons, le libellé détaillé tenait sur 5 lignes. */}
       <p style={label}>{isPaused ? 'En pause' : finished ? "C'est reparti 💪" : (nextLabel ?? 'Repos')}</p>
       {effort && <RestEffort effort={effort} style={{ marginTop: 8 }} />}
-      {nextNote && (
-        <p style={noteText}>💡 {nextNote}</p>
+      {/* « block » : sans « En réserve » au-dessus, elle serait coupée à 3 lignes. */}
+      {ownNote && <p className="ex-note-line" style={ownNoteText}>{ownNote}</p>}
+      {coachNote && (
+        <p style={noteText}>💡 {coachNote}</p>
       )}
       {onUndo && (
         <button onClick={() => { cancelGo(); onUndo(); }} style={undoBtn} title="Série validée par erreur : arrête le repos et rouvre la série pour la refaire ou la corriger">
@@ -111,6 +114,8 @@ const undoBtn: React.CSSProperties = {
   position: 'relative', display: 'block', margin: '8px auto 0', padding: '4px 10px',
   background: 'none', color: 'var(--text-muted)', fontSize: 11, fontWeight: 700, cursor: 'pointer',
 };
+// Positionnée pour passer au-dessus du fond qui se vide.
+const ownNoteText: React.CSSProperties = { position: 'relative', display: 'block', overflow: 'visible', whiteSpace: 'pre-line', marginTop: 8 };
 const noteText: React.CSSProperties = {
   position: 'relative', color: 'var(--text-muted)', fontSize: 11, lineHeight: '15px',
   fontStyle: 'italic', whiteSpace: 'pre-line', marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(224,48,48,0.15)',

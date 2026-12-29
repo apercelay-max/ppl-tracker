@@ -77,6 +77,14 @@ export const useToggleRest = (isPaused: boolean, onTogglePause: () => void): (()
   if (useWorkoutStore.getState().timer.isPaused) st.resumeTimer();
 };
 
+/** La note du prochain exercice arrive en un seul texte : la mienne (« Ma note : … ») garde
+ *  son apparence à part de celle du coach, qui suit sur une autre ligne. */
+export const splitNextNote = (note?: string): { own?: string; coach?: string } => {
+  if (!note?.startsWith('Ma note : ')) return { coach: note };
+  const i = note.lastIndexOf('\nNote du coach : ');
+  return i === -1 ? { own: note } : { own: note.slice(0, i), coach: note.slice(i + 1) };
+};
+
 // Nombre de points de l'anneau du style Points.
 const DOT_RING = 44;
 
@@ -96,6 +104,7 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
   const cancelGo = useRestGo(secondsLeft, isPaused);
   const toggle = useToggleRest(isPaused, onTogglePause);
   const skip = () => { cancelGo(); onSkip(); };
+  const { own: ownNote, coach: coachNote } = splitNextNote(nextNote);
   const undo = onUndo && (() => { cancelGo(); onUndo(); });
 
   // Les 3 dernières secondes : le chiffre pulse en rouge à chaque seconde (la clé
@@ -161,7 +170,8 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
           )}
         </div>
         {effort && <RestEffort effort={effort} />}
-        {nextNote && <p className="sv2-rest-note" style={{ gridColumn: '1 / -1', whiteSpace: 'pre-line' }}>{nextNote}</p>}
+        {ownNote && <p className="ex-note-line" style={{ whiteSpace: 'pre-line' }}>{ownNote}</p>}
+        {coachNote && <p className="sv2-rest-note" style={{ gridColumn: '1 / -1' }}>{coachNote}</p>}
       </div>
     );
   }
@@ -186,7 +196,8 @@ export const InlineRestBar: React.FC<InlineRestBarProps> = ({
             ↶ Annuler le repos
           </button>
         )}
-      {nextNote && <p className="sv2-rest-note" style={{ whiteSpace: 'pre-line' }}>{nextNote}</p>}
+      {ownNote && <p className="ex-note-line" style={{ whiteSpace: 'pre-line' }}>{ownNote}</p>}
+      {coachNote && <p className="sv2-rest-note">{coachNote}</p>}
     </div>
   );
 };

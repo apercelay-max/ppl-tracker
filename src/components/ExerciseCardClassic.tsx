@@ -339,33 +339,30 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
       )}
 
       {/* Actions skip/add — seulement si exercice actif */}
-      {isActive && !allDone && (
-        <div style={onRemoveSet
-          ? { display: 'grid', gridTemplateColumns: editing ? 'repeat(3, minmax(0, 1fr))' : '1fr 1fr', gap: 6, marginBottom: 10 }
-          : { display: 'flex', gap: 6, marginBottom: 10 }}>
+      {isActive && !allDone && (onSkipSet || onSkipExercise || onAddSet) && (
+        <div className="sv2-secondary four" style={{ marginBottom: 10 }}>
           {onSkipSet && (
-            <button onClick={onSkipSet} style={actionBtn}>{editing ? '↶ Annuler la modification' : '⏭ Passer série'}</button>
+            <button onClick={onSkipSet}>{editing ? '↶ Annuler la modification' : '⏭ Passer série'}</button>
           )}
           {onSkipExercise && (
-            <button onClick={onSkipExercise} style={{ ...actionBtn, color: '#b84040' }}>⏩ Passer exercice</button>
+            <button onClick={onSkipExercise} style={{ color: '#b84040' }}>⏩ Passer exercice</button>
           )}
           {/* Pendant une correction, la série rouverte n'est pas à retirer. */}
           {onRemoveSet && !editing && (
-            <button onClick={removeSet} disabled={removableIdx === -1 || totalSets < 2} aria-label="Retirer une série"
-              style={{ ...actionBtn, ...(removableIdx === -1 || totalSets < 2 ? { opacity: 0.4, cursor: 'not-allowed' } : {}) }}>− Série</button>
+            <button onClick={removeSet} disabled={removableIdx === -1 || totalSets < 2} aria-label="Retirer une série">− Série</button>
           )}
           {onAddSet && (
-            <button onClick={onAddSet} aria-label="Ajouter une série" style={{ ...actionBtn, color: '#4CAF50' }}>＋ Série</button>
+            <button onClick={onAddSet} className="plus" aria-label="Ajouter une série">＋ Série</button>
           )}
         </div>
       )}
 
       {/* Exercice déjà fini rouvert depuis le Programme : sinon plus rien à toucher */}
       {isActive && allDone && (
-        <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-          {onAddSet && <button onClick={addSetAndFocus} style={{ ...actionBtn, color: '#4CAF50' }}>＋ Série</button>}
+        <div className="sv2-secondary four" style={{ marginBottom: 10 }}>
+          {onAddSet && <button onClick={addSetAndFocus} className="plus" aria-label="Ajouter une série">＋ Série</button>}
           {onSwitchTo && nextOpenId && (
-            <button onClick={() => useWorkoutStore.getState().switchToExercise(nextOpenId)} style={actionBtn}>Exercice suivant à faire</button>
+            <button onClick={() => useWorkoutStore.getState().switchToExercise(nextOpenId)}>Exercice suivant à faire</button>
           )}
         </div>
       )}
@@ -390,11 +387,6 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
 const targetBadge: React.CSSProperties = { flex: 1, background: 'var(--bg-higher)', borderRadius: 10, padding: '8px 4px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, border: '1px solid var(--border-strong)' };
 const targetLabel: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 9, fontWeight: 700, letterSpacing: 1 };
 const targetValue: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 };
-const actionBtn: React.CSSProperties = {
-  flex: 1, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
-  minHeight: 40, borderRadius: 10, padding: '8px 4px', color: 'var(--text-muted)',
-  fontSize: 11, fontWeight: 700, cursor: 'pointer', letterSpacing: 0.2,
-};
 const switchToBtn: React.CSSProperties = {
   width: '100%', marginTop: 8, background: 'var(--bg-elevated)', border: '1px dashed var(--border-strong)',
   borderRadius: 10, padding: '8px 6px', color: 'var(--brand-1)',
