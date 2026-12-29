@@ -6,12 +6,13 @@ import { getAllPrograms, type Program } from '../data/programs';
 import { addCatalogExerciseToWorkout } from '../utils/workoutGenerator';
 import {
   EXERCISE_CATALOG, EXERCISE_IMG_BASE, CATALOG_GROUPS, CATALOG_EQUIPMENT,
-  getGuide, type CatalogExercise, type Equipment,
+  type CatalogExercise, type Equipment,
 } from '../data/exercisesCatalog';
 // Le rapprochement nom de programme → fiche catalogue vit maintenant dans
 // utils/catalogMatch.ts (code pur, utilisable hors React) ; on le re-exporte
 // ici pour ne pas casser les imports existants (ProgrammesPanel notamment).
 import { normalize, findCatalogExercise } from '../utils/catalogMatch';
+import { ExerciseGuide } from './ExerciseGuide';
 import { useFlip } from '../hooks/useFlip';
 export { findCatalogExercise };
 
@@ -245,7 +246,6 @@ const ExerciseRow: React.FC<{
 export const ExerciseSheet: React.FC<{
   ex: CatalogExercise; isFav: boolean; onToggleFav: () => void; onClose: () => void;
 }> = ({ ex, isFav, onToggleFav, onClose }) => {
-  const guide = getGuide(ex);
   const url = imgUrl(ex);
   const [adding, setAdding] = useState(false);
   // Portail vers <body> : l'écran est rendu dans un conteneur animé (classes de
@@ -298,30 +298,11 @@ export const ExerciseSheet: React.FC<{
             )}
           </Section>
 
-          <Section title="Exécution">
-            <ol style={{ paddingLeft: 18, margin: 0 }}>
-              {guide.steps.map((s, i) => (
-                <li key={i} style={{ ...bodyText, marginBottom: 6 }}>{s}</li>
-              ))}
-            </ol>
-          </Section>
-
-          <Section title="Conseils">
-            {guide.tips.map((s, i) => (
-              <p key={i} style={{ ...bodyText, marginBottom: 5 }}>• {s}</p>
-            ))}
-          </Section>
-
-          <Section title="Erreurs courantes">
-            {guide.mistakes.map((s, i) => (
-              <p key={i} style={{ ...bodyText, marginBottom: 5 }}>⚠️ {s}</p>
-            ))}
-          </Section>
+          <ExerciseGuide exerciseId={`cat-${ex.id}`} name={ex.name} />
 
           <p style={sourceNote}>
             Photos et données de base : free-exercise-db (domaine public).
-            Ces explications sont des repères généraux, pas un avis médical — en cas de
-            douleur, arrête et fais-toi conseiller sur place.
+            Ces explications sont des repères généraux, pas un avis médical.
           </p>
         </div>
       </div>

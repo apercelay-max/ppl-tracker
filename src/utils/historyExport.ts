@@ -36,16 +36,20 @@ export const historyToCsv = (history: HistoryEntry[]): string => {
       let order = 0;
       for (const s of sets) {
         if (!s.completed || s.reps === '—') continue; // série « passée » : rien à exporter
-        order++;
+        // « W » = échauffement chez Strong : les autres applis ne le comptent pas comme
+        // une vraie série, et les numéros restent ceux des séries de travail.
+        const warmup = s.kind === 'warmup';
+        if (!warmup) order++;
         const timed = /\ss?$|sec/i.test(s.reps) && !/^\d+$/.test(s.reps);
         const secs = timed ? parseInt(s.reps, 10) : 0;
         const weight = parseFloat(s.weight.replace(',', '.'));
         lines.push([
-          fmtDate(entry.date), sessionName, fmtDuration(entry.durationMs), exName, order,
+          fmtDate(entry.date), sessionName, fmtDuration(entry.durationMs), exName, warmup ? 'W' : order,
           isNaN(weight) ? 0 : weight,
           timed ? 0 : parseInt(s.reps, 10) || 0,
           0, isNaN(secs) ? 0 : secs, '',
-          order === 1 ? entry.note ?? '' : '',
+          // Aussi sur les échauffements : une séance qui n'a qu'eux perdrait sinon sa note.
+          warmup || order === 1 ? entry.note ?? '' : '',
           entry.rpe ?? '', 'kg',
         ].map(cell).join(','));
       }

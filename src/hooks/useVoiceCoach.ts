@@ -20,8 +20,8 @@
 import { useEffect, useRef } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
-import { getLastExerciseSets } from '../utils/training';
-import { formatWeightForDisplay } from '../utils/weight';
+import { getLastExerciseSets, getLastSetsByName } from '../utils/training';
+import { formatWeightForDisplay, isWarmupSet, isWorkingSet } from '../utils/weight';
 import {
   installVoicePrimer, isVoiceSupported, sayDuration, sayExerciseName,
   sayReps, sayWeight, speak, stopVoice,
@@ -120,7 +120,10 @@ export const useVoiceCoach = (): void => {
 
     const parts: string[] = [];
     const done = session.exerciseProgress[ex.id] ?? [];
-    const total = done.length || ex.sets;
+    // Les échauffements ne comptent pas : « série 2 sur 4 » parle des séries de travail.
+    const total = done.filter((s) => !isWarmupSet(s)).length || ex.sets;
+    const warmup = !!done[setIdx] && isWarmupSet(done[setIdx]);
+    const rank = done.slice(0, setIdx).filter((s) => !isWarmupSet(s)).length;
 
     // Machine occupée : l'exercice a pu être remplacé, c'est ce nom-là qu'il faut dire.
     const replacement = session.exerciseNameOverrides?.[ex.id];
@@ -141,7 +144,8 @@ export const useVoiceCoach = (): void => {
 
     // ── Série à venir ──
     parts.push(
-      exChanged && setIdx === 0 ? 'Première série' : `Série ${setIdx + 1} sur ${total}`,
+      warmup ? 'Échauffement'
+        : exChanged && rank === 0 ? 'Première série' : `Série ${rank + 1} sur ${total}`,
     );
 
     // ── Charge ──
@@ -150,28 +154,42 @@ export const useVoiceCoach = (): void => {
     // besoin du chiffre — et c'est précisément là qu'il n'y a rien à reprendre
     // dans la séance en cours. On va donc le chercher dans l'historique.
     //
-    // On ne dit JAMAIS un poids inventé : si aucune des quatre sources n'a de
+    // On ne dit JAMAIS un poids inventé : si aucune des sources n'a de
     // valeur, on se tait. Annoncer une charge fausse à quelqu'un qui ne
     // regarde pas son écran est la seule faute vraiment grave ici.
     const spokenUnit = unit === 'kg' ? 'kilos' : 'livres';
-    const lastTime = getLastExerciseSets(history, ex.id);
+    // Exercice remplacé : la « dernière fois » est celle du remplaçant, retrouvée par
+    // son nom. Celle de l'exercice prévu ne vaut rien pour un autre mouvement.
+    const lastTime = replacement
+      ? getLastSetsByName(history, replacement)
+      : getLastExerciseSets(history, ex.id);
     // Les poids sont stockés en kg : en mode livres, il faut les convertir avant
     // de les annoncer (60 kg se disait « 60 livres »).
     const sayStored = (kg: string) => sayWeight(formatWeightForDisplay(kg, unit), spokenUnit);
 
     let weight = '';
     let source = '';
-    if (replacement) {
-      // Historique, programme et champ prérempli sont ceux de l'exercice d'origine :
-      // seule une série vraiment faite aujourd'hui sur le remplaçant compte.
-      const last = done.slice(0, setIdx).reverse().find((s) => s.completed);
-      if (last?.weight) weight = sayStored(last.weight);
+    const before = done.slice(0, setIdx).reverse();
+    if (warmup) {
+      // Pas de conseil pour un échauffement : seulement la charge déjà notée dessus,
+      // et rien si l'exercice est remplacé (elle peut venir de l'exercice prévu).
+      if (!replacement && done[setIdx].weight) weight = sayStored(done[setIdx].weight);
+    } else if (replacement) {
+      // Programme et champ prérempli peuvent être ceux de l'exercice d'origine : seuls
+      // comptent ce qui a été fait aujourd'hui, puis la dernière fois du remplaçant.
+      const today = before.find(isWorkingSet)?.weight;
+      const past = lastTime?.[rank]?.weight || lastTime?.[0]?.weight;
+      if (today) weight = sayStored(today);
+      else if (past) {
+        weight = sayStored(past);
+        source = 'comme la dernière fois';
+      }
     } else if (done[setIdx]?.weight) {
       weight = sayStored(done[setIdx].weight);
-    } else if (setIdx > 0 && done[setIdx - 1]?.weight) {
-      weight = sayStored(done[setIdx - 1].weight);
-    } else if (lastTime?.[setIdx]?.weight || lastTime?.[0]?.weight) {
-      weight = sayStored(lastTime[setIdx]?.weight ?? lastTime[0].weight);
+    } else if (before.find((s) => !isWarmupSet(s))?.weight) {
+      weight = sayStored(before.find((s) => !isWarmupSet(s))!.weight);
+    } else if (lastTime?.[rank]?.weight || lastTime?.[0]?.weight) {
+      weight = sayStored(lastTime[rank]?.weight || lastTime[0].weight);
       source = 'comme la dernière fois';
     } else if (ex.defaultWeight) {
       weight = sayStored(ex.defaultWeight);

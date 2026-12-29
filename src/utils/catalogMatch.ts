@@ -117,3 +117,18 @@ export const findCatalogExercise = (
   // Seuil volontairement haut : mieux vaut pas de photo qu'une photo trompeuse.
   return bestScore >= 0.62 ? best : null;
 };
+
+/**
+ * Fiche à montrer pour EXPLIQUER un exercice. Le nom passe avant l'identifiant :
+ * un exercice remplacé garde l'identifiant d'origine, et montrer les étapes de
+ * l'ancien exercice serait faux. `exact` = c'est bien cet exercice-là, pas un voisin.
+ */
+export const findGuideMatch = (
+  exerciseId: string,
+  exerciseName: string
+): { exercise: CatalogExercise; exact: boolean } | null => {
+  const key = normalize(exerciseName).trim();
+  const exercise = findCatalogExercise(key === '' ? exerciseId : '', exerciseName);
+  if (!exercise) return null;
+  return { exercise, exact: key === '' || normalize(exercise.name) === key };
+};

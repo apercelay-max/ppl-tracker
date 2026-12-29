@@ -43,6 +43,12 @@ const hexToRgba = (hex: string, alpha: number): string => {
   return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
 };
 
+/** Fond clair ? Sert à foncer le doré, illisible sur du blanc. */
+const isLight = (hex: string): boolean => {
+  const [r, g, b] = hexToRgba(hex, 1).slice(5).split(',').map(Number);
+  return r * 0.299 + g * 0.587 + b * 0.114 > 150;
+};
+
 const roundRect = (
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -59,6 +65,18 @@ const roundRect = (
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 };
+
+/** Coupe un texte trop long par « … » : le rétrécir le rendrait illisible à côté des autres lignes. */
+const fitText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string => {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  // Array.from : ne pas couper un emoji en deux.
+  const chars = Array.from(text);
+  while (chars.length > 0 && ctx.measureText(chars.join('').trimEnd() + '…').width > maxWidth) chars.pop();
+  return chars.join('').trimEnd() + '…';
+};
+
+// Au-delà, le cadre recouvrirait le pied de l'image.
+const MAX_RECORDS = 3;
 
 export const buildSessionRecapImage = async (data: SessionRecapData): Promise<Blob> => {
   const W = 1080;
@@ -85,13 +103,14 @@ export const buildSessionRecapImage = async (data: SessionRecapData): Promise<Bl
   glow1.addColorStop(0, hexToRgba(brand1, 0.35));
   glow1.addColorStop(1, hexToRgba(brand1, 0));
   ctx.fillStyle = glow1;
-  ctx.fillRect(0, 0, W, Math.round(H * 0.6));
+  // Sur toute l'image : découper la lueur laissait une ligne nette dans le fond.
+  ctx.fillRect(0, 0, W, H);
 
   const glow2 = ctx.createRadialGradient(W * 0.1, H * 0.95, 20, W * 0.1, H * 0.95, W * 0.7);
   glow2.addColorStop(0, hexToRgba(brand2, 0.28));
   glow2.addColorStop(1, hexToRgba(brand2, 0));
   ctx.fillStyle = glow2;
-  ctx.fillRect(0, Math.round(H * 0.5), W, Math.round(H * 0.5));
+  ctx.fillRect(0, 0, W, H);
 
   ctx.textAlign = 'center';
   ctx.fillStyle = textDim;
@@ -191,8 +210,9 @@ export const buildSessionRecapImage = async (data: SessionRecapData): Promise<Bl
   }
 
   if (data.prNames.length > 0) {
-    const shown = data.prNames.slice(0, 5);
-    const prH = 76 + shown.length * 44;
+    const shown = data.prNames.slice(0, MAX_RECORDS);
+    const others = data.prNames.length - shown.length;
+    const prH = 64 + shown.length * 40;
     roundRect(ctx, gridLeft, cursorY, cardW * 2 + gap, prH, 24);
     ctx.fillStyle = bgCard;
     ctx.fill();
@@ -202,13 +222,17 @@ export const buildSessionRecapImage = async (data: SessionRecapData): Promise<Bl
 
     ctx.textAlign = 'left';
     ctx.font = '700 20px' + FONT;
-    ctx.fillStyle = '#FFD54F';
-    ctx.fillText('NOUVEAUX RECORDS', gridLeft + 30, cursorY + 42);
+    ctx.fillStyle = isLight(bgCard) ? '#8a6100' : '#FFD54F';
+    ctx.fillText(
+      'NOUVEAUX RECORDS' + (others > 0 ? ' · + ' + others + (others > 1 ? ' autres' : ' autre') : ''),
+      gridLeft + 30,
+      cursorY + 40
+    );
 
     ctx.font = '600 26px' + FONT;
     ctx.fillStyle = textPrimary;
     shown.forEach((name, i) => {
-      ctx.fillText(name, gridLeft + 30, cursorY + 82 + i * 44, cardW * 2 + gap - 60);
+      ctx.fillText(fitText(ctx, name, cardW * 2 + gap - 60), gridLeft + 30, cursorY + 78 + i * 40);
     });
 
     cursorY += prH + 30;
