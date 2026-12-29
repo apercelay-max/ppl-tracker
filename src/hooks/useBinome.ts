@@ -41,14 +41,16 @@ const useBinomeStore = create<BinomeStore>((set) => ({
 }));
 
 /** Recharge l'état depuis le serveur. Exporté pour les écrans qui viennent de
- *  modifier le binôme (accepter, quitter) et doivent voir le résultat. */
-export const refreshBinome = async (): Promise<void> => {
-  if (!isBinomeAvailable()) return;
+ *  modifier le binôme (accepter, quitter) et doivent voir le résultat.
+ *  Renvoie le nouvel état, ou null si le serveur n'a pas répondu. */
+export const refreshBinome = async (): Promise<BinomeState | null> => {
+  if (!isBinomeAvailable()) return null;
   const { set } = useBinomeStore.getState();
   set({ loading: true });
   const r = await fetchBinomeState();
   if (r.ok) set({ state: r.data, loading: false, error: null });
   else set({ loading: false, error: r.message });
+  return r.ok ? r.data : null;
 };
 
 export const useBinome = () => {
@@ -75,6 +77,14 @@ export const setPendingInvite = (code: string): void => {
 };
 export const clearPendingInvite = (): void => {
   try { sessionStorage.removeItem(PENDING_INVITE_KEY); } catch { /* rien à faire */ }
+};
+
+/** Code tapé ou collé à la main, sinon null. Tirets, espaces et minuscules sont
+ *  tolérés. Le lien entier aussi : c'est souvent lui qu'on copie d'un message. */
+export const parseInviteCode = (saisie: string): string | null => {
+  const brut = /[?&]binome=([^&#\s]*)/i.exec(saisie)?.[1] ?? saisie;
+  const code = brut.toUpperCase().replace(/[^0-9A-F]/g, '');
+  return code.length === 12 ? code : null;
 };
 
 // ─── Séances déjà envoyées ─────────────────────────────────────────────────

@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
 import {
   acceptInvite, createInvite, formatCode, inviteLink, leaveBinome, previewInvite,
 } from '../lib/binome';
-import { clearPendingInvite, getPendingInvite, refreshBinome, useBinome } from '../hooks/useBinome';
+import {
+  clearPendingInvite, getPendingInvite, parseInviteCode, refreshBinome, setPendingInvite, useBinome,
+} from '../hooks/useBinome';
 
 // ─── Réglages → Données & compte → Binôme ──────────────────────────────────
 // Tout ce qui MODIFIE le binôme se passe ici : créer son lien, accepter une
@@ -21,6 +23,17 @@ interface Props {
 const NAME_KEY = 'ppl-binome-name';
 const readName = (): string => { try { return localStorage.getItem(NAME_KEY) ?? ''; } catch { return ''; } };
 const saveName = (n: string) => { try { localStorage.setItem(NAME_KEY, n); } catch { /* rien */ } };
+
+// Objectif envoyé avec l'invitation : le serveur ne le renvoie pas, et « Modifier »
+// doit repartir de lui, pas de l'objectif des Réglages qui a pu changer depuis.
+const GOAL_KEY = 'ppl-binome-goal';
+const readGoal = (): number | null => {
+  try {
+    const n = Number(localStorage.getItem(GOAL_KEY));
+    return Number.isInteger(n) && n >= 1 && n <= 14 ? n : null;
+  } catch { return null; }
+};
+const saveGoal = (n: number) => { try { localStorage.setItem(GOAL_KEY, String(n)); } catch { /* rien */ } };
 
 type Status = { text: string; tone: 'ok' | 'error' } | null;
 
@@ -42,6 +55,16 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
   const [inviteChecked, setInviteChecked] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteTry, setInviteTry] = useState(0);
+
+  // Code recopié à la main : sur iPhone, un lien reçu s'ouvre dans Safari et
+  // n'arrive jamais dans l'appli installée, qui a son propre stockage.
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [codeInput, setCodeInput] = useState('');
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const codeToggleRef = useRef<HTMLButtonElement>(null);
+
+  // Correction d'une invitation pas encore acceptée.
+  const [editing, setEditing] = useState(false);
 
   // Qui invite ? On ne le demande qu'une fois connecté : le serveur l'exige.
   useEffect(() => {
@@ -75,6 +98,36 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
     clearPendingInvite();
     setPendingCode(null);
     setInviter(null);
+    setStatus(null);
+  };
+
+  const closeCode = () => {
+    setCodeOpen(false);
+    setCodeInput('');
+    setCodeError(null);
+    // Le champ disparaît : sans ça, le clavier et le lecteur d'écran perdent leur place.
+    requestAnimationFrame(() => codeToggleRef.current?.focus());
+  };
+
+  const submitCode = (ownCode: string | null) => {
+    const code = parseInviteCode(codeInput);
+    if (!code) {
+      setCodeError('Un code fait 12 caractères : des chiffres et des lettres de A à F. Vérifie-le.');
+      return;
+    }
+    if (code === ownCode) {
+      setCodeError('C’est ton propre code. Entre celui que ton binôme t’a envoyé.');
+      return;
+    }
+    setCodeError(null);
+    setStatus(null);
+    setEditing(false);
+    // À partir d'ici, même parcours qu'un lien ouvert.
+    setInviter(null);
+    setInviteError(null);
+    setInviteChecked(false);
+    setPendingInvite(code);
+    setPendingCode(code);
   };
 
   // ── Rendu ────────────────────────────────────────────────────────────────
@@ -133,6 +186,7 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
         <span style={stepValue}>{goal} séance{goal > 1 ? 's' : ''}</span>
         <button onClick={() => setGoal((g) => Math.min(14, g + 1))} style={stepBtn} aria-label="Une séance de plus">+</button>
       </div>
+      <p style={help}>{FIXED_NOTE}</p>
     </>
   );
 
@@ -155,6 +209,8 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
             <p style={cardTitle}>Ton binôme a supprimé son compte.</p>
           )}
         </div>
+
+        {p && <p style={help}>{FIXED_NOTE}</p>}
 
         <p style={help}>
           Pour recevoir les relances même app fermée, active les notifications dans
@@ -219,6 +275,8 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
                   if (!r.ok) return { text: r.message, tone: 'error' };
                   clearPendingInvite();
                   setPendingCode(null);
+                  setCodeOpen(false);
+                  setCodeInput('');
                   await refreshBinome();
                   return { text: `Vous êtes binômes, ${r.data.partner_name} et toi.`, tone: 'ok' };
                 })}
@@ -231,10 +289,12 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
         ) : (
           <>
             <p style={errorText}>
-              Cette invitation n'est plus valable : déjà utilisée, expirée, ou c'est la tienne.
-              Demande un nouveau lien.
+              {codeOpen
+                ? 'Ce code ne marche pas : mal recopié, déjà utilisé, expiré, ou c\'est le tien. Vérifie-le, ou demande un nouveau lien.'
+                : 'Cette invitation n\'est plus valable : déjà utilisée, expirée, ou c\'est la tienne. Demande un nouveau lien.'}
             </p>
-            <button onClick={ignoreInvite} style={secondaryBtn}>D'accord</button>
+            {/* Code tapé à la main : on revient au champ, encore rempli, pour corriger une lettre. */}
+            <button onClick={ignoreInvite} style={secondaryBtn}>{codeOpen ? 'Corriger le code' : 'D\'accord'}</button>
           </>
         )}
         {status && <p style={status.tone === 'error' ? errorText : okText}>{status.text}</p>}
@@ -246,6 +306,35 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
   const inv = state.invitation;
   const link = inv ? inviteLink(inv.code) : null;
   const expires = inv ? new Date(inv.expires_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : '';
+
+  const startEdit = () => {
+    setName(readName());
+    setGoal(readGoal() ?? weeklySessionGoal);
+    setStatus(null);
+    setEditing(true);
+  };
+
+  // Créer et modifier passent par le même appel : le serveur garde le code
+  // d'une invitation encore valable et n'en change que le prénom et l'objectif.
+  const sendInvite = (previousCode: string | null) => run(async () => {
+    saveName(name.trim());
+    const r = await createInvite(name.trim(), goal);
+    const fresh = await refreshBinome();
+    if (!r.ok) {
+      // Acceptée pendant la modification : l'écran passe au binôme, on dit pourquoi.
+      if (fresh?.connecte && fresh.en_binome) {
+        setEditing(false);
+        return { text: 'Ton invitation vient d\'être acceptée : ta modification n\'a pas été prise en compte.', tone: 'error' };
+      }
+      return { text: r.message, tone: 'error' };
+    }
+    saveGoal(goal);
+    setEditing(false);
+    if (!previousCode) return null;
+    return r.data.code === previousCode
+      ? { text: 'C\'est modifié. Ton lien reste le même.', tone: 'ok' }
+      : { text: 'Ton ancien lien avait expiré : en voici un nouveau, à renvoyer.', tone: 'ok' };
+  });
 
   const share = async () => {
     if (!link) return;
@@ -273,18 +362,27 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
           {nameAndGoal}
           <button
             disabled={busy || !nameOk}
-            onClick={() => run(async () => {
-              saveName(name.trim());
-              const r = await createInvite(name.trim(), goal);
-              if (!r.ok) return { text: r.message, tone: 'error' };
-              await refreshBinome();
-              return null;
-            })}
+            onClick={() => void sendInvite(null)}
             style={{ ...primaryBtn, opacity: busy || !nameOk ? 0.5 : 1 }}
           >
             {busy ? 'Un instant…' : 'Créer mon lien d’invitation'}
           </button>
         </>
+      ) : editing ? (
+        <div style={card}>
+          <p style={{ ...cardTitle, marginBottom: 10 }}>Modifier ton invitation</p>
+          {nameAndGoal}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button disabled={busy} onClick={() => { setEditing(false); setStatus(null); }} style={{ ...secondaryBtn, flex: 1, marginBottom: 0 }}>Annuler</button>
+            <button
+              disabled={busy || !nameOk}
+              onClick={() => void sendInvite(inv.code)}
+              style={{ ...primaryBtn, flex: 1, marginBottom: 0, opacity: busy || !nameOk ? 0.5 : 1 }}
+            >
+              {busy ? 'Un instant…' : 'Enregistrer'}
+            </button>
+          </div>
+        </div>
       ) : (
         <div style={card}>
           <p style={cardTitle}>Ton lien d'invitation</p>
@@ -292,12 +390,53 @@ export const BinomeSettings: React.FC<Props> = ({ signedIn, onOpenAccount }) => 
           <p style={codeText}>{formatCode(inv.code)}</p>
           <p style={linkText}>{link}</p>
           <button onClick={share} style={{ ...primaryBtn, marginTop: 10, marginBottom: 0 }}>Envoyer le lien</button>
+          <button onClick={startEdit} style={{ ...secondaryBtn, marginTop: 8, marginBottom: 0 }}>Modifier mon prénom ou mon objectif</button>
         </div>
       )}
-      {status && <p style={status.tone === 'error' ? errorText : okText}>{status.text}</p>}
+      {status && <p role="status" style={status.tone === 'error' ? errorText : okText}>{status.text}</p>}
+
+      {!codeOpen ? (
+        <button ref={codeToggleRef} onClick={() => setCodeOpen(true)} style={linkBtn}>J'ai reçu un code</button>
+      ) : (
+        <form
+          style={card}
+          onSubmit={(e) => { e.preventDefault(); submitCode(inv?.code ?? null); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeCode(); } }}
+        >
+          <label style={fieldLabel} htmlFor="binome-code">LE CODE REÇU</label>
+          <input
+            id="binome-code"
+            value={codeInput}
+            onChange={(e) => { setCodeInput(e.target.value); setCodeError(null); }}
+            placeholder="3F9A-0C21-B7E4"
+            style={{ ...input, marginBottom: codeError ? 4 : 12 }}
+            autoFocus
+            autoComplete="off"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-invalid={!!codeError}
+            aria-describedby={codeError ? 'binome-code-error' : undefined}
+          />
+          {codeError && <p id="binome-code-error" role="alert" style={errorText}>{codeError}</p>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" onClick={closeCode} style={{ ...secondaryBtn, flex: 1, marginBottom: 0 }}>Annuler</button>
+            <button
+              type="submit"
+              disabled={!codeInput.trim()}
+              style={{ ...primaryBtn, flex: 1, marginBottom: 0, opacity: codeInput.trim() ? 1 : 0.5 }}
+            >
+              Continuer
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 };
+
+// Aucune fonction du serveur ne les change une fois le binôme formé : on le dit avant.
+const FIXED_NOTE = 'Ton prénom et ton objectif sont fixés au moment de l\'association.';
 
 // ─── Styles ────────────────────────────────────────────────────────────────
 // Mêmes jetons et mêmes proportions que les autres sections des Réglages.
@@ -318,7 +457,7 @@ const input: React.CSSProperties = {
 };
 const stepper: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 };
 const stepBtn: React.CSSProperties = {
-  width: 36, height: 36, borderRadius: 10, cursor: 'pointer', fontSize: 18, fontWeight: 700,
+  width: 40, height: 40, borderRadius: 10, cursor: 'pointer', fontSize: 18, fontWeight: 700,
   background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-secondary)',
 };
 const stepValue: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700, minWidth: 90, textAlign: 'center' };
@@ -343,6 +482,11 @@ const primaryBtn: React.CSSProperties = {
 const secondaryBtn: React.CSSProperties = {
   width: '100%', padding: '12px', borderRadius: 14, cursor: 'pointer', marginBottom: 8,
   background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-muted)', fontSize: 13, fontWeight: 700,
+};
+const linkBtn: React.CSSProperties = {
+  display: 'block', width: '100%', minHeight: 40, padding: '8px', cursor: 'pointer', border: 'none',
+  background: 'none', color: 'var(--text-muted)', fontSize: 12.5, fontWeight: 700,
+  textDecoration: 'underline', textUnderlineOffset: 3,
 };
 const dangerGhostBtn: React.CSSProperties = {
   ...secondaryBtn, color: '#e8695f', borderColor: 'rgba(232,105,95,0.35)',
