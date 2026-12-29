@@ -614,6 +614,7 @@ Ce lien a expiré ou a déjà servi. Redemandes-en un.
 remoteUpdatedAt={sync.conflict.remoteUpdatedAt}
 onUseCloud={sync.resolveUseCloud}
 onUseDevice={sync.resolveUseDevice}
+onMerge={sync.resolveMerge}
 />
 )}
 </>
