@@ -236,8 +236,12 @@ export const PixelHeader: React.FC<Props> = ({ enabled, hold = false, children }
       if (dy > 0) {
         stowed = false;
         wake();
-      } else if (shown && !holdRef.current) {
+      } else if (shown && !holdRef.current && !content.querySelector(':focus-visible')) {
         // « shown » : en-tête déjà effacé, ce geste fait simplement défiler la liste.
+        // Même condition que hide() : sinon elle rangerait le balayage (stowed = true)
+        // alors que hide() refuse de le cacher et rappelle wake(), qui ne fait plus
+        // rien tant que stowed est vrai — l'en-tête resterait coincé sans jamais
+        // s'effacer tout seul, jusqu'au prochain balayage vers le bas.
         stowed = true;
         swiped = true;
         clearTimeout(idle);
