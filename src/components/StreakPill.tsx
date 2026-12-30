@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkoutStore } from '../store/workoutStore';
 import { useSheetExit } from '../hooks/useSheetExit';
+import { useSheetBack } from './ExerciseInfoSheet';
 import { IconFlame, IconPause, IconSnowflake, IconTrophy } from './Icons';
 import { computeStreak, dayNumber, dayToDate, STREAK_MAX_FREEZES, type StreakInfo } from '../utils/streak';
 
@@ -172,6 +173,8 @@ export const StreakDetails: React.FC<{ info: StreakInfo; goal: number }> = ({ in
 
 const StreakSheet: React.FC<{ info: StreakInfo; goal: number; onClose: () => void }> = ({ info, goal, onClose }) => {
   const { closing, close } = useSheetExit(onClose);
+  // Le « retour » du téléphone ferme la feuille au lieu de quitter l'appli.
+  useSheetBack(close);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);

@@ -13,6 +13,8 @@ import {
 // ici pour ne pas casser les imports existants (ProgrammesPanel notamment).
 import { normalize, findCatalogExercise } from '../utils/catalogMatch';
 import { ExerciseGuide } from './ExerciseGuide';
+import { useSheetBack } from './ExerciseInfoSheet';
+import { useDialog } from '../hooks/useDialog';
 import { useFlip } from '../hooks/useFlip';
 export { findCatalogExercise };
 
@@ -248,13 +250,18 @@ export const ExerciseSheet: React.FC<{
 }> = ({ ex, isFav, onToggleFav, onClose }) => {
   const url = imgUrl(ex);
   const [adding, setAdding] = useState(false);
+  // Échap et le « retour » du téléphone ferment la fiche, pas tout le Catalogue
+  // (la recherche et la position dans la liste seraient perdues).
+  const boxRef = useRef<HTMLDivElement>(null);
+  useDialog(boxRef, onClose);
+  useSheetBack(onClose);
   // Portail vers <body> : l'écran est rendu dans un conteneur animé (classes de
   // transition d'App.tsx) dont le `transform` crée un contexte d'empilement.
   // Sans portail, la fiche resterait piégée SOUS la barre de navigation, quel
   // que soit son z-index.
   return createPortal(
     <div style={sheetOverlay} onClick={onClose}>
-      <div className="solid-surfaces" style={sheet} onClick={(e) => e.stopPropagation()}>
+      <div ref={boxRef} role="dialog" aria-modal="true" aria-label={ex.name} className="solid-surfaces" style={sheet} onClick={(e) => e.stopPropagation()}>
         <div style={sheetHeader}>
           <button onClick={onClose} style={backBtn} aria-label="Fermer">←</button>
           <p style={{ flex: 1, color: 'var(--text-primary)', fontSize: 16, fontWeight: 800 }}>{ex.name}</p>

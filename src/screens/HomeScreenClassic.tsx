@@ -19,7 +19,7 @@ import {
 import { computeTrainingStatus, STATUS_LABEL } from '../utils/trainingStatus';
 import { getCoachBrief, getNutritionAdvice } from '../utils/coach';
 import type { CoachTone } from '../utils/coach';
-import { AiCoachCard, CycleDetails, EmptyWidget, GreetingButton, TodayLoads } from '../components/HomeExtras';
+import { AiCoachCard, CycleDetails, EmptyWidget, GreetingButton, SheetBack, TodayLoads } from '../components/HomeExtras';
 import { useToday, type DailyBriefState } from '../hooks/useDailyBrief';
 import type { CardioActivityType } from '../data/types';
 import { refreshBinome, useBinome } from '../hooks/useBinome';
@@ -1258,6 +1258,7 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
       {/* Sélecteur de widget (bottom sheet, même style que le tiroir "+" de la nav bar) */}
       {widgetPickerOpen && (
         <>
+          <SheetBack onBack={() => setWidgetPickerOpen(false)} />
           <div onClick={() => setWidgetPickerOpen(false)} style={pickerBackdrop} />
           <div style={{ ...pickerLayer, bottom: navBarEnabled ? 'calc(max(10px, env(safe-area-inset-bottom)) + 74px)' : 'max(10px, env(safe-area-inset-bottom))' }}>
             <div className="navbar-glass nav-drawer-in" style={pickerSheet} role="dialog" aria-modal="true" aria-label="Ajouter un widget">

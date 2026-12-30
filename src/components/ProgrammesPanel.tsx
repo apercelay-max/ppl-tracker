@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExerciseSheet, findCatalogExercise, readFavs, writeFavs } from './ExerciseCatalog';
+import { useSheetBack } from './ExerciseInfoSheet';
+import { useDialog } from '../hooks/useDialog';
 import { EXERCISE_IMG_BASE } from '../data/exercisesCatalog';
 import type { Exercise } from '../data/types';
 import { useWorkoutStore } from '../store/workoutStore';
@@ -193,10 +195,14 @@ const ProgramSheet: React.FC<{
   const totalExercises = program.workouts.reduce((n, w) => n + w.exercises.length, 0);
   const intensity = useMemo(() => getProgramBodyIntensity(program.workouts), [program]);
   const Icon = programIcon(program);
+  // Échap et le « retour » du téléphone ferment ce détail, pas tout le Catalogue.
+  const boxRef = useRef<HTMLDivElement>(null);
+  useDialog(boxRef, onClose);
+  useSheetBack(onClose);
 
   return createPortal(
     <div style={sheetOverlay} onClick={onClose}>
-      <div className="solid-surfaces" style={sheet} onClick={(e) => e.stopPropagation()}>
+      <div ref={boxRef} role="dialog" aria-modal="true" aria-label={program.name} className="solid-surfaces" style={sheet} onClick={(e) => e.stopPropagation()}>
         <div style={sheetHeader}>
           <button onClick={onClose} style={backBtn} aria-label="Fermer">←</button>
           <div style={{ flex: 1, minWidth: 0 }}>

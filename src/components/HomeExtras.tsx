@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { IconSparkles } from './Icons';
+import { useSheetBack } from './ExerciseInfoSheet';
 import { useWorkoutStore, type HomeSectionKey } from '../store/workoutStore';
 import type { DailyBriefState } from '../hooks/useDailyBrief';
 import type { DailyPlanExercise } from '../utils/dailyBrief';
@@ -139,6 +140,10 @@ const EMPTY_HINTS: Partial<Record<HomeSectionKey, string>> = {
 };
 
 /** Mode édition : un widget ajouté qui n'a pas encore de données à montrer. */
+// Monté avec une fenêtre de l'accueil : le « retour » du téléphone la ferme au
+// lieu de quitter l'appli.
+export const SheetBack: React.FC<{ onBack: () => void }> = ({ onBack }) => { useSheetBack(onBack); return null; };
+
 export const EmptyWidget: React.FC<{ sectionKey: HomeSectionKey; label: string }> = ({ sectionKey, label }) => (
   <div className="glass-card home-card" style={{ gap: 4 }}>
     <span className="home-eyebrow">{label}</span>
