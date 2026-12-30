@@ -995,10 +995,17 @@ button { cursor: pointer; }
 
 .sv2-header { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); border-bottom: 1px solid var(--h-line); flex-shrink: 0; }
 .sv2-header-row { display: flex; align-items: center; gap: 10px; }
-/* Très petits écrans : le nom de la séance sur sa ligne, les réglages dessous. */
-@media (max-width: 359px) {
+/* Très petits écrans : le nom de la séance sur sa ligne, les réglages dessous.
+   366 px et pas 359 : à 360, « LEGS A » est déjà coupé en style sport. */
+@media (max-width: 366px) {
   .sv2-header-row { flex-wrap: wrap; justify-content: flex-end; }
   .sv2-header-name { flex-basis: 100% !important; }
+}
+/* Texte « Grand » : la requête ci-dessus voit la largeur réelle, pas celle qui
+   reste après le zoom (375 px n'en font plus que 329). */
+@media (max-width: 420px) {
+  :root[data-font-scale="lg"] .sv2-header-row { flex-wrap: wrap; justify-content: flex-end; }
+  :root[data-font-scale="lg"] .sv2-header-name { flex-basis: 100% !important; }
 }
 /* Vue iPad : le repos ne doit pas rester sous la pastille « Exercices ». */
 .deck-slot .sv2-rest { scroll-margin-bottom: 44px; }

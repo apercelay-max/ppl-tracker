@@ -499,5 +499,5 @@ const confirmBox: React.CSSProperties = {
   padding: 12, borderRadius: 14, marginBottom: 8,
   background: 'rgba(232,105,95,0.08)', border: '1px solid rgba(232,105,95,0.3)',
 };
-const errorText: React.CSSProperties = { color: '#f5a623', fontSize: 11.5, lineHeight: '16px', marginTop: 4, marginBottom: 8 };
+const errorText: React.CSSProperties = { color: 'var(--classic-warn)', fontSize: 11.5, lineHeight: '16px', marginTop: 4, marginBottom: 8 };
 const okText: React.CSSProperties = { color: '#4CAF50', fontSize: 11.5, lineHeight: '16px', marginTop: 4, marginBottom: 8 };

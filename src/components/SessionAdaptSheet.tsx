@@ -207,7 +207,7 @@ export const SessionAdaptSheet: React.FC<Props> = ({ workout, onClose, onStart }
                   ))}
                 </ul>
                 {empty && (
-                  <p role="alert" style={{ ...previewLine, color: '#f5a623', fontWeight: 700, marginTop: 8 }}>
+                  <p role="alert" style={{ ...previewLine, color: 'color-mix(in srgb, #f5a623 var(--ink, 100%), #000)', fontWeight: 700, marginTop: 8 }}>
                     Aucun exercice de cette séance n'est faisable avec ces réglages. Coche le matériel
                     que tu as vraiment (barre de traction, haltères…) ou choisis une autre séance.
                   </p>
@@ -245,7 +245,7 @@ const backdrop: React.CSSProperties = {
   display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
 };
 const sheet: React.CSSProperties = {
-  width: '100%', maxWidth: 480, maxHeight: '92vh', display: 'flex', flexDirection: 'column',
+  width: '100%', maxWidth: 480, maxHeight: '88dvh', display: 'flex', flexDirection: 'column',
   background: 'var(--bg-card-solid, var(--bg-card))', borderTopLeftRadius: 24, borderTopRightRadius: 24,
   border: '1px solid var(--border-mid)', borderBottom: 'none',
   padding: '10px 18px max(16px, env(safe-area-inset-bottom))',

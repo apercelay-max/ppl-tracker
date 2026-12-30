@@ -205,6 +205,8 @@ const uiStyle = useWorkoutStore((s) => s.uiStyle);
 const isNewStyle = uiStyle !== 'classique';
 const isSport = uiStyle === 'sport';
 const isEpure = uiStyle === 'epure';
+// En classique, le fond des cartes est translucide : sous une feuille, la page se lirait à travers son texte.
+const sheetBackground = uiStyle === 'classique' ? 'var(--bg-surface-solid)' : 'var(--bg-surface)';
 const Card = isNewStyle ? ExerciseCard : ExerciseCardClassic;
 const RestBar = isNewStyle ? InlineRestBar : InlineRestBarClassic;
 const addSet = useWorkoutStore((s) => s.addSet);
@@ -1788,7 +1790,7 @@ onStop={handleAbandon}
 )}
 {staleSheetOpen && (
 <div style={stopOverlay}>
-<div style={stopSheet} role="dialog" aria-label="Séance restée ouverte">
+<div style={{ ...stopSheet, background: sheetBackground }} role="dialog" aria-label="Séance restée ouverte">
 <p style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 800, marginBottom: 6 }}>Séance restée ouverte</p>
 <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: '19px', marginBottom: 16 }}>
 Tu l'as commencée il y a plus de 3 h. Que veux-tu faire ?
@@ -1810,7 +1812,7 @@ Recommencer à zéro
 )}
 {stopSheetOpen && (
 <div style={stopOverlay} onClick={() => setStopSheetOpen(false)}>
-<div style={stopSheet} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Arrêter la séance">
+<div style={{ ...stopSheet, background: sheetBackground }} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Arrêter la séance">
 <SheetBack onBack={() => {
 setStopSheetOpen(false);
 if (abandonAfterBack.current) { abandonAfterBack.current = false; abandonSession(); onBack(); }

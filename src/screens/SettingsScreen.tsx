@@ -227,10 +227,11 @@ const SEARCH_STOP_WORDS = new Set(['de', 'du', 'des', 'le', 'la', 'les', 'd', 'l
 
 // Libellé + couleur affichés dans la catégorie Compte, selon l'état de la
 // synchro en cours (voir hooks/useCloudSync.ts pour la logique).
+// Orange des avertissements : --classic-warn, car #f5a623 est illisible sur fond clair.
 const SYNC_STATUS_META: Record<SyncStatus, { label: string; color: string }> = {
 idle: { label: '', color: 'var(--text-dim)' },
 checking: { label: 'Vérification...', color: 'var(--text-dim)' },
-conflict: { label: 'Choix à faire...', color: '#f5a623' },
+conflict: { label: 'Choix à faire...', color: 'var(--classic-warn)' },
 syncing: { label: 'Synchro en cours...', color: 'var(--text-dim)' },
 synced: { label: 'Synchronisé', color: '#4CAF50' },
 error: { label: 'Pas encore envoyé — on réessaie dès que le réseau revient', color: '#e03030' },
@@ -1134,7 +1135,7 @@ setShakeToValidateEnabled(true);
 />
 </div>
 {shakeError && (
-<p style={{ color: '#f5a623', fontSize: 11, marginBottom: 16, lineHeight: '15px' }}>{shakeError}</p>
+<p style={{ color: 'var(--classic-warn)', fontSize: 11, marginBottom: 16, lineHeight: '15px' }}>{shakeError}</p>
 )}
 <div style={{ marginBottom: 20 }} />
 
@@ -1144,7 +1145,7 @@ setShakeToValidateEnabled(true);
     regarder. Les deux ensemble = une séance sans sortir le téléphone. */}
 <p style={subLabel}>COACH VOCAL</p>
 {!isVoiceSupported() ? (
-<p style={{ color: '#f5a623', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>
+<p style={{ color: 'var(--classic-warn)', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>
 Ce navigateur n'a pas de synthèse vocale. Le coach vocal n'est pas disponible ici.
 </p>
 ) : (
@@ -1961,10 +1962,10 @@ e.target.value = '';
 />
 </div>
 {importMsg && (
-<p style={{ color: '#f5a623', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>{importMsg}</p>
+<p style={{ color: 'var(--classic-warn)', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>{importMsg}</p>
 )}
 
-<p style={{ color: exportStale ? '#f5a623' : 'var(--text-dim)', fontSize: 11, marginBottom: 16, lineHeight: '15px' }}>
+<p style={{ color: exportStale ? 'var(--classic-warn)' : 'var(--text-dim)', fontSize: 11, marginBottom: 16, lineHeight: '15px' }}>
 {lastExportAt === null ? 'Dernier export : jamais.' : `Dernier export : ${agoLabel(lastExportAt)}.`}
 {exportStale ? ' Un export de temps en temps met tes séances à l\'abri si tu perds ton téléphone.' : ''}
 </p>
@@ -1975,7 +1976,7 @@ Une copie est prise automatiquement chaque semaine, et juste avant toute action 
 Elles restent sur cet appareil : elles corrigent une fausse manœuvre, pas la perte du téléphone.
 </p>
 {storagePersisted !== null && (
-<p style={{ color: storagePersisted || user ? 'var(--text-dim)' : '#f5a623', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
+<p style={{ color: storagePersisted || user ? 'var(--text-dim)' : 'var(--classic-warn)', fontSize: 11, marginBottom: 10, lineHeight: '15px' }}>
 {storagePersisted
 ? 'Stockage protégé : le navigateur n\'effacera pas ces données de lui-même.'
 : user

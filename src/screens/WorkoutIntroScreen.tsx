@@ -28,6 +28,9 @@ const m = Math.floor(seconds / 60);
 return m === 0 ? `${seconds} s` : seconds % 60 ? `${m} min ${seconds % 60}` : `${m} min`;
 };
 
+// Texte coloré : --ink fonce la teinte en thème clair, où l'orange et le vert vifs se lisent mal.
+const ink = (c: string): string => `color-mix(in srgb, ${c} var(--ink, 100%), #000)`;
+
 const CLOSE_DRAG_THRESHOLD = 90; // px glissés vers le bas pour fermer la fiche
 const SHEET_TRANSITION = 'transform 260ms cubic-bezier(0.32, 0.72, 0, 1)';
 
@@ -179,13 +182,13 @@ return (
 <div style={scroll}>
 <div style={headerRow}>
 <button onClick={onBack} className="glass-icon" style={backBtn} aria-label="Retour">←</button>
-<span style={{ ...typeBadge, background: `${accent}20`, color: accent }}>{typeLabel} · J{workout.dayNumber}</span>
+<span style={{ ...typeBadge, background: `${accent}20`, color: ink(accent) }}>{typeLabel} · J{workout.dayNumber}</span>
 </div>
 
 {uiStyle === 'classique' ? (
 <div style={{ ...heroCard, borderColor: `${accent}40` }}>
 <h1 style={{ color: 'var(--text-primary)', fontSize: 26, fontWeight: 800, letterSpacing: -0.5 }}>{workout.name}</h1>
-<p style={{ color: accent, fontSize: 13, fontWeight: 700, marginTop: 4 }}>{workout.focus}</p>
+<p style={{ color: ink(accent), fontSize: 13, fontWeight: 700, marginTop: 4 }}>{workout.focus}</p>
 <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 10 }}>{workout.muscleGroups}</p>
 <div style={statsRow}>
 <div style={statItem}>
@@ -238,7 +241,7 @@ return (
 <div style={recoveryWarning}>
 <span style={{ fontSize: 18, flexShrink: 0 }}>⚠️</span>
 <div>
-<p style={{ color: '#f5a623', fontSize: 13, fontWeight: 700 }}>
+<p style={{ color: 'color-mix(in srgb, #f5a623 calc(var(--ink, 100%) * 0.94), #000)', fontSize: 13, fontWeight: 700 }}>
 Pas totalement récupéré
 </p>
 <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 3, lineHeight: '16px' }}>
@@ -257,7 +260,7 @@ Pas totalement récupéré
 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 100 }}>
 {workout.exercises.map((ex, i) => (
 <button key={ex.id} style={exerciseRow} onClick={() => setDetailExercise(ex)}>
-<span style={{ ...exerciseIndex, color: accent }}>{i + 1}</span>
+<span style={{ ...exerciseIndex, color: ink(accent) }}>{i + 1}</span>
 <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
 <p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>{ex.name}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2 }}>{ex.muscleGroup}</p>
@@ -364,7 +367,7 @@ else stopVoice();
 style={{
 ...voiceToggle,
 borderColor: voiceCoachEnabled ? accent : 'var(--border-strong)',
-color: voiceCoachEnabled ? accent : 'var(--text-dim)',
+color: voiceCoachEnabled ? ink(accent) : 'var(--text-dim)',
 }}
 aria-pressed={voiceCoachEnabled}
 >

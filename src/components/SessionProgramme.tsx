@@ -153,7 +153,8 @@ background: isCurrent ? 'var(--bg-elevated)' : 'var(--bg-card)',
 {overrideName && overrideName !== ex.name && <span style={substTag}> (remplace {ex.name})</span>}
 </p>
 <p style={rowMeta}>
-{ex.muscleGroup} - {doneCount}/{totalCount} {totalCount > 1 ? 'séries' : 'série'}
+{ex.muscleGroup} - {/* Que des échauffements : « 0/0 série » ne voudrait rien dire. */}
+{entries.length > 0 && work.length === 0 ? 'échauffement seul' : `${doneCount}/${totalCount} ${totalCount > 1 ? 'séries' : 'série'}`}
 {groupDisabled && ' – Repos ajouté'}
 {isExtra(ex.id) && " – Ajouté aujourd'hui"}
 </p>

@@ -1195,7 +1195,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
               la date, qui passait déjà sur deux lignes avant d'y ajouter la pastille. */}
           <div className="streak-row" style={{ marginBottom: 8 }}><span className="home-eyebrow">{todayLabel}</span><StreakPill /></div>
           <div style={logoRow}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+            {/* Petit écran ou texte « Grand » : sous 110 px le sous-titre devient illisible, les boutons passent alors dessous. */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 110px' }}>
               {/* Avec un prénom, le « Bonjour » passe sur sa propre ligne, pleine largeur, sous cette rangée. */}
               {!(firstName && onOpenSummary) && <h1 className="home-title">PPL Tracker</h1>}
               {/* Deux lignes : le nom d'un programme généré est trop long pour une seule. */}
@@ -1206,7 +1207,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
                 </span>
               )}
             </div>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+            <div style={{ marginLeft: 'auto', display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
               {homeEditMode ? (
                 <button
                   onClick={() => { setHomeEditMode(false); setWidgetPickerOpen(false); }}
@@ -1524,7 +1525,7 @@ const headerSection: React.CSSProperties = {
   paddingTop: 'max(24px, env(safe-area-inset-top))',
   marginBottom: 20,
 };
-const logoRow: React.CSSProperties = { display: 'flex', alignItems: 'flex-end', gap: 14 };
+const logoRow: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 14 };
 // Fond, bordure et arrondi viennent de .glass-icon (index.css) : ce sont les
 // cinq boutons de l'en-tête de l'accueil, ils doivent être en verre comme le
 // reste et suivre le thème.

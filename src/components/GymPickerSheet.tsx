@@ -107,7 +107,7 @@ export const GymPickerSheet: React.FC<Props> = ({ workout, onClose, onStart }) =
           {aDesChangements ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
               {empty ? (
-                <p role="alert" style={{ ...warnLine, color: '#f5a623', fontWeight: 700 }}>
+                <p role="alert" style={{ ...warnLine, color: 'color-mix(in srgb, #f5a623 var(--ink, 100%), #000)', fontWeight: 700 }}>
                   Aucun exercice de cette séance n'est faisable dans cette salle.
                 </p>
               ) : (
@@ -135,7 +135,7 @@ const backdrop: React.CSSProperties = {
   display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
 };
 const sheet: React.CSSProperties = {
-  width: '100%', maxWidth: 480, maxHeight: '90vh', display: 'flex', flexDirection: 'column',
+  width: '100%', maxWidth: 480, maxHeight: '88dvh', display: 'flex', flexDirection: 'column',
   background: 'var(--bg-card-solid, var(--bg-card))', borderTopLeftRadius: 24, borderTopRightRadius: 24,
   border: '1px solid var(--border-mid)', borderBottom: 'none',
   padding: '10px 18px max(16px, env(safe-area-inset-bottom))',
@@ -177,7 +177,7 @@ const warn: React.CSSProperties = {
   marginTop: 14, padding: 14, borderRadius: 16,
   background: 'rgba(245,166,35,0.08)', border: '1px solid rgba(245,166,35,0.3)',
 };
-const warnTitle: React.CSSProperties = { color: '#f5a623', fontSize: 12.5, fontWeight: 800 };
+const warnTitle: React.CSSProperties = { color: 'color-mix(in srgb, #f5a623 var(--ink, 100%), #000)', fontSize: 12.5, fontWeight: 800 };
 const warnLine: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 12, lineHeight: '18px', marginTop: 2 };
 const warnFooter: React.CSSProperties = {
   color: 'var(--text-dim)', fontSize: 11.5, marginTop: 8,
