@@ -7,6 +7,7 @@ import { getWorkout } from '../data/workouts';
 import { getDayMeta, getProgram } from '../data/programs';
 import { HistoryEntry } from '../data/types';
 import { useScreenClass } from '../hooks/useScreenClass';
+import { DELETED_SESSION_NAME } from '../utils/homeProgram';
 import { MiniLineChart } from '../components/MiniLineChart';
 import { volumeGroupOf } from '../utils/muscleMap';
 import {
@@ -19,6 +20,9 @@ import {
   computeTrainingStatus, computeReadiness, weeklyLoads, STATUS_LABEL, READINESS_LABEL,
   type TrainingStatus, type TrainingStatusKey, type Readiness, type ReadinessLevel, type LoadZone,
 } from '../utils/trainingStatus';
+
+// Texte coloré : --ink fonce la teinte en thème clair, où l'orange et le vert vifs se lisent mal.
+const ink = (c: string): string => `color-mix(in srgb, ${c} var(--ink, 100%), #000)`;
 
 interface DashboardScreenProps { onBack: () => void; }
 
@@ -233,7 +237,7 @@ const EffectiveSetsChart: React.FC<{ history: HistoryEntry[] }> = ({ history }) 
               <div key={v.group}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                   <span style={{ color: 'var(--text-secondary)', fontSize: 11, fontWeight: 700 }}>{v.group}</span>
-                  <span style={{ color: colorFor(v.perWeek), fontSize: 11, fontWeight: 700 }}>
+                  <span style={{ color: ink(colorFor(v.perWeek)), fontSize: 11, fontWeight: 700 }}>
                     {v.perWeek.toLocaleString('fr-FR')} séries
                   </span>
                 </div>
@@ -299,7 +303,7 @@ const TrainingStatusCard: React.FC<{ status: TrainingStatus }> = ({ status }) =>
   return (
     <div style={{ ...statusCard, borderColor: color + '40' }}>
       <p style={sectionLabel}>STATUT D'ENTRAÎNEMENT<InfoTip term="CHARGE" /></p>
-      <p style={{ fontSize: 20, fontWeight: 800, color, marginBottom: 4 }}>{STATUS_LABEL[status.status]}</p>
+      <p style={{ fontSize: 20, fontWeight: 800, color: ink(color), marginBottom: 4 }}>{STATUS_LABEL[status.status]}</p>
       <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: '17px' }}>{status.detail}</p>
       {status.status !== 'none' && (
         <>
@@ -313,7 +317,7 @@ const TrainingStatusCard: React.FC<{ status: TrainingStatus }> = ({ status }) =>
               <span style={statLabel}>HABITUELLE / SEM.</span>
             </div>
             <div style={miniStat}>
-              <span style={{ ...miniValue, color }}>{status.zone ? ZONE_LABEL[status.zone] : '–'}</span>
+              <span style={{ ...miniValue, color: ink(color) }}>{status.zone ? ZONE_LABEL[status.zone] : '–'}</span>
               <span style={statLabel}>ZONE{status.ratio !== null ? ` · ×${formatNumber(status.ratio)}` : ''}</span>
             </div>
           </div>
@@ -339,7 +343,7 @@ const ReadinessCard: React.FC<{ readiness: Readiness }> = ({ readiness }) => {
           <span style={{ color: 'var(--text-primary)', fontSize: 18, fontWeight: 800 }}>{readiness.score}</span>
         </div>
         <div style={{ minWidth: 0 }}>
-          <p style={{ color, fontSize: 16, fontWeight: 800 }}>{READINESS_LABEL[readiness.level]}</p>
+          <p style={{ color: ink(color), fontSize: 16, fontWeight: 800 }}>{READINESS_LABEL[readiness.level]}</p>
           <p style={{ color: 'var(--text-muted)', fontSize: 11.5, lineHeight: '16px', marginTop: 2 }}>
             {readiness.factors.length ? `Pèse dans le score : ${readiness.factors.join(', ')}.` : 'Rien ne freine ta forme aujourd\'hui.'}
           </p>
@@ -475,11 +479,11 @@ const SessionRow: React.FC<{ entry: HistoryEntry }> = ({ entry }) => {
         background: `${accent}15`, borderRadius: 12,
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
       }}>
-        <span style={{ color: accent, fontSize: 9, fontWeight: 800, letterSpacing: 1 }}>{typeLabel}</span>
+        <span style={{ color: ink(accent), fontSize: 9, fontWeight: 800, letterSpacing: 1 }}>{typeLabel}</span>
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-          <p style={{ color: 'var(--text-primary)', fontSize: 14, fontWeight: 700 }}>{workout?.name ?? entry.dayId}</p>
+          <p style={{ color: 'var(--text-primary)', fontSize: 14, fontWeight: 700 }}>{workout?.name ?? DELETED_SESSION_NAME}</p>
           <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{formatDate(entry.date)}</span>
         </div>
         <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>

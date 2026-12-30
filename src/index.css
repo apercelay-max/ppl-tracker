@@ -104,6 +104,12 @@
   --glass-highlight: rgba(255,255,255,0.85);
 }
 
+/* Part de la teinte gardée dans les textes colorés (Stats, Historique, Objectifs) :
+   en thème clair l'orange et le vert vifs sont illisibles, on les fonce.
+   Le style sport reste sombre, donc garde la couleur vive. */
+[data-theme="light"] { --ink: 60%; }
+[data-theme="light"] .ui-sport { --ink: 100%; }
+
 /* ─── Contraste élevé (réglage accessibilité) ───────────────────────────── */
 [data-contrast="high"] {
   --text-secondary: #ffffff;
@@ -166,6 +172,8 @@ html, body {
 :root[data-font-scale="sm"] #root { zoom: 0.92; }
 :root[data-font-scale="md"] #root { zoom: 1; }
 :root[data-font-scale="lg"] #root { zoom: 1.14; }
+/* Barre du bas resserrée : sinon le zoom coupe ses libellés. */
+:root[data-font-scale="lg"] { --nav-label-size: 9px; --nav-tab-pad: 0px; --nav-gap: 0px; --nav-pad-x: 3px; --nav-start-w: 46px; --nav-row-gap: 6px; }
 
 /* Écran en cours de téléchargement : invisible s'il arrive vite. */
 .screen-loading { height: 100%; display: flex; align-items: center; justify-content: center; }
@@ -403,12 +411,12 @@ button { cursor: pointer; }
 /* Les textes or/vert avaient été calés sur les anciens fonds teintés clairs
    (--bg-gold-tint, --bg-green-tint). Sur une carte quasi noire ils devenaient
    illisibles : on les éclaircit, mais seulement dans ce contexte. */
-[data-theme="dark"] .glass-card.glass-gold {
+[data-theme="dark"] .glass-card.glass-gold, .ui-sport .glass-card.glass-gold {
   --text-gold-label: #d9a842;
   --text-gold-body: #c09248;
   --text-gold-footer: #9c7434;
 }
-[data-theme="dark"] .glass-card.glass-green {
+[data-theme="dark"] .glass-card.glass-green, .ui-sport .glass-card.glass-green {
   --text-ss-label: #6cbf6c;
   --text-ss-body: #8fb98f;
 }
@@ -995,12 +1003,17 @@ button { cursor: pointer; }
 /* Vue iPad : le repos ne doit pas rester sous la pastille « Exercices ». */
 .deck-slot .sv2-rest { scroll-margin-bottom: 44px; }
 .sv2-title { font-family: var(--h-cond); font-size: 24px; font-weight: 700; text-transform: uppercase; line-height: 1; color: var(--h-text); }
-.sv2-quick { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--h-line); flex-shrink: 0; }
-.sv2-quick button { width: 32px; height: 30px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: var(--h-text); }
+.sv2-quick { display: flex; align-items: center; gap: 0; padding: 3px 1px; border-radius: 999px; border: 1px solid var(--h-line); flex-shrink: 0; }
+.sv2-quick button { width: 36px; height: 30px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: var(--h-text); }
 .sv2-quick button.off { color: var(--h-muted); opacity: 0.55; }
 /* Cibles tactiles plus grandes sans changer l'apparence : la pastille kg et les réglages rapides sont trop petits pour le pouce. */
 .sv2-quick button, .sv2-unit { position: relative; }
 .sv2-quick button::after, .sv2-unit::after { content: ''; position: absolute; inset: -7px -1px; }
+/* 36 x 44 : à 40 de large, le nom de la séance n'avait plus de place à 375 px. */
+.sv2-quick button::after { inset: -7px 0; }
+/* Ancien en-tête de séance : boutons de 32 à 36 px, zone tactile portée à 40. */
+.quick-zone { position: relative; }
+.quick-zone::after { content: ''; position: absolute; inset: -5px; }
 .sv2-unit::after { inset: -11px -8px; }
 .sv2-round { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--h-line); background: var(--h-surface); color: var(--h-text); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .sv2-prog { display: flex; align-items: center; gap: 10px; }
@@ -1145,6 +1158,37 @@ button { cursor: pointer; }
   --grad: var(--brand-1);
   color-scheme: dark;
 }
+/* Ces fonds et textes teintés ne sont pas dans la palette ci-dessus : en thème
+   clair ils restaient clairs sous des textes clairs. On reprend les valeurs sombres. */
+[data-theme="light"] .ui-sport {
+  --classic-good: #5dcc5d;
+  --classic-warn: #f5a623;
+  --bg-base: #131318;
+  --bg-surface-solid: #1d1d26;
+  --bg-card-solid: #25252f;
+  --overlay-bg: rgba(0,0,0,0.88);
+  --bg-red-tint: #1c0e0e;
+  --bg-red-input: #211010;
+  --bg-gold-tint: #141008;
+  --bg-green-tint: #0e200e;
+  --bg-blue-tint: #0e0e18;
+  --border-gold-tint: #2e2210;
+  --border-green-tint: #1c3e1c;
+  --border-blue-tint: #1c1c2e;
+  --border-ss-tint: #1c2018;
+  --text-gold-label: #8a6820;
+  --text-gold-body: #5a4418;
+  --text-gold-footer: #443010;
+  --text-ss-label: #446844;
+  --text-ss-body: #2e422e;
+  --scrollbar-track: #111;
+  --scrollbar-thumb: #2a2a2a;
+  --glass-bg: rgba(40,40,52,0.55);
+  --glass-border: rgba(255,255,255,0.14);
+  --glass-highlight: rgba(255,255,255,0.18);
+}
+[data-theme="light"] .ui-sport .glass-icon { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.13); box-shadow: none; }
+[data-theme="light"] .ui-sport .glass-icon.accent { background: rgba(var(--brand-1-rgb),0.16); border-color: rgba(var(--brand-1-rgb),0.30); }
 /* Ce style redéfinit ses propres gris : le contraste élevé doit les reprendre ici,
    y compris en thème clair (le sélecteur long l'emporte sur la règle de base). */
 [data-contrast="high"] .ui-sport,

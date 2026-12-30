@@ -14,6 +14,10 @@ import { EmptyState } from '../components/EmptyState';
 import { IconArrowLeft, IconCalendar, IconClose, IconDumbbell, IconSearch, IconZap } from '../components/Icons';
 import { GlassIcon } from '../components/GlassIcon';
 import { useScreenClass } from '../hooks/useScreenClass';
+import { DELETED_SESSION_NAME } from '../utils/homeProgram';
+
+// Texte coloré : --ink fonce la teinte en thème clair, où l'orange et le vert vifs se lisent mal.
+const ink = (c: string): string => `color-mix(in srgb, ${c} var(--ink, 100%), #000)`;
 
 interface HistoryScreenProps { onBack: () => void; }
 
@@ -129,7 +133,7 @@ const MonthCalendar: React.FC<{ history: HistoryEntry[]; programs: Program[]; se
               ...(selected ? { outline: '2px solid var(--text-primary)', outlineOffset: -1 } : {}),
             } as React.CSSProperties,
             children: <>
-              <span style={{ fontSize: 11, lineHeight: '13px', fontWeight: accent ? 800 : 500, color: accent ?? 'var(--text-secondary)' }}>{day}</span>
+              <span style={{ fontSize: 11, lineHeight: '13px', fontWeight: accent ? 800 : 500, color: accent ? ink(accent) : 'var(--text-secondary)' }}>{day}</span>
               {/* Un point par séance : deux séances le même jour se voient sans toucher. */}
               {sessions && <span aria-hidden="true" style={{ display: 'flex', gap: 2 }}>
                 {[...sessions].reverse().slice(0, 4).map((e) => (
@@ -139,7 +143,7 @@ const MonthCalendar: React.FC<{ history: HistoryEntry[]; programs: Program[]; se
             </>,
           };
           if (!sessions) return <div key={day} {...props} />;
-          const names = sessions.map((e) => getWorkout(e.dayId)?.name ?? e.dayId).join(', ');
+          const names = sessions.map((e) => getWorkout(e.dayId)?.name ?? DELETED_SESSION_NAME).join(', ');
           return (
             <button key={day} type="button" {...props} aria-label={`${day} ${monthLabel}, ${sessions.length} séance${sessions.length > 1 ? 's' : ''} : ${names}`}
               aria-pressed={sessions.length > 1 ? selected : undefined}
@@ -339,8 +343,8 @@ const screenClass = useScreenClass();
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenId(isOpen ? null : entry.id); } }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <p style={{ color: accent, fontSize: 10, fontWeight: 700, letterSpacing: 1 }}>{dayMeta.typeLabel}</p>
-                      <p style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 800, marginTop: 2 }}>{workout?.name ?? entry.dayId}</p>
+                      <p style={{ color: ink(accent), fontSize: 10, fontWeight: 700, letterSpacing: 1 }}>{dayMeta.typeLabel}</p>
+                      <p style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 800, marginTop: 2 }}>{workout?.name ?? DELETED_SESSION_NAME}</p>
                     </div>
                     <p style={{ color: 'var(--text-secondary)', fontSize: 11, whiteSpace: 'nowrap' }}>{formatDate(entry.date)}</p>
                   </div>

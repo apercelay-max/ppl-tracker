@@ -468,7 +468,7 @@ pointerEvents: 'none',
 const barRow: React.CSSProperties = {
 display: 'flex',
 alignItems: 'stretch',
-gap: 10,
+gap: 'var(--nav-row-gap, 10px)',
 maxWidth: 460,
 width: 'calc(100% - 24px)',
 pointerEvents: 'none',
@@ -485,8 +485,8 @@ flex: 1,
 minWidth: 0,
 display: 'flex',
 alignItems: 'center',
-gap: 3,
-padding: '6px 6px',
+gap: 'var(--nav-gap, 3px)',
+padding: '6px var(--nav-pad-x, 6px)',
 borderRadius: 999,
 border: '1px solid var(--glass-border)',
 };
@@ -495,7 +495,7 @@ border: '1px solid var(--glass-border)',
 const startBtn: React.CSSProperties = {
 pointerEvents: 'auto',
 flex: '0 0 auto',
-width: 54,
+width: 'var(--nav-start-w, 54px)',
 borderRadius: 999,
 display: 'flex',
 alignItems: 'center',
@@ -511,7 +511,7 @@ transition: 'transform 0.18s cubic-bezier(0.34,1.5,0.64,1)',
 // même écart, onglets de même largeur) : c'est ce qui la garde alignée avec la
 // vraie barre quand elle glisse en sens inverse de la bulle.
 const lensRow: React.CSSProperties = {
-position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', gap: 3, padding: '6px 6px',
+position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', gap: 'var(--nav-gap, 3px)', padding: '6px var(--nav-pad-x, 6px)',
 };
 
 // Chevron sous l'onglet ouvert. Même emprise que l'ancien point (4 px + 1 px d'écart).
@@ -562,7 +562,7 @@ display: 'flex',
 flexDirection: 'column',
 alignItems: 'center',
 gap: 2,
-padding: '5px 2px 4px',
+padding: '5px var(--nav-tab-pad, 2px) 4px',
 borderRadius: 999,
 background: 'transparent',
 border: 'none',
@@ -579,8 +579,10 @@ display: 'flex', alignItems: 'center', justifyContent: 'center',
 transition: 'color 0.15s ease, transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1)',
 };
 
+// Les variables --nav-* sont resserrées en texte « Grand » (index.css) : avec le
+// zoom, les libellés ne tenaient plus sur un téléphone étroit (« Séan… »).
 const tabLabel: React.CSSProperties = {
-fontSize: 10,
+fontSize: 'var(--nav-label-size, 10px)',
 letterSpacing: 0.1,
 lineHeight: 1.3, // à 1, le bas des « g » était rogné par overflow hidden
 maxWidth: '100%',

@@ -9,6 +9,9 @@ import { IconActivity, IconArrowLeft, IconDumbbell, IconMedal, IconTarget, IconT
 import { GlassIcon } from '../components/GlassIcon';
 import { useScreenClass } from '../hooks/useScreenClass';
 
+// Texte coloré : --ink fonce la teinte en thème clair, où l'orange et le vert vifs se lisent mal.
+const ink = (c: string): string => `color-mix(in srgb, ${c} var(--ink, 100%), #000)`;
+
 interface ObjectivesScreenProps { onBack: () => void; }
 
 // Au-delà de ce seuil (en jours), un groupe musculaire est considéré
@@ -102,7 +105,7 @@ const screenClass = useScreenClass();
             <p style={{ color: 'var(--text-secondary)', fontSize: 16, fontWeight: 800 }}>
               {sessionsThisWeek} / {weeklySessionGoal} <span style={{ fontWeight: 500, color: 'var(--text-muted)', fontSize: 12 }}>séances cette semaine</span>
             </p>
-            <p style={{ color: goalReached ? '#4CAF50' : 'var(--text-dim)', fontSize: 12, marginTop: 3 }}>
+            <p style={{ color: goalReached ? ink('#4CAF50') : 'var(--text-dim)', fontSize: 12, marginTop: 3 }}>
               {goalReached ? 'Objectif atteint 💪' : `Encore ${weeklySessionGoal - sessionsThisWeek} pour l'objectif`}
             </p>
           </div>
@@ -126,7 +129,7 @@ const screenClass = useScreenClass();
                 return (
                   <div key={s.group} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                     <span style={{ color: 'var(--text-secondary)', fontSize: 13, minWidth: 0 }}>{s.group}</span>
-                    <span style={{ color, fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
+                    <span style={{ color: ink(color), fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
                       {s.daysSince === null ? 'jamais travaillé' : s.daysSince === 0 ? "aujourd'hui" : s.daysSince === 1 ? 'hier' : `${s.daysSince} j`}
                     </span>
                   </div>
@@ -161,7 +164,7 @@ const screenClass = useScreenClass();
                   <div key={s.group}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
                       <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{s.group}</span>
-                      <span style={{ color, fontSize: 12, fontWeight: 700 }}>
+                      <span style={{ color: ink(color), fontSize: 12, fontWeight: 700 }}>
                         {s.recovered ? 'Récupéré ✅' : s.hoursRemaining >= 24 ? `encore ${String(Math.round(s.hoursRemaining / 24 * 10) / 10).replace('.', ',')} j` : `encore ${s.hoursRemaining} h`}
                       </span>
                     </div>
