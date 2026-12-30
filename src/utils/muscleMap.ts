@@ -127,6 +127,8 @@ const NAME_KEYWORDS: [RegExp, string][] = [
   [/leg raise|knee raise|(elevations?|releves?) de (jambes|genoux)|plank|planche|gainage|crunch|sit[- ]?up|\babdo|\babs\b|\bcore\b|russian twist/, 'ABDOS'],
   [/face pull|rear delt|reverse (fly|pec)|oiseau|upright row|tirage menton|lat(eral)? raise|front raise|overhead press|push[- ]?press|shoulder|militaire|military|arnold|epaule|elevation|delto|\bohp\b/, 'ÉPAULES'],
   [/shrug|haussement|trapeze/, 'TRAPÈZES'],
+  // Avant les pecs : « Bench Row » ou « Chest Supported Row » sont des rowings.
+  [/\brows?\b|rowing/, 'DOS'],
   [/bench|chest|\bfly|flye|\bpec|developpe|pompe|push[- ]?up|\bdips?\b|ecarte/, 'PECS'],
   [/\brow\b|rowing|pull[- ]?down|pull[- ]?up|chin[- ]?up|tirage|traction|\blats?\b|pullover|\bdos\b/, 'DOS'],
   [/curl|biceps/, 'BICEPS'],

@@ -132,6 +132,12 @@ const EXTRA_GROUPS: Record<string, string[]> = {
   LOWER: ['LOMBAIRES'],
 };
 
+/** Quand rien n'est faisable pour un jour (Pull au poids du corps sans barre), ce qui le reste
+ *  toujours : une séance vide ne se démarre pas et bloquerait le cycle. */
+const FALLBACK_GROUPS = ['LOMBAIRES', 'ABDOS'];
+/** Un jour de repli reste court : huit exercices d'abdos n'auraient aucun sens. */
+const FALLBACK_MAX_EXERCISES = 4;
+
 /** Quel découpage pour combien de séances par semaine. */
 const resolveSplit = (prefs: GeneratorPrefs): Exclude<SplitKind, 'auto'> => {
   if (prefs.split !== 'auto') return prefs.split;
@@ -327,6 +333,7 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
   const tightDays = new Set<string>();   // séries réduites pour tenir dans le temps
   const shortDays = new Set<string>();   // groupes retirés faute de temps
   const underfilled: string[] = [];      // bien plus courtes que demandé
+  const replacedDays: string[] = [];     // rien de faisable : abdos et bas du dos à la place
 
   const budgetSeconds = Math.max(0, prefs.sessionMinutes - WARMUP_MINUTES) * 60;
   const workouts: WorkoutDay[] = [];
@@ -351,7 +358,16 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
       ? [absent[(index * 2) % absent.length], absent[(index * 2 + 1) % absent.length]]
       : absent;
     const dayGroups = [...tpl.groups, ...extras];
-    for (const group of dayGroups) {
+    // Aucun groupe du jour n'a le moindre candidat : on passe aux groupes de repli.
+    const replaced = dayGroups.every((g) => eligibleFor(g, prefs).length === 0) &&
+      !(prefs.level === 'Débutant' && dayGroups.includes('ISCHIO-JAMBIERS') && eligibleFor('FESSIERS', prefs).length > 0);
+    if (replaced) {
+      dayGroups.forEach((g) => missingGroups.add(g));
+      replacedDays.push(tpl.name);
+    }
+    const workedGroups = replaced ? FALLBACK_GROUPS : dayGroups;
+    const maxExercises = replaced ? FALLBACK_MAX_EXERCISES : MAX_EXERCISES;
+    for (const group of workedGroups) {
       let cat = pickExercise(group, !extras.includes(group), prefs, used, usedToday, rand);
       // Débutant sans machine : pas d'ischios faisables, le pont fessier prend le relais.
       if (!cat && group === 'ISCHIO-JAMBIERS' && prefs.level === 'Débutant') {
@@ -395,8 +411,8 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     // prioritaires d'abord.
     let spent = costOf(exercises);
     const priorityFirst = [
-      ...dayGroups.filter((g) => prefs.priorityGroups.includes(g)),
-      ...tpl.groups.filter((g) => !prefs.priorityGroups.includes(g)),
+      ...workedGroups.filter((g) => prefs.priorityGroups.includes(g)),
+      ...(replaced ? FALLBACK_GROUPS : tpl.groups).filter((g) => !prefs.priorityGroups.includes(g)),
     ];
     // Plusieurs tours : un seul laissait une séance de 90 min s'arrêter vers 50.
     let added = true;
@@ -404,7 +420,7 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
       added = false;
       for (const group of priorityFirst) {
         // Le premier tour passe partout ; ensuite on plafonne pour rester faisable.
-        if (round > 0 && exercises.length >= MAX_EXERCISES) break;
+        if ((round > 0 || replaced) && exercises.length >= maxExercises) break;
         const cat = pickExercise(group, false, prefs, used, usedToday, rand);
         if (!cat) continue;
         const exercise = toSessionExercise(cat, prefs.goal, setsCap, prefs.level === 'Débutant');
@@ -418,13 +434,17 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     }
 
     const minutes = Math.round(spent / 60) + WARMUP_MINUTES;
-    if (minutes < prefs.sessionMinutes * 0.75) underfilled.push(`${tpl.name} (environ ${minutes} min)`);
+    // Tout est exclu, même le repli : mieux vaut une séance de moins qu'une séance vide.
+    if (exercises.length === 0) return;
+    if (!replaced && minutes < prefs.sessionMinutes * 0.75) underfilled.push(`${tpl.name} (environ ${minutes} min)`);
     workouts.push({
       id: dayId,
-      dayNumber: index + 1,
+      dayNumber: workouts.length + 1,
       name: tpl.name,
-      focus: tpl.focus,
-      muscleGroups: [...tpl.groups, ...extras.filter((g) => exercises.some((e) => e.muscleGroup === g))].join(' / '),
+      focus: replaced ? 'Abdos et bas du dos' : tpl.focus,
+      muscleGroups: (replaced
+        ? FALLBACK_GROUPS.filter((g) => exercises.some((e) => e.muscleGroup === g))
+        : [...tpl.groups, ...extras.filter((g) => exercises.some((e) => e.muscleGroup === g))]).join(' / '),
       estimatedDuration: `≈ ${minutes} min`,
       exercises,
     });
@@ -448,6 +468,13 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
       `Aucun exercice trouvé pour : ${[...missingGroups].join(', ')}. ` +
       `Élargis le matériel disponible ou monte le niveau pour couvrir ces groupes.` +
       (hasPullupBar(prefs) ? '' : ' Sans barre de traction, le dos et les biceps sont difficiles à travailler.')
+    );
+  }
+  if (replacedDays.length > 0) {
+    warnings.push(
+      `${replacedDays.join(', ')} : aucun exercice de la séance prévue n'est faisable avec tes réglages, ` +
+      `des abdos et du bas du dos la remplacent.` +
+      (hasPullupBar(prefs) ? '' : ' Avec une barre de traction, tu retrouves de vraies séances de tirage.')
     );
   }
   if (tightDays.size > 0) {
@@ -483,7 +510,7 @@ export const generateProgram = (prefs: GeneratorPrefs, name?: string): Generated
     name: name?.trim() || `${splitLabel} ${prefs.daysPerWeek}x`,
     focusLabel: `${splitLabel} · ${goalLabel(prefs.goal)}`,
     shortDescription:
-      `${prefs.daysPerWeek} séances/semaine, ${splitLabel.toLowerCase()}, ` +
+      `${workouts.length} séances/semaine, ${splitLabel.toLowerCase()}, ` +
       `~${prefs.sessionMinutes} min, niveau ${prefs.level.toLowerCase()}.`,
     source:
       'Programme construit automatiquement par l\'appli à partir du catalogue d\'exercices ' +
