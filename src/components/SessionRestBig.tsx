@@ -67,8 +67,9 @@ export const SessionRestBig: React.FC<SessionRestBigProps> = ({
   );
 };
 
-const scrollArea: React.CSSProperties = { flex: 1, overflowY: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center' };
-const inner: React.CSSProperties = { maxWidth: 480, width: '100%', margin: '0 auto', padding: '16px 16px 100px' };
+// Centré par margin: auto : avec alignItems, un contenu trop haut débordait en haut, hors d'atteinte.
+const scrollArea: React.CSSProperties = { flex: 1, overflowY: 'auto', display: 'flex' };
+const inner: React.CSSProperties = { maxWidth: 480, width: '100%', margin: 'auto', padding: '16px 16px 100px' };
 const screenTitle: React.CSSProperties = { color: 'var(--text-dim)', fontSize: 12, fontWeight: 700, letterSpacing: 1.5, marginBottom: 18, textAlign: 'center' };
 const timeCard: React.CSSProperties = { background: 'var(--bg-card)', border: '2px solid var(--border-mid)', borderRadius: 24, padding: '36px 20px', marginBottom: 16, textAlign: 'center' };
 const bigTime: React.CSSProperties = { fontSize: 76, fontWeight: 800, fontVariantNumeric: 'tabular-nums', letterSpacing: -1, lineHeight: 1, marginBottom: 10 };

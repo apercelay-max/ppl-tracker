@@ -69,6 +69,8 @@ const MEMO_KEY = 'ppl-seance-reperes';
 type Memo = {
 session: string; timerExercise: string | null; pendingSetKey: SetKey | null;
 elapsed: boolean; skipAdvance: boolean; editRestore: EditRestore | null;
+// Séance vidée par un retrait : sans ça, un rechargement l'enregistrait d'office.
+emptied?: boolean;
 };
 const sessionKey = (s: { dayId: string; startTime: number }) => `${s.dayId}-${s.startTime}`;
 const readMemo = (): Memo | null => {
@@ -76,6 +78,8 @@ try {
 const memo = JSON.parse(localStorage.getItem(MEMO_KEY) ?? 'null') as Memo | null;
 const { session, timer } = useWorkoutStore.getState();
 if (!memo || !session || session.isComplete || memo.session !== sessionKey(session)) return null;
+// Remise ici, pendant le premier rendu : avant tout effet, qui la relirait ou la réécrirait.
+if (memo.emptied === true) emptiedDay = session.dayId;
 // Sans repos en cours, les repères du repos n'ont plus de sens.
 if (!timer.isRunning && !memo.elapsed) return { ...memo, pendingSetKey: null, skipAdvance: false };
 return memo;
@@ -354,6 +358,7 @@ try {
 localStorage.setItem(MEMO_KEY, JSON.stringify({
 session: sessionKey(session), timerExercise: timerExerciseRef.current, pendingSetKey: pendingSetKeyRef.current,
 elapsed: timerAlreadyElapsedRef.current, skipAdvance: skipTimerAdvanceRef.current, editRestore: editRestoreRef.current,
+emptied: emptiedDay === session.dayId && nothingLeft(session),
 } satisfies Memo));
 } catch { /* stockage plein : on garde les repères en mémoire */ }
 };
@@ -1101,13 +1106,20 @@ const withOverride = (ex: Exercise): Exercise => asDone(ex, session.exerciseName
 // Pour installer la machine suivante pendant le repos : séries, cible et charge
 // de la dernière fois.
 const nextDetails = (ex: Exercise): string => {
-const count = session.exerciseProgress[ex.id]?.length ?? ex.sets;
+const count = countSets(session.exerciseProgress[ex.id], ex.sets).total;
 const last = (nextOverride ? getLastSetsByName(history, nextOverride) : getLastExerciseSets(history, ex.id))?.find(isWorkingSet);
 const load = formatLoad(last?.weight, weightUnit);
 return ` · ${count} x ${ex.targetReps}${load ? ` · dernière fois ${load} x ${last!.reps}` : ''}`;
 };
+// Numérotée comme sur la carte : un échauffement ne compte pas dans les séries.
+const nextSetLabel = (): string => {
+const entries = session.exerciseProgress[nextInfo.exercise!.id] ?? [];
+const index = (nextInfo.setNumber ?? 1) - 1;
+if (entries[index] && isWarmupSet(entries[index])) return 'Échauffement';
+return `Série ${index + 1 - entries.slice(0, index).filter(isWarmupSet).length}`;
+};
 const restBarLabel = nextInfo.exercise
-? (stayingSameExercise ? `Série ${nextInfo.setNumber}` : `Ensuite : ${nextOverride ?? nextInfo.exercise.name}${nextDetails(nextInfo.exercise)}`)
+? (stayingSameExercise ? nextSetLabel() : `Ensuite : ${nextOverride ?? nextInfo.exercise.name}${nextDetails(nextInfo.exercise)}`)
 : undefined;
 // Quand on change d'exercice, on affiche la note technique du prochain
 // exercice pendant le repos, pour que l'utilisateur la lise avant d'attaquer.
@@ -1463,7 +1475,7 @@ setUnitToast(next === 'kg' ? 'Unité : Kilogrammes sélectionné' : 'Unité : Li
 unitToastTimeoutRef.current = setTimeout(() => setUnitToast(null), 1400);
 }
 }}
-style={{ fontSize: 10, fontWeight: 800, width: 36 }}
+style={{ fontSize: 10, fontWeight: 800, width: 40 }}
 title={weightUnit === 'kg' ? "Unité : kilogrammes — toucher pour passer en livres" : "Unité : livres — toucher pour passer en kilogrammes"}
 >
 {weightUnitLabel(weightUnit).toUpperCase()}
@@ -1525,7 +1537,7 @@ return <div key={ex.id} style={{ flex: n }}><i style={{ width: `${n ? Math.min(1
 {completedSets}/{totalSets} séries{!isDeck && <HeaderClock startTime={session.startTime} pausedAt={sessionPausedAt} />}
 </p>
 </div>
-<button onClick={onOpenSettings} className="glass-icon" style={settingsBtn} title="Réglages (sans quitter la séance)"><span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span></button>
+<button onClick={onOpenSettings} className="glass-icon quick-zone" style={settingsBtn} title="Réglages (sans quitter la séance)"><span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span></button>
 <div style={{ width: 52, height: 5, background: 'var(--bg-elevated)', borderRadius: 3, overflow: 'hidden', flexShrink: 0 }}>
 <div style={{ height: '100%', width: `${progressPct}%`, background: 'linear-gradient(90deg, var(--brand-1), var(--brand-2))', borderRadius: 3, transition: 'width 0.3s', boxShadow: '0 0 8px rgba(var(--brand-1-rgb),0.4)' }} />
 </div>
@@ -1541,28 +1553,28 @@ ci-dessus reste disponible pour tout le reste des Réglages. */}
 <div style={quickActionsBar}>
 <button
 onClick={() => setThemeMode(theme === 'dark' ? 'light' : 'dark')}
-className="glass-icon" style={quickActionBtn}
+className="glass-icon quick-zone" style={quickActionBtn}
 title="Mode clair / sombre"
 >
 {theme === 'dark' ? <IconMoon size={18} /> : <IconSun size={18} />}
 </button>
 <button
 onClick={() => setBeepEnabled(!beepEnabled)}
-className="glass-icon" style={{ ...quickActionBtn, opacity: beepEnabled ? 1 : 0.4 }}
+className="glass-icon quick-zone" style={{ ...quickActionBtn, opacity: beepEnabled ? 1 : 0.4 }}
 title={beepEnabled ? 'Bip de fin de repos activé' : 'Bip de fin de repos coupé'}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconBell size={18} /></span>
 </button>
 <button
 onClick={() => setHapticsEnabled(!hapticsEnabled)}
-className="glass-icon" style={{ ...quickActionBtn, opacity: hapticsEnabled ? 1 : 0.4 }}
+className="glass-icon quick-zone" style={{ ...quickActionBtn, opacity: hapticsEnabled ? 1 : 0.4 }}
 title={hapticsEnabled ? 'Vibrations activées' : 'Vibrations coupées'}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconVibrate size={18} /></span>
 </button>
 <button
 onClick={() => setWakeLockEnabled(!wakeLockEnabled)}
-className="glass-icon" style={{ ...quickActionBtn, opacity: wakeLockEnabled ? 1 : 0.4 }}
+className="glass-icon quick-zone" style={{ ...quickActionBtn, opacity: wakeLockEnabled ? 1 : 0.4 }}
 title={wakeLockEnabled ? "Écran maintenu allumé" : "Écran peut s'éteindre"}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconLightbulb size={18} /></span>
@@ -1580,7 +1592,7 @@ setUnitToast(next === 'kg' ? 'Unité : Kilogrammes sélectionné' : 'Unité : Li
 unitToastTimeoutRef.current = setTimeout(() => setUnitToast(null), 1400);
 }
 }}
-className="glass-icon" style={quickActionBtn}
+className="glass-icon quick-zone" style={quickActionBtn}
 title={weightUnit === 'kg' ? "Unité : kilogrammes — toucher pour passer en livres" : "Unité : livres — toucher pour passer en kilogrammes"}
 >
 <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconScale size={18} /></span>
@@ -2251,7 +2263,7 @@ LA PROCHAINE FOIS
 <p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.5, marginBottom: 10 }}>
 RESSENTI DE LA SÉANCE (RPE)<InfoTip term="RPE" />
 </p>
-<div style={{ display: 'flex', gap: 5, marginBottom: rpe ? 8 : 0 }}>
+<div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, marginBottom: rpe ? 8 : 0 }}>
 {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
 <button
 key={n}
@@ -2417,7 +2429,8 @@ background: 'var(--bg-surface)', border: '1px solid var(--border)',
 borderRadius: 16, padding: 14, marginBottom: 12,
 };
 const rpeBtn: React.CSSProperties = {
-flex: 1, height: 34, borderRadius: 9,
+// Sur 2 lignes de 5 : à 10 sur une ligne, on touchait le voisin.
+height: 40, borderRadius: 9,
 fontSize: 13, fontWeight: 700, cursor: 'pointer',
 transition: 'background 0.15s, border-color 0.15s',
 };
