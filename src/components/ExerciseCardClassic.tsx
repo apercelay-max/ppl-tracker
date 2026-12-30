@@ -286,12 +286,12 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
       )}
 
       {/* Actions skip/add — seulement si exercice actif */}
-      {isActive && !allDone && (
+      {((isActive && !allDone) || (allDone && exercise.targetReps === 'libre')) && (
         <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-          {onSkipSet && (
+          {!allDone && onSkipSet && (
             <button onClick={onSkipSet} style={actionBtn}>⏭ Passer série</button>
           )}
-          {onSkipExercise && (
+          {!allDone && onSkipExercise && (
             <button onClick={onSkipExercise} style={{ ...actionBtn, color: '#b84040' }}>⏩ Passer exercice</button>
           )}
           {onAddSet && (

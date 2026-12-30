@@ -297,7 +297,7 @@ export const SetRow: React.FC<SetRowProps> = ({
         <div className="sv2-set">
           <span className="n">{setNumber}</span>
           <span className="v">À faire</span>
-          <span className="t">{targetReps} reps</span>
+          <span className="t">{targetReps === 'libre' ? 'reps libres' : `${targetReps} reps`}</span>
         </div>
         {/* Pendant le repos, la prochaine série n'est pas encore active : c'est
             pourtant LE moment où le conseil sert, tant qu'on peut encore aller
@@ -320,7 +320,7 @@ export const SetRow: React.FC<SetRowProps> = ({
       <div className="sv2-set now">
         <span className="n">{setNumber}</span>
         <span className="v">En cours</span>
-        <span className="t">{targetReps} reps</span>
+        <span className="t">{targetReps === 'libre' ? 'reps libres' : `${targetReps} reps`}</span>
       </div>
       <div className="sv2-entry">
         <div className="sv2-steppers">

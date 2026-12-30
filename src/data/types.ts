@@ -39,6 +39,8 @@ export interface WorkoutDay {
     muscleGroups: string;
     estimatedDuration: string;
     exercises: Exercise[];
+    /** Séance libre seulement : repos choisi, proposé à chaque exercice ajouté. */
+    freeRestSeconds?: number;
 }
 
 export interface ProgressionWeek {

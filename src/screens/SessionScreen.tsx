@@ -32,6 +32,8 @@ import { InfoTip } from '../components/InfoTip';
 import { RecordMedal } from '../components/RecordMedal';
 import { RollNumber } from '../components/RollNumber';
 import { PixelHeader } from '../components/PixelHeader';
+import { FreeExerciseSheet, RestChips } from '../components/FreeExerciseSheet';
+import { isFreeWorkoutId, FREE_DEFAULT_REST } from '../utils/freeSession';
 
 interface SessionScreenProps { dayId: string; onBack: () => void; onOpenSettings: () => void; }
 
@@ -48,6 +50,12 @@ return r < range[0] || r > range[1];
 };
 
 export const SessionScreen: React.FC<SessionScreenProps> = ({ dayId, onBack, onOpenSettings }) => {
+// Séance libre : la liste d'exercices change en cours de route, il faut se redessiner.
+useWorkoutStore((s) => s.freeWorkouts);
+const isFree = isFreeWorkoutId(dayId);
+const addFreeExercise = useWorkoutStore((s) => s.addFreeExercise);
+const setFreeRest = useWorkoutStore((s) => s.setFreeRest);
+const [pickerOpen, setPickerOpen] = useState(false);
 const workout = getWorkout(dayId);
 const session = useWorkoutStore((s) => s.session);
 // finishSession retire la surcouche « séance adaptée » : dès que la séance est
@@ -280,7 +288,7 @@ useEffect(() => {
   const cur = st.session;
   if (!cur || cur.dayId !== dayId || cur.isComplete) return;
   const all = Object.values(cur.exerciseProgress).flat();
-  if (all.length > 0 && all.every((x) => x.completed)) st.finishSession();
+  if (!isFreeWorkoutId(dayId) && all.length > 0 && all.every((x) => x.completed)) st.finishSession();
   // eslint-disable-next-line react-hooks/exhaustive-deps
 }, []);
 
@@ -424,7 +432,8 @@ pauseTimer();
 // (dernier exercice de la liste + dernière série de cet exercice) — sert à
 // remplacer le repos final, inutile juste avant la fin, par le deload.
 const isFinalSetOfSession = useCallback((exerciseId: string, setIndex: number): boolean => {
-if (!workout) return false;
+// Séance libre : jamais de « dernière série », un autre exercice peut toujours suivre.
+if (!workout || isFree) return false;
 const exIdx = workout.exercises.findIndex((e) => e.id === exerciseId);
 if (exIdx < 0) return false;
 const st = useWorkoutStore.getState().session;
@@ -580,7 +589,7 @@ advanceSession();
 return;
 }
 skipTimerAdvanceRef.current = false;
-if (step.exerciseIndex !== exIdxNow) {
+if (step.exerciseIndex !== null && step.exerciseIndex !== exIdxNow) {
 skipTimerAdvanceRef.current = true;
 advanceSession();
 }
@@ -739,6 +748,31 @@ onUndo={deloadSetKeyRef.current ? handleDeloadUndo : undefined}
 />
 );
 }
+
+  const freeRest = workout.freeRestSeconds ?? FREE_DEFAULT_REST;
+  const picker = pickerOpen ? (
+    <FreeExerciseSheet
+      rest={freeRest}
+      onRestChange={setFreeRest}
+      onPick={(pick, sets) => { addFreeExercise(pick, sets); setOnIntro(false); setSessionTab('exercise'); setPickerOpen(false); }}
+      onClose={() => setPickerOpen(false)}
+    />
+  ) : null;
+
+  if (isFree && workout.exercises.length === 0) {
+    return (
+      <div className={isSport ? 'session-v2 ui-sport' : isEpure ? 'session-v2 ui-epure' : isNewStyle ? 'session-v2' : 'screen-ambient'} style={freeStart}>
+        <div style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <p style={{ color: 'var(--text-primary)', fontSize: 28, fontWeight: 800 }}>Séance libre</p>
+          <p style={{ color: 'var(--text-muted)', fontSize: 14, lineHeight: '20px' }}>Choisis ton temps de repos, puis ajoute tes exercices au fur et à mesure.</p>
+          <RestChips value={freeRest} onChange={setFreeRest} />
+          <button style={freePrimary} onClick={() => setPickerOpen(true)}>Ajouter un exercice</button>
+          <button style={freeSecondary} onClick={() => { abandonSession(); onBack(); }}>Annuler</button>
+        </div>
+        {picker}
+      </div>
+    );
+  }
 
 const exercises = workout.exercises;
 const bodyIntensity = getWorkoutBodyIntensity(workout);
@@ -1018,7 +1052,10 @@ meta: `${ex.sets} × ${ex.targetReps}`,
 
 const deckNode = (
 <>
-<div className="deck-banners">{adaptationBannerNode}</div>
+<div className="deck-banners">
+{adaptationBannerNode}
+{isFree && <button style={freeSecondary} onClick={() => setPickerOpen(true)}>Ajouter un exercice</button>}
+</div>
 <SessionDeck
 cards={deckCards}
 currentIndex={onIntro ? 0 : deckExIdx + 1}
@@ -1082,8 +1119,8 @@ où il porte la barre de repos et où rien ne défile. */}
 <div className="sv2-header">
 <div className="sv2-header-row">
 <div style={{ flex: 1, minWidth: 0 }}>
-<p className="sv2-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{workout.name}</p>
-<p style={{ color: 'var(--h-muted)', fontSize: 12, marginTop: 3 }}>Sem. {currentWeek} · RIR {weekData.rir.replace('RIR ', '')}</p>
+<p className="sv2-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{isFree ? 'Libre' : workout.name}</p>
+{!isFree && <p style={{ color: 'var(--h-muted)', fontSize: 12, marginTop: 3 }}>Sem. {currentWeek} · RIR {weekData.rir.replace('RIR ', '')}</p>}
 </div>
 {/* Réglages rapides : les mêmes qu'avant, regroupés dans une pilule. */}
 <div className="sv2-quick" role="group" aria-label="Réglages rapides">
@@ -1171,7 +1208,7 @@ return <div key={ex.id} style={{ flex: n }}><i style={{ width: `${Math.min(100, 
 <div style={{ flex: 1, minWidth: 0 }}>
 <p style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 800, lineHeight: '20px', letterSpacing: -0.3 }}>{workout.name}</p>
 <p style={{ color: 'var(--text-dim)', fontSize: 12 }}>
-{completedSets}/{totalSets} séries · SEM. {currentWeek} · RIR {weekData.rir.replace('RIR ', '')}<InfoTip term="RIR" size={14} />
+{completedSets}/{totalSets} séries{!isFree && <> · SEM. {currentWeek} · RIR {weekData.rir.replace('RIR ', '')}<InfoTip term="RIR" size={14} /></>}
 </p>
 </div>
 <button onClick={onOpenSettings} className="glass-icon" style={settingsBtn} title="Réglages (sans quitter la séance)"><span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><IconSettings size={18} /></span></button>
@@ -1338,6 +1375,12 @@ validateSignal={exIdx === currentExIdx ? shakeSignal : undefined}
 />
 );
 })}
+{isFree && (
+<div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+<button style={freePrimary} onClick={() => setPickerOpen(true)}>Ajouter un exercice</button>
+<button style={freeSecondary} onClick={handleAbandon}>Terminer la séance</button>
+</div>
+)}
 </div>
 )}
 </div>
@@ -1407,6 +1450,7 @@ onTogglePause={() => (sessionPausedAt !== null ? resumeSession() : pauseSession(
 onStop={handleAbandon}
 />
 )}
+{picker}
 {stopSheetOpen && (
 <div style={stopOverlay} onClick={() => setStopSheetOpen(false)}>
 <div style={stopSheet} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Arrêter la séance">
@@ -1437,6 +1481,10 @@ Continuer la séance
 };
 
 // ─── Schéma corps humain ──────────────────────────────────────────────────
+
+const freeStart: React.CSSProperties = { height: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: 'var(--bg-base)' };
+const freePrimary: React.CSSProperties = { width: '100%', padding: '14px 16px', borderRadius: 14, border: 'none', background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))', color: '#fff', fontSize: 15, fontWeight: 800, cursor: 'pointer' };
+const freeSecondary: React.CSSProperties = { width: '100%', padding: '13px 16px', borderRadius: 14, border: '1px solid var(--border-subtle)', background: 'transparent', color: 'var(--text-primary)', fontSize: 14, fontWeight: 700, cursor: 'pointer' };
 
 const stopOverlay: React.CSSProperties = {
 position: 'fixed', inset: 0, zIndex: 300, background: 'rgba(0,0,0,0.55)',
@@ -1594,7 +1642,9 @@ const plannedSets = workout.exercises.reduce((sum, ex) => sum + ex.sets, 0);
 const totalSets = Object.values(session.exerciseProgress).flat().filter(isPerformedSet).length;
 // Séance écourtée : moins de la moitié du prévu. On ne la juge ni ne la compare
 // à une séance complète (-95 % de tonnage n'aurait aucun sens).
-const isPartialSession = totalSets < plannedSets / 2;
+// Séance libre : rien n'était prévu, elle ne peut pas être « écourtée ».
+const isFree = isFreeWorkoutId(session.dayId);
+const isPartialSession = !isFree && totalSets < plannedSets / 2;
 // Durée figée à celle enregistrée dans l'historique à la fin de la séance : avec
 // Date.now() à chaque rendu, elle grimpait pendant qu'on saisissait RPE et note,
 // et la charge d'entraînement (RPE × durée) ne correspondait plus à l'historique.
@@ -1633,6 +1683,7 @@ const outOfRangeCount = allEntries.filter((e) => isRepOutOfRange(e.reps, e.targe
 const pct = allEntries.length > 0 ? outOfRangeCount / allEntries.length : 0;
 
 const getRec = () => {
+if (isFree) return { icon: <IconTarget size={20} color="#4CAF50" />, title: 'Séance enregistrée', detail: 'Tes charges sont gardées pour la prochaine fois.', color: '#4CAF50' };
 if (isPartialSession) return { icon: <IconTarget size={20} color="#9b9b9b" />, title: 'Séance écourtée', detail: 'Pas grave : chaque série compte. Reprends là où tu t\'es arrêté à la prochaine séance.', color: '#9b9b9b' };
 if (pct > 0.35) return { icon: <IconScale size={20} color="#f5a623" />, title: 'Calibration poids requise', detail: `${outOfRangeCount} série(s) hors plage cible. Ajuste les charges de ±2.5 kg.`, color: '#f5a623' };
 if (pct > 0.1) return { icon: <IconThumbsUp size={20} color="#e8a020" />, title: 'Bonne séance, quelques ajustements', detail: `${outOfRangeCount} série(s) légèrement hors cible. Surveille la semaine prochaine.`, color: '#e8a020' };

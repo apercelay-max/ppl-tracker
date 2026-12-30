@@ -1,9 +1,11 @@
+import { isPerformedSet } from '../utils/weight';
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { saveBackup } from '../lib/localBackups';
-import { WorkoutSession, ExerciseProgress, SetEntry, HistoryEntry, TimerState, CardioActivityType, CardioEntry, CardioStats, BodyWeightEntry, MassMeasurement, NavTabKey } from '../data/types';
-import { getWorkout, getBaseWorkout, setCustomWorkouts, setSessionWorkoutOverride, MESOCYCLE_WEEKS, MESOCYCLE_ID, getMesocycleWeekForDate } from '../data/workouts';
+import { WorkoutDay, WorkoutSession, ExerciseProgress, SetEntry, HistoryEntry, TimerState, CardioActivityType, CardioEntry, CardioStats, BodyWeightEntry, MassMeasurement, NavTabKey } from '../data/types';
+import { getWorkout, getBaseWorkout, setCustomWorkouts, setSessionWorkoutOverride, setFreeWorkouts, MESOCYCLE_WEEKS, MESOCYCLE_ID, getMesocycleWeekForDate } from '../data/workouts';
+import { createFreeWorkout, isFreeWorkoutId, makeFreeExercise, FREE_DEFAULT_REST, type FreePick } from '../utils/freeSession';
 import { applyAdaptation, passageAsGym, PASSAGE_GYM_ID, type Gym, type GymProfile, type SessionAdaptation } from '../utils/gymAdapt';
 import { Program } from '../data/programs';
 import { bucketByWeek, computeTonnage } from '../utils/training';
@@ -434,6 +436,11 @@ setExerciseNameOverride: (exerciseId: string, name: string | null) => void;
 toggleSupersetRest: (groupId: string, disabled: boolean) => void;
 addSet: (exerciseId: string) => void;
 finishSession: () => void;
+  /** Séances libres (en cours et dans l'historique). */
+  freeWorkouts: WorkoutDay[];
+  startFreeSession: () => string;
+  setFreeRest: (seconds: number) => void;
+  addFreeExercise: (pick: FreePick, sets: number) => void;
   deleteHistoryEntry: (id: string) => void;
 abandonSession: () => void;
 // Pause de la SÉANCE (à ne pas confondre avec pauseTimer, qui ne gèle que le
@@ -535,6 +542,11 @@ saveTrainingProfile: (profile: TrainingProfile) => void;
 
 // Recalcule le registre des séances importées (voir data/workouts.ts →
 // CUSTOM_WORKOUTS) à partir de la liste de programmes custom du store.
+const keepUsedFreeWorkouts = (days: WorkoutDay[], history: HistoryEntry[]) => {
+const used = new Set(history.map((h) => h.dayId));
+return days.filter((d) => used.has(d.id));
+};
+
 const syncCustomWorkoutsRegistry = (customPrograms: Program[]) => {
 setCustomWorkouts(customPrograms.flatMap((p) => p.workouts));
 };
@@ -712,6 +724,63 @@ cancelRestNotification();
 if (get().wakeLockEnabled) requestWakeLock();
 },
 
+freeWorkouts: [],
+
+startFreeSession: () => {
+// On ne garde que les séances libres encore citées par l'historique.
+const kept = keepUsedFreeWorkouts(get().freeWorkouts, get().history);
+const workout = createFreeWorkout(Date.now());
+const freeWorkouts = [...kept, workout];
+setFreeWorkouts(freeWorkouts);
+set({ freeWorkouts });
+get().startSession(workout.id);
+return workout.id;
+},
+
+setFreeRest: (seconds) => {
+const { session, freeWorkouts } = get();
+if (!session) return;
+const next = freeWorkouts.map((w) => (w.id === session.dayId ? { ...w, freeRestSeconds: seconds } : w));
+setFreeWorkouts(next);
+set({ freeWorkouts: next });
+},
+
+addFreeExercise: (pick, sets) => {
+const { session, freeWorkouts, history, customRestSeconds } = get();
+if (!session || session.isComplete) return;
+const workout = freeWorkouts.find((w) => w.id === session.dayId);
+if (!workout) return;
+const rest = workout.freeRestSeconds ?? FREE_DEFAULT_REST;
+const made = makeFreeExercise(pick, sets, rest);
+const found = workout.exercises.findIndex((e) => e.id === made.id);
+const exercises = found === -1
+  ? [...workout.exercises, made]
+  : workout.exercises.map((e, i) => (i === found ? { ...e, restSeconds: rest } : e));
+// Charge de la dernière fois, pour ne pas avoir à la retrouver de tête.
+const lastWeight = history
+  .flatMap((h) => h.exerciseProgress[made.id] ?? [])
+  .find(isPerformedSet)?.weight ?? '';
+const done = session.exerciseProgress[made.id] ?? [];
+const weight = done[done.length - 1]?.weight ?? lastWeight;
+const entries = [...done, ...Array.from({ length: sets }, () => ({ weight, reps: '', completed: false }))];
+const next = freeWorkouts.map((w) => (w.id === workout.id
+  ? { ...w, exercises, muscleGroups: [...new Set(exercises.map((e) => e.muscleGroup))].join(' / ') }
+  : w));
+// Un ancien temps de repos retenu pour cet exercice écraserait celui qu'on vient de choisir.
+const { [made.id]: _oublie, ...customRest } = customRestSeconds;
+setFreeWorkouts(next);
+set({
+  freeWorkouts: next,
+  customRestSeconds: customRest,
+  session: {
+    ...session,
+    exerciseProgress: { ...session.exerciseProgress, [made.id]: entries },
+    currentExerciseIndex: found === -1 ? exercises.length - 1 : found,
+    currentSetIndex: Math.max(0, entries.findIndex((e) => !e.completed)),
+  },
+});
+},
+
 completeSet: (exerciseId, setIndex, entry) => {
 const { session, hapticsEnabled } = get();
 if (!session) return;
@@ -808,7 +877,8 @@ if (open !== -1) { nextIdx = j; nextSetIdx = open; break; }
 }
 if (nextIdx === -1) {
 set({ session: { ...session, exerciseProgress: updated } });
-get().finishSession();
+// Séance libre : on attend l'exercice suivant au lieu de terminer.
+ if (!isFreeWorkoutId(session.dayId)) get().finishSession();
 } else {
 set({ session: { ...session, exerciseProgress: updated, currentExerciseIndex: nextIdx, currentSetIndex: nextSetIdx } });
 }
@@ -916,7 +986,20 @@ updated[exerciseId] = [
 ...(updated[exerciseId] ?? []),
 { weight: lastEntry?.weight ?? '', reps: '', completed: false },
 ];
-set({ session: { ...session, exerciseProgress: updated } });
+// Séance libre : après la dernière série, rien n'avance tout seul. Sans ça la
+// série ajoutée resterait inactive.
+const workout = getWorkout(session.dayId);
+const current = workout?.exercises[session.currentExerciseIndex];
+const target = workout?.exercises.findIndex((e) => e.id === exerciseId) ?? -1;
+const reactivate = isFreeWorkoutId(session.dayId) && target >= 0 && !!current
+  && !!updated[current.id]?.[session.currentSetIndex]?.completed;
+set({
+session: {
+...session,
+exerciseProgress: updated,
+...(reactivate ? { currentExerciseIndex: target, currentSetIndex: updated[exerciseId].findIndex((e) => !e.completed) } : {}),
+},
+});
 },
 
 advanceSession: () => {
@@ -937,7 +1020,11 @@ session.currentSetIndex,
 session.disabledSupersetGroupIds ?? [],
 setDoneIn(session.exerciseProgress),
 );
-if (step.exerciseIndex === null) { get().finishSession(); return; }
+if (step.exerciseIndex === null) {
+// Séance libre : c'est l'utilisateur qui dit quand il a fini.
+if (!isFreeWorkoutId(session.dayId)) get().finishSession();
+return;
+}
 set({ session: { ...session, currentExerciseIndex: step.exerciseIndex, currentSetIndex: step.setIndex } });
 },
 
@@ -962,12 +1049,28 @@ gymId: session.gymId,
 tonnage: computeTonnage(session.exerciseProgress),
 exerciseNameOverrides: session.exerciseNameOverrides,
 };
+// Séance libre : un exercice ajouté puis jamais fait ne doit pas rester dans l'historique.
+if (isFreeWorkoutId(session.dayId)) {
+const done: ExerciseProgress = {};
+for (const [id, sets] of Object.entries(session.exerciseProgress)) {
+  const performed = sets.filter(isPerformedSet);
+  if (performed.length > 0) done[id] = performed;
+}
+entry.exerciseProgress = done;
+const freeWorkouts = get().freeWorkouts.map((w) => {
+  if (w.id !== session.dayId) return w;
+  const exercises = w.exercises.filter((e) => done[e.id]).map((e) => ({ ...e, sets: done[e.id].length }));
+  return { ...w, exercises, muscleGroups: [...new Set(exercises.map((e) => e.muscleGroup))].join(' / ') };
+});
+setFreeWorkouts(freeWorkouts);
+set({ freeWorkouts });
+}
 const updatedHistory = [entry, ...history].slice(0, HISTORY_LIMIT);
 const currentStreak = computeCurrentWeekStreak(updatedHistory, weeklySessionGoal);
 set((state) => ({
 session: { ...session, isComplete: true },
 history: updatedHistory,
-cycleDoneIds: state.cycleDoneIds.includes(session.dayId)
+cycleDoneIds: state.cycleDoneIds.includes(session.dayId) || isFreeWorkoutId(session.dayId)
 ? state.cycleDoneIds
 : [...state.cycleDoneIds, session.dayId],
 // Compteur vie entière — jamais tronqué, contrairement à `history`
@@ -1507,6 +1610,7 @@ sessionAdaptation: state.sessionAdaptation,
 bodyWeightHistory: state.bodyWeightHistory,
 activeProgramId: state.activeProgramId,
 customPrograms: state.customPrograms,
+freeWorkouts: state.freeWorkouts,
 badgesEnabled: state.badgesEnabled,
 voiceCoachEnabled: state.voiceCoachEnabled,
 voiceRate: state.voiceRate,
@@ -1608,6 +1712,12 @@ merged.customPrograms = p.customPrograms ?? [];
 // Remplit tout de suite le registre des séances importées, pour que
 // getWorkout() les retrouve dès le premier rendu après le chargement.
 syncCustomWorkoutsRegistry(merged.customPrograms);
+// Séances libres : absentes des sauvegardes d'avant, et vérifiées car elles
+// voyagent aussi par la synchro cloud.
+merged.freeWorkouts = Array.isArray(p.freeWorkouts)
+? p.freeWorkouts.filter((w) => !!w && typeof w.id === 'string' && Array.isArray(w.exercises))
+: [];
+setFreeWorkouts(merged.freeWorkouts);
 
 // Une séance adaptée doit rester adaptée après un rechargement de
 // l'appli (fermeture de l'onglet, PWA relancée en pleine séance) :

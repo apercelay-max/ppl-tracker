@@ -2447,3 +2447,6 @@ html[data-points="on"] .pr-svg {
 /* opacity et non visibility : l'en-tête reste accessible à VoiceOver. */
 .px-head[data-state="off"]::before, .px-head[data-state="off"] .px-head-content { opacity: 0; }
 .px-head[data-state="off"] .px-head-safe { opacity: 1; }
+
+/* Séance libre : bouton discret, sous la séance du programme. */
+.home-free { width: 100%; padding: 12px 16px; border-radius: 14px; border: 1px solid var(--border-mid); background: transparent; color: var(--text-primary); font-size: 14px; font-weight: 700; cursor: pointer; }

@@ -14,6 +14,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-30-seance-libre',
+    title: 'La séance libre',
+    items: [
+      'Sur l’accueil, touche « Séance libre » : choisis ton temps de repos, puis ajoute tes exercices au fur et à mesure.',
+      'Cherche dans le catalogue ou tape le nom de ton exercice. La séance se termine quand tu le décides.',
+    ],
+  },
+  {
     id: '2026-12-23-barre-balayage',
     title: 'La barre de séance se range d’un geste',
     items: [

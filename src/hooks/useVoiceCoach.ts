@@ -93,7 +93,7 @@ export const useVoiceCoach = (): void => {
       lastDayId.current = session.dayId;
       lastExIdx.current = null;
       lastSetIdx.current = null;
-      if (full) {
+      if (full && exercises.length > 0) {
         say(`${sayExerciseName(workout.name)}. ${exercises.length} exercices. C'est parti.`, true);
       } else {
         say(`${sayExerciseName(workout.name)}. C'est parti.`, true);

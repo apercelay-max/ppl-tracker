@@ -26,6 +26,7 @@ import { clearInviteCodeFromUrl, readInviteCodeFromUrl } from './lib/binome';
 import type { GymProfile } from './utils/gymAdapt';
 import { getAccent, hexToRgbTriplet } from './data/accents';
 import { getProgram } from './data/programs';
+import { isFreeWorkoutId } from './utils/freeSession';
 import { ICON_SHAPE_RADIUS } from './data/iconPrefs';
 import { revealTheme } from './utils/themeReveal';
 import { transitionTo } from './utils/viewTransition';
@@ -324,6 +325,19 @@ useWorkoutStore.getState().startSession(selectedDayId, adaptation, gymId, passag
 setView('session');
 };
 
+// Séance libre : pas d'aperçu, il n'y a pas encore d'exercices à montrer.
+const handleStartFree = () => {
+const state = useWorkoutStore.getState();
+const current = state.session;
+if (current && !current.isComplete) {
+if (isFreeWorkoutId(current.dayId)) { handleSelectDay(current.dayId); return; }
+if (!window.confirm('Une autre séance est en cours. La remplacer par une séance libre ? Les séries déjà validées de la séance en cours seront perdues.')) return;
+state.abandonSession();
+}
+setSelectedDayId(useWorkoutStore.getState().startFreeSession());
+setView('session');
+};
+
 const handleBack = () => {
 setView('home');
 };
@@ -422,7 +436,7 @@ lastSyncedAt={sync.lastSyncedAt}
 {
   // Réglages → Personnalisation → Style de l'interface.
   const Home = uiStyle === 'classique' ? HomeScreenClassic : HomeScreen;
-  screen = <Home onOpenSummary={() => setSummaryOpen(true)} onSelectDay={handleSelectDay} onOpenDashboard={handleOpenDashboard} onOpenSettings={() => handleOpenSettings()} onOpenSettingsCategory={handleOpenSettings} dailyBrief={dailyBrief} onOpenCoach={() => handleNavigate('coach')} />;
+  screen = <Home onOpenSummary={() => setSummaryOpen(true)} onSelectDay={handleSelectDay} onStartFree={handleStartFree} onOpenDashboard={handleOpenDashboard} onOpenSettings={() => handleOpenSettings()} onOpenSettingsCategory={handleOpenSettings} dailyBrief={dailyBrief} onOpenCoach={() => handleNavigate('coach')} />;
 }
 }
 

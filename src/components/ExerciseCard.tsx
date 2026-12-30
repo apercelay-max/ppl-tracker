@@ -216,8 +216,8 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       {/* Objectif, lisible d'un coup d'œil */}
       <div className="sv2-pills">
         {isActive && !allDone && <span className="key">Série {coachHintSetIdx === -1 ? totalSets : coachHintSetIdx + 1} sur {totalSets}</span>}
-        <span className={isActive && !allDone ? 'key' : undefined}>{exercise.targetReps} reps</span>
-        <span>{weekData.rir}</span>
+        <span className={isActive && !allDone ? 'key' : undefined}>{exercise.targetReps === 'libre' ? 'reps libres' : `${exercise.targetReps} reps`}</span>
+        {exercise.targetReps !== 'libre' && <span>{weekData.rir}</span>}
         <span>Repos {restLabel}</span>
         {completedCount > 0 && <span className={allDone ? 'good' : undefined}>Fait {completedCount}/{totalSets}</span>}
       </div>
@@ -248,11 +248,11 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       </div>
 
       {/* Actions secondaires — seulement si exercice actif */}
-      {isActive && !allDone && (onSkipSet || onSkipExercise || onAddSet) && (
+      {((isActive && !allDone && (onSkipSet || onSkipExercise || onAddSet)) || (allDone && onAddSet && exercise.targetReps === 'libre')) && (
         <div className="sv2-secondary">
-          {onSkipSet && <button onClick={onSkipSet}>Passer la série</button>}
+          {!allDone && onSkipSet && <button onClick={onSkipSet}>Passer la série</button>}
           {onAddSet && <button onClick={onAddSet} className="plus">+ Série</button>}
-          {onSkipExercise && <button onClick={onSkipExercise}>Passer l'exercice</button>}
+          {!allDone && onSkipExercise && <button onClick={onSkipExercise}>Passer l'exercice</button>}
         </div>
       )}
 
