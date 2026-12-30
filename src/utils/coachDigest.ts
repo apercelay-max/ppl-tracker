@@ -23,6 +23,7 @@ import type { CoachNewProgram, CoachProgramView, CoachProposal } from './coachPa
 import type { TrainingProfile } from './onboardingQuiz';
 import { EXPERIENCE_LABELS, GOAL_LABELS } from './onboardingQuiz';
 import { COACH_LIMITS } from './coach';
+import { DELETED_SESSION_NAME } from './homeProgram';
 import {
   ALL_EXERCISES,
   bucketByWeek,
@@ -547,7 +548,7 @@ export const buildCoachDigest = (input: CoachDigestInput): CoachDigest => {
     const workout = input.resolveWorkout(entry.dayId);
     const session: DigestSession = {
       daysAgo: Math.max(0, calendarDaysSince(entry.date, now)),
-      name: workout?.name ?? entry.dayId,
+      name: workout?.name ?? DELETED_SESSION_NAME,
       tonnageKg: Math.round(tonnageOf(entry)),
       sets: countCompletedSets(entry),
       durationMin: Math.round((entry.durationMs || 0) / 60000),

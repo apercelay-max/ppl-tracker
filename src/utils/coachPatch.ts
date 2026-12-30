@@ -605,8 +605,8 @@ export const isCoachProgram = (id: string): boolean => id.startsWith(COACH_PROGR
 const COACH_SUFFIX = ' · ajusté par le coach';
 const COACH_SUFFIX_PATTERN = / · ajusté par le coach(?: \(\d+\))?/g;
 
-/** `existingIds` : les programmes déjà dans la liste. En repartant de
- *  l'original, on ne doit pas écraser une version déjà ajustée. */
+/** `existingIds` : les programmes déjà dans la liste, et ceux supprimés que l'historique
+ *  utilise encore. En repartant de l'original, on ne doit écraser aucune version ajustée. */
 export const buildCoachProgram = (base: Program, ops: CoachPatchOp[], existingIds: string[] = []): Program => {
   const applied = applyOps(base, ops);
   let derivedId = coachProgramIdFor(base.id);

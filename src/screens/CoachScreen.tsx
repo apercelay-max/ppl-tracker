@@ -61,6 +61,7 @@ const screenClass = useScreenClass();
   const activeProgramId = useWorkoutStore((s) => s.activeProgramId);
   const weightUnit = useWorkoutStore((s) => s.weightUnit);
   const customPrograms = useWorkoutStore((s) => s.customPrograms);
+  const archivedPrograms = useWorkoutStore((s) => s.archivedPrograms);
   const upsertCustomProgram = useWorkoutStore((s) => s.upsertCustomProgram);
   const setActiveProgram = useWorkoutStore((s) => s.setActiveProgram);
 
@@ -345,7 +346,10 @@ const screenClass = useScreenClass();
     // Un programme intégré n'est pas modifiable (il vit dans le code) : on
     // fabrique un programme personnalisé dérivé, à l'id stable, et l'original
     // reste dans la liste pour pouvoir y revenir.
-    const updated = buildCoachProgram(activeProgram, current.ops, customPrograms.map((p) => p.id));
+    // Les programmes supprimés mais gardés pour l'historique comptent aussi : reprendre leur id
+    // ferait relire les anciennes séances avec les nouveaux exercices.
+    const takenIds = [...customPrograms, ...archivedPrograms].map((p) => p.id);
+    const updated = buildCoachProgram(activeProgram, current.ops, takenIds);
     upsertCustomProgram(updated);
     if (activeProgramId !== updated.id) setActiveProgram(updated.id);
     settleProposal(index, 'appliquee');
