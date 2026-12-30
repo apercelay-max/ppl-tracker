@@ -13,6 +13,9 @@ const CACHE = 'ppl-v3';
 // des dizaines de secondes avant d'échouer, et l'app reste blanche alors que
 // sa copie en cache est prête. Au-delà de ce délai, on sert le cache.
 const NETWORK_TIMEOUT_MS = 3000;
+// Après une mise en ligne, la nouvelle page a besoin de nouveaux fichiers : on
+// leur laisse ce temps avant d'ouvrir l'ancienne version, complète, en cache.
+const UPDATE_BUDGET_MS = 4000;
 
 const withTimeout = (promise, ms) =>
   new Promise((resolve, reject) => {
@@ -25,8 +28,9 @@ const SHELL = ['/manifest.json', '/icon-192.png', '/apple-touch-icon.png'];
 const SAME_FILE = { ignoreVary: true };
 
 // Supprime les fichiers des anciennes versions, sinon ils s'accumulent à chaque
-// mise en ligne. On garde tout ce qui est cité, de proche en proche, par la page
-// actuelle : le fichier principal nomme les écrans chargés à la demande.
+// mise en ligne. On garde tout ce qui est cité, de proche en proche, par le
+// texte reçu (les pages à conserver) : le fichier principal nomme les écrans
+// chargés à la demande.
 async function purge(cache, html) {
   const assets = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith('/assets/'));
   const kept = new Set();
@@ -50,22 +54,26 @@ async function purge(cache, html) {
 
 // Range une version de l'appli : d'abord les fichiers que la page demande, la
 // page en dernier. Si le réseau lâche en route, l'ancienne version reste entière.
+// Répond true quand la version est entièrement rangée.
 async function storePage(res) {
-  if (!res.ok) return;
+  if (!res.ok) return false;
   const html = await res.text();
   // Un portail Wi-Fi qui répond à la place du site ne doit pas écraser la copie.
-  if (!html.includes('id="root"')) return;
+  if (!html.includes('id="root"')) return false;
   const cache = await caches.open(CACHE);
   const files = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), (m) => m[1]);
   const old = await cache.match('/index.html');
-  const changed = !old || (await old.text()) !== html;
+  const previous = old ? await old.text() : '';
   await Promise.all(files.map(async (u) => {
     if (!(await cache.match(u, SAME_FILE))) await cache.add(u);
   }));
-  if (!changed) return;
+  if (previous === html) return true;
   await cache.put('/index.html', new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
   // Sans fichier haché (serveur de développement), il n'y a rien à comparer.
-  if (files.length) await purge(cache, html);
+  // On garde aussi la version d'avant : c'est peut-être elle qui est ouverte, si
+  // le téléchargement a dépassé UPDATE_BUDGET_MS.
+  if (files.length) await purge(cache, html + previous);
+  return true;
 }
 
 self.addEventListener('install', (e) => {
@@ -120,16 +128,29 @@ self.addEventListener('fetch', (e) => {
   // pour ne pas servir une version périmée après un déploiement, cache en
   // secours quand il n'y a pas de réseau.
   const isPage = req.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html');
-  const network = withTimeout(fetch(req), NETWORK_TIMEOUT_MS).then((res) => {
-    if (isPage) {
-      e.waitUntil(storePage(res.clone()).catch(() => null));
-    } else if (res.ok && req.mode !== 'navigate') {
-      const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy));
-    }
-    return res;
-  });
+  const network = withTimeout(fetch(req), NETWORK_TIMEOUT_MS);
+  if (isPage) {
+    e.respondWith((async () => {
+      const old = await caches.match('/index.html');
+      let res;
+      try { res = await network; } catch { return old || Response.error(); }
+      const stored = storePage(res.clone()).catch(() => false);
+      // Le téléchargement continue même si on finit par servir l'ancienne version.
+      e.waitUntil(stored);
+      if (!old || !res.ok) return res;
+      // Page inchangée : ses fichiers sont ceux d'avant, rien à attendre.
+      const ready = (async () => (await res.clone().text()) === (await old.clone().text()) || stored)();
+      return withTimeout(ready, UPDATE_BUDGET_MS).then((ok) => (ok ? res : old), () => old);
+    })());
+    return;
+  }
   e.respondWith(
-    network.catch(async () => {
+    network.then((res) => {
+      if (res.ok && req.mode !== 'navigate') {
+        const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy));
+      }
+      return res;
+    }).catch(async () => {
       const hit = await caches.match(req.mode === 'navigate' ? '/index.html' : req);
       return hit || Response.error();
     })
