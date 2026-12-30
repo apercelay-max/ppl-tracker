@@ -1368,12 +1368,14 @@ const deckCards: DeckCard[] = [
 ...exercises.map((ex, i) => {
 const { done: doneN, total: n } = setCounts[i];
 const entries = session.exerciseProgress[ex.id] ?? [];
+// Que des échauffements : sans ce cas, la carte afficherait « 0/0 séries ».
+const warmupOnly = entries.length > 0 && n === 0;
 return {
 key: ex.id,
 title: session.exerciseNameOverrides?.[ex.id] ?? ex.name,
-chip: `${doneN}/${n} séries`,
+chip: warmupOnly ? 'échauffement seul' : `${doneN}/${n} séries`,
 chipOk: entries.length > 0 && entries.every((e) => e.completed),
-meta: `${n} × ${ex.targetReps}`,
+meta: warmupOnly ? undefined : `${n} × ${ex.targetReps}`,
 };
 }),
 ];

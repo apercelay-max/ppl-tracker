@@ -1990,7 +1990,7 @@ Elles restent sur cet appareil : elles corrigent une fausse manœuvre, pas la pe
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 20 }}>Aucune copie pour l'instant.</p>
 ) : (
 <div style={{ marginBottom: 20 }}>
-{backups.slice(0, 6).map((b) => (
+{backups.slice(0, 8).map((b) => (
 <div key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0', borderTop: '1px solid var(--border-subtle)' }}>
 <div style={{ flex: 1, minWidth: 0 }}>
 <p style={{ color: 'var(--text-primary)', fontSize: 12, fontWeight: 700 }}>{b.reason}</p>
