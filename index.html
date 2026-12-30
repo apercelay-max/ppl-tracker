@@ -11,7 +11,9 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@600;700;800&family=Barlow+Condensed:wght@600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" />
+    <!-- media="print" puis « all » : la feuille se charge sans bloquer l'affichage. Sur un
+         réseau qui traîne, l'appli restait blanche en attendant les polices. -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@600;700;800&family=Barlow+Condensed:wght@600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
     <title>PPL Tracker</title>
   </head>
   <body>
@@ -19,7 +21,8 @@
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
+        // Pas l'événement « load » : il attend les polices, qui peuvent ne jamais arriver.
+        window.addEventListener('DOMContentLoaded', () => navigator.serviceWorker.register('/sw.js'));
       }
     </script>
   </body>
