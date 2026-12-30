@@ -1,15 +1,19 @@
 // ─── Copies de secours locales ──────────────────────────────────────────────
-// Deux sortes de copies de l'état complet de l'app (le même JSON que
+// Trois sortes de copies de l'état complet de l'app (le même JSON que
 // « Exporter »), rangées dans IndexedDB — et non dans localStorage, dont le
 // quota (~5 Mo) est déjà bien entamé par l'historique lui-même :
 //   - 'safety' : prise juste AVANT une action qui écrase ou remanie les
 //                données (restauration d'un fichier, remplacement par le
 //                cloud, import d'historique) → permet de revenir en arrière ;
+//   - 'sync'   : prise avant qu'une mise à jour ordinaire venue du cloud (un
+//                autre appareil) remplace l'état. À part des 'safety' : elle
+//                revient à chaque alternance téléphone / tablette et finirait
+//                par les chasser toutes ;
 //   - 'auto'   : prise en douce au plus une fois par semaine.
 // Elles protègent d'une fausse manœuvre, d'une synchro ou d'un import qui
 // tourne mal — pas de la perte du téléphone (pour ça : Exporter, ou le cloud).
 
-export type BackupKind = 'safety' | 'auto';
+export type BackupKind = 'safety' | 'sync' | 'auto';
 
 export interface BackupMeta {
   id: string;
@@ -25,7 +29,7 @@ const LAST_AUTO_KEY = 'ppl-last-auto-backup-at';
 const LAST_EXPORT_KEY = 'ppl-last-export-at';
 const PERSIST_ASKED_KEY = 'ppl-persist-asked';
 const DB_NAME = 'ppl-tracker-backups';
-const KEEP: Record<BackupKind, number> = { safety: 3, auto: 3 };
+const KEEP: Record<BackupKind, number> = { safety: 3, sync: 2, auto: 3 };
 export const AUTO_BACKUP_EVERY_MS = 7 * 24 * 3600 * 1000;
 
 const openDb = (): Promise<IDBDatabase> =>

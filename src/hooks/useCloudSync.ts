@@ -253,7 +253,7 @@ export function useCloudSync() {
     }
     // Le cloud a bougé et rien n'a changé ici depuis : on le charge.
     if (resolved && seen?.hash === mine && !sessionRunning()) {
-      await saveBackup('safety', 'Avant mise à jour depuis le cloud');
+      await saveBackup('sync', 'Avant mise à jour depuis le cloud');
       if (gone()) return;
       if (localHash() === mine) {
         applyRemoteSnapshot(remote.data);
