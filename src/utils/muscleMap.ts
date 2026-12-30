@@ -349,9 +349,11 @@ export const resolveExerciseMuscles = (
   // (une machine occupée remplacée par des pompes ne travaille plus les mêmes
   // muscles). Si le remplaçant est introuvable au catalogue, on garde le repli
   // sur l'exercice d'origine.
+  let planned: string | undefined;
   if (indexed && fallbackName && normalize(fallbackName) !== normalize(indexed.name)) {
     const substitute = findCatalogExercise('', fallbackName);
     if (substitute) {
+      planned = indexed.muscleGroup;
       indexed = undefined;
       catalogHit = substitute;
     }
@@ -370,12 +372,20 @@ export const resolveExerciseMuscles = (
       if (group) primaries.add(group);
     }
   }
+  // La fiche du remplaçant est moins précise que le programme (« ÉPAULES » pour
+  // « DELTOÏDE LATÉRAL ») : on garde le nom prévu, sinon le même muscle compte
+  // sous deux noms et la récupération croit l'ancien reposé.
+  const general = planned ? volumeGroupOf(planned) : undefined;
+  if (planned && general && general !== baseGroupOf(planned) && primaries.delete(general)) {
+    primaries.add(planned);
+  }
   for (const group of primaries) result.push({ group, weight: 1 });
 
   if (catalogHit) {
     for (const muscle of catalogHit.secondary) {
       const group = CATALOG_MUSCLE_TO_GROUP[muscle];
-      if (group && !primaries.has(group)) {
+      // Comparé au nom général aussi : « ISCHIOS » ne doit pas revenir en synergiste.
+      if (group && !primaries.has(group) && !(planned && group === general && primaries.has(planned))) {
         result.push({ group, weight: SYNERGIST_WEIGHT });
       }
     }
