@@ -105,6 +105,16 @@ const emptySnapshot = (): Record<string, unknown> => {
   return (api.persist.getOptions().partialize?.(initial) ?? initial) as Record<string, unknown>;
 };
 
+/** Changement de compte : un cloud ancien n'a pas tous les champs, et ceux qui
+ *  manquent gardaient les valeurs du compte précédent (notes, pesées…). */
+const otherAccountSnapshot = (remote: Record<string, unknown>): Record<string, unknown> => {
+  const base = { ...emptySnapshot() };
+  // Ceux-là, le `merge` du store les déduit des anciennes données quand ils manquent.
+  for (const key of ['mesocycleId', 'themeMode', 'gyms', 'activeGymId', 'plateHelperEnabled',
+    'totalSessionsCompleted', 'totalCardioSessions', 'bestWeekStreak', 'hasCompletedOnboarding']) delete base[key];
+  return { ...base, ...remote };
+};
+
 export function useCloudSync() {
   const { user } = useAuth();
   // Tout dépend de l'identifiant et pas de l'objet `user` : Supabase en fournit un
@@ -366,7 +376,8 @@ export function useCloudSync() {
       // Les données de cet appareil vont être remplacées : on en garde une copie.
       await saveBackup('safety', remote ? 'Avant remplacement par les données du cloud' : 'Avant de repartir de zéro');
       if (userRef.current !== uid) return false;
-      applyRemoteSnapshot(remote ? remote.data : emptySnapshot());
+      applyRemoteSnapshot(!remote ? emptySnapshot()
+        : otherAccount ? otherAccountSnapshot(remote.data) : remote.data);
     }
     if (otherAccount) forgetCoachData();
     if (remote) writeSeen(uid, { at: remote.updated_at, hash: localHash() });

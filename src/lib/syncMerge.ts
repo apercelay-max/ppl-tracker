@@ -2,6 +2,7 @@ import type { BodyWeightEntry, CardioEntry, HistoryEntry, WorkoutSession } from 
 import type { Program } from '../data/programs';
 import { getBaseWorkout } from '../data/workouts';
 import { HISTORY_LIMIT, longestWeekStreak } from '../store/workoutStore';
+import { isPerformedSet } from '../utils/weight';
 
 // ─── Fusion de deux appareils ───────────────────────────────────────────────
 // Une séance notée hors ligne sur le téléphone et une autre sur l'iPad : choisir
@@ -87,6 +88,62 @@ const unionById = <T extends { id: string }>(...lists: T[][]): T[] => {
   return [...byId.values()];
 };
 
+/** Exercices cités par jour de séance. */
+type Cited = Map<string, Set<string>>;
+
+/** Deux versions d'un même programme : celle d'ici, complétée par les jours et les
+ *  exercices que seule l'autre connaît. Sans ça, des séances perdaient leurs noms.
+ *  Un import ne fait que s'enrichir, on prend tout (comme importHistory). Ailleurs on
+ *  ne reprend que ce qui a servi : le reste a pu être retiré exprès. */
+const mergeProgram = (base: Program, other: Program, cited: Cited): Program => {
+  const imported = base.id.startsWith('import-');
+  const days = new Map(base.workouts.map((w) => [w.id, w]));
+  for (const w of other.workouts) {
+    const used = cited.get(w?.id);
+    if (!Array.isArray(w?.exercises) || (!imported && !used)) continue;
+    const mine = days.get(w.id);
+    if (!mine) { days.set(w.id, w); continue; }
+    const exercises = new Map(mine.exercises.map((e) => [e.id, e]));
+    for (const e of w.exercises) {
+      const known = exercises.get(e.id);
+      if (!known) {
+        if (imported || used?.has(e.id)) exercises.set(e.id, e);
+      } else if (imported && e.sets > known.sets) {
+        exercises.set(e.id, { ...known, sets: e.sets });
+      }
+    }
+    days.set(w.id, { ...mine, exercises: [...exercises.values()] });
+  }
+  return {
+    ...base,
+    workouts: [...days.values()],
+    dayAccents: { ...other.dayAccents, ...base.dayAccents },
+    dayTypeLabels: { ...other.dayTypeLabels, ...base.dayTypeLabels },
+  };
+};
+
+/** Une version par programme, la première liste ayant la priorité. */
+const mergePrograms = (lists: Program[][], cited: Cited): Program[] => {
+  const byId = new Map<string, Program>();
+  for (const p of lists.flat()) {
+    const known = byId.get(p.id);
+    byId.set(p.id, known ? mergeProgram(known, p, cited) : p);
+  }
+  return [...byId.values()];
+};
+
+/** La reprise après une pause décale startTime : la même séance, terminée ailleurs,
+ *  porte alors un autre identifiant. On la reconnaît à ses séries faites, toutes
+ *  présentes dans une séance du même jour datée de son départ ou peu après. */
+const RESUME_WINDOW_MS = 24 * 3_600_000;
+const finishedElsewhere = (s: WorkoutSession, history: HistoryEntry[]): boolean => history.some((h) =>
+  h.dayId === s.dayId && h.date >= s.startTime && h.date - s.startTime <= RESUME_WINDOW_MS
+  && Object.entries(s.exerciseProgress ?? {}).every(([exercise, sets]) => (Array.isArray(sets) ? sets : []).every((set, i) => {
+    if (!set || !isPerformedSet(set)) return true;
+    const saved = h.exerciseProgress?.[exercise]?.[i];
+    return !!saved && isPerformedSet(saved) && saved.weight === set.weight && saved.reps === set.reps;
+  })));
+
 /** Compteur « depuis toujours » : il dépasse la liste quand de vieilles séances en sont sorties.
  *  Pour chaque côté : son total, moins ses séances retirées, plus celles que l'autre apporte. */
 const mergeTotal = (
@@ -127,7 +184,7 @@ export const mergeSnapshots = (local: Snapshot, remote: Snapshot): Snapshot => {
     const s = side.session as WorkoutSession | null | undefined;
     if (!isObject(s) || s.isComplete) return false;
     const id = `${s.dayId}-${s.startTime}`;
-    return !recorded.has(id) && !(deletedIds[id] > 0);
+    return !recorded.has(id) && !(deletedIds[id] > 0) && !finishedElsewhere(s, history);
   });
   // Séance finie, encore affichée sur l'écran de fin de cet appareil : on n'y touche pas.
   const ended = isObject(local.session) && local.session.isComplete ? local.session : null;
@@ -142,19 +199,25 @@ export const mergeSnapshots = (local: Snapshot, remote: Snapshot): Snapshot => {
 
   // Programmes : un programme supprimé mais encore cité par une séance est caché, pas
   // effacé (comme removeCustomProgram), sinon l'historique perdrait ses noms.
-  const allCustom = unionById(listOf(local, 'customPrograms', isProgram), listOf(remote, 'customPrograms', isProgram));
-  const customPrograms = allCustom.filter((p) => !(deletedIds[p.id] > 0));
+  const cited: Cited = new Map();
+  const current = isObject(running.session) ? [running.session as unknown as WorkoutSession] : [];
+  for (const { dayId, exerciseProgress } of [...history, ...current]) {
+    const exercises = cited.get(dayId) ?? new Set<string>();
+    Object.keys(exerciseProgress ?? {}).forEach((id) => exercises.add(id));
+    cited.set(dayId, exercises);
+  }
+  const custom = [listOf(local, 'customPrograms', isProgram), listOf(remote, 'customPrograms', isProgram)];
+  const archived = [listOf(local, 'archivedPrograms', isProgram), listOf(remote, 'archivedPrograms', isProgram)];
+  // Un programme visible d'un côté peut être archivé de l'autre : on réunit les quatre listes.
+  const all = mergePrograms([custom[0], archived[0], custom[1], archived[1]], cited);
+  const allCustomIds = new Set(custom.flat().map((p) => p.id));
+  const customPrograms = all.filter((p) => allCustomIds.has(p.id) && !(deletedIds[p.id] > 0));
   const visible = new Set(customPrograms.map((p) => p.id));
-  const usedDays = new Set(history.map((h) => h.dayId));
-  if (isObject(running.session)) usedDays.add((running.session as unknown as WorkoutSession).dayId);
-  const archivedPrograms = unionById(
-    listOf(local, 'archivedPrograms', isProgram),
-    listOf(remote, 'archivedPrograms', isProgram),
-    allCustom,
-  ).filter((p) => !visible.has(p.id) && (!(deletedIds[p.id] > 0) || p.workouts.some((w) => usedDays.has(w.id))));
+  const archivedPrograms = all.filter((p) =>
+    !visible.has(p.id) && (!(deletedIds[p.id] > 0) || p.workouts.some((w) => cited.has(w.id))));
 
   // Le programme actif a été supprimé sur l'autre appareil : même repli que removeCustomProgram.
-  const activeLost = allCustom.some((p) => p.id === local.activeProgramId && !visible.has(p.id));
+  const activeLost = allCustomIds.has(local.activeProgramId as string) && !visible.has(local.activeProgramId as string);
   const activeProgramId = activeLost ? 'strict-v10' : local.activeProgramId;
 
   // Cycle : les séances cochées des deux côtés, mais seulement celles faites depuis le dernier
