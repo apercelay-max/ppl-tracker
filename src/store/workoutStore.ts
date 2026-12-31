@@ -987,12 +987,14 @@ updated[exerciseId] = [
 { weight: lastEntry?.weight ?? '', reps: '', completed: false },
 ];
 // Séance libre : après la dernière série, rien n'avance tout seul. Sans ça la
-// série ajoutée resterait inactive.
+// série ajoutée resterait inactive — y compris quand on l'ajoute à un exercice
+// déjà fini pendant qu'un AUTRE exercice est en cours (le cas qui compte : on
+// a encore un peu dans le réservoir sur l'exercice précédent).
 const workout = getWorkout(session.dayId);
-const current = workout?.exercises[session.currentExerciseIndex];
 const target = workout?.exercises.findIndex((e) => e.id === exerciseId) ?? -1;
-const reactivate = isFreeWorkoutId(session.dayId) && target >= 0 && !!current
-  && !!updated[current.id]?.[session.currentSetIndex]?.completed;
+const prevEntries = session.exerciseProgress[exerciseId] ?? [];
+const wasAllDone = target >= 0 && prevEntries.length > 0 && prevEntries.every((e) => e.completed);
+const reactivate = isFreeWorkoutId(session.dayId) && wasAllDone;
 set({
 session: {
 ...session,
