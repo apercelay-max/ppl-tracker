@@ -14,6 +14,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-31-coach-gemini-38',
+    title: 'Le coach change de modèle',
+    items: ['Il répond maintenant avec Gemini 3.8 Flash, un modèle plus récent.'],
+  },
+  {
     id: '2026-12-31-coach-vocal-malin',
     title: 'Un coach vocal plus malin',
     items: [
