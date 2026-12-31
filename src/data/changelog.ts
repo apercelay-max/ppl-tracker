@@ -14,6 +14,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-31-coach-deux-onglets',
+    title: 'Le coach fait peau neuve',
+    items: [
+      'Deux onglets : « Bilan » pour l’essentiel, « Discussion » pour lui parler.',
+      'Une nouvelle animation pendant qu’il réfléchit, et un bouton « Arrêter ».',
+      'La clé, les sources et le coach sans réseau sont derrière le bouton des réglages, en haut à droite.',
+    ],
+  },
+  {
     id: '2026-12-30-seance-libre',
     title: 'La séance libre',
     items: [
