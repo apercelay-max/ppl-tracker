@@ -383,6 +383,8 @@ badgesEnabled: boolean;
 // mise à jour est une mauvaise surprise, surtout dans une salle silencieuse.
 voiceCoachEnabled: boolean;
 voiceRate: number;
+voiceNatural: boolean;
+voiceSmart: boolean;
 voiceVerbosity: VoiceVerbosity;
 totalSessionsCompleted: number;
 totalCardioSessions: number;
@@ -529,6 +531,8 @@ startStreakPause: () => void;
 endStreakPause: () => void;
 setVoiceCoachEnabled: (enabled: boolean) => void;
 setVoiceRate: (rate: number) => void;
+setVoiceNatural: (on: boolean) => void;
+setVoiceSmart: (on: boolean) => void;
 setVoiceVerbosity: (v: VoiceVerbosity) => void;
 setHapticsEnabled: (enabled: boolean) => void;
 setUltraAnimationsEnabled: (enabled: boolean) => void;
@@ -662,6 +666,8 @@ customPrograms: [],
 badgesEnabled: true,
 voiceCoachEnabled: false,
 voiceRate: 1.05,
+voiceNatural: false,
+voiceSmart: true,
 voiceVerbosity: 'court',
 totalSessionsCompleted: 0,
 totalCardioSessions: 0,
@@ -1524,6 +1530,8 @@ streakPauses: closeEndedPauses(state.streakPauses, state.history).map((p) => (p.
 })),
 setVoiceCoachEnabled: (enabled) => set({ voiceCoachEnabled: enabled }),
 setVoiceRate: (rate) => set({ voiceRate: rate }),
+setVoiceNatural: (on) => set({ voiceNatural: on }),
+setVoiceSmart: (on) => set({ voiceSmart: on }),
 setVoiceVerbosity: (v) => set({ voiceVerbosity: v }),
 setHapticsEnabled: (enabled) => set({ hapticsEnabled: enabled }),
 setUltraAnimationsEnabled: (enabled) => set({ ultraAnimationsEnabled: enabled }),
@@ -1614,6 +1622,8 @@ freeWorkouts: state.freeWorkouts,
 badgesEnabled: state.badgesEnabled,
 voiceCoachEnabled: state.voiceCoachEnabled,
 voiceRate: state.voiceRate,
+voiceNatural: state.voiceNatural,
+voiceSmart: state.voiceSmart,
 voiceVerbosity: state.voiceVerbosity,
 totalSessionsCompleted: state.totalSessionsCompleted,
 totalCardioSessions: state.totalCardioSessions,
@@ -1740,6 +1750,8 @@ setSessionWorkoutOverride(null);
 merged.badgesEnabled = p.badgesEnabled ?? true;
 merged.voiceCoachEnabled = p.voiceCoachEnabled ?? false;
 merged.voiceRate = p.voiceRate ?? 1.05;
+merged.voiceNatural = p.voiceNatural ?? false;
+merged.voiceSmart = p.voiceSmart ?? true;
 merged.voiceVerbosity = p.voiceVerbosity ?? 'court';
 const baseHistory = p.history ?? current.history;
 const baseCardio = p.cardioHistory ?? current.cardioHistory;

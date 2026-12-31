@@ -52,6 +52,7 @@ const [previewIndex, setPreviewIndex] = useState(0);
 const [sheetVisible, setSheetVisible] = useState(false);
 const [adaptOpen, setAdaptOpen] = useState(false);
 const voiceCoachEnabled = useWorkoutStore((s) => s.voiceCoachEnabled);
+  const voiceNatural = useWorkoutStore((s) => s.voiceNatural);
 const setVoiceCoachEnabled = useWorkoutStore((s) => s.setVoiceCoachEnabled);
 const voiceRate = useWorkoutStore((s) => s.voiceRate);
 const [gymPickerOpen, setGymPickerOpen] = useState(false);
@@ -324,7 +325,7 @@ onAddSet={handleAddSet}
 onClick={() => {
 const next = !voiceCoachEnabled;
 setVoiceCoachEnabled(next);
-if (next) { primeVoice(); speak('Coach vocal activé.', { rate: voiceRate }); }
+if (next) { primeVoice(); speak('Coach vocal activé.', { rate: voiceRate, natural: voiceNatural }); }
 else stopVoice();
 }}
 style={{

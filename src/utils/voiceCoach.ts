@@ -12,8 +12,10 @@
 // fichier (section « Phrases »). Cette séparation existe pour qu'on puisse
 // relire les tournures sans toucher au moteur.
 //
-// AUCUN COÛT, AUCUN RÉSEAU : `speechSynthesis` est dans le navigateur. Pas de
-// clé d'API, pas d'appel serveur, et ça marche dans une salle en sous-sol.
+// Par défaut : `speechSynthesis`, dans le navigateur, gratuit et hors ligne.
+// En option, la « voix naturelle » passe par /api/voice (ElevenLabs) ; au
+// moindre souci (pas de réseau, pas de clé, quota vide) on revient à la voix du
+// téléphone, pour ne jamais perdre une annonce en salle.
 //
 // Documentation de référence :
 //  - https://developer.mozilla.org/docs/Web/API/SpeechSynthesis
@@ -36,6 +38,7 @@ export const isVoiceSupported = (): boolean => synth() !== null;
 let primed = false;
 
 export const primeVoice = (): void => {
+  primeAudio();
   const s = synth();
   if (!s || primed) return;
   try {
@@ -108,18 +111,17 @@ export interface SpeakOptions {
   urgent?: boolean;
   /** Vitesse de parole. 1 = normal. À la salle, 1,05-1,15 passe mieux. */
   rate?: number;
+  /** Voix ElevenLabs, avec repli sur la voix du téléphone. */
+  natural?: boolean;
 }
 
-export const speak = (text: string, opts: SpeakOptions = {}): void => {
+const speakDevice = (text: string, rate: number): void => {
   const s = synth();
-  if (!s || !text) return;
-
+  if (!s) return;
   try {
-    if (opts.urgent) s.cancel();
-
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'fr-FR';
-    u.rate = Math.min(2, Math.max(0.5, opts.rate ?? 1.05));
+    u.rate = rate;
     u.pitch = 1;
     const v = pickVoice();
     if (v) u.voice = v;
@@ -129,12 +131,103 @@ export const speak = (text: string, opts: SpeakOptions = {}): void => {
   }
 };
 
-/** Coupe tout. Appelé quand on quitte la séance ou qu'on éteint le coach. */
-export const stopVoice = (): void => {
-  const s = synth();
-  if (!s) return;
-  try { s.cancel(); } catch { /* rien à faire */ }
+// ─── Voix naturelle (ElevenLabs) ───────────────────────────────────────────
+
+const AUDIO_CACHE = 'ppl-voix';
+/** Au-delà, l'annonce arriverait trop tard : la voix du téléphone prend le relais. */
+const CLOUD_TIMEOUT_MS = 2500;
+/** 44 octets d'en-tête WAV sans aucun son : sert à débloquer l'audio sur iPhone. */
+const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+
+let player: HTMLAudioElement | null = null;
+let unlocked = false;
+/** Mis à vrai si le serveur n'a pas de clé : inutile de redemander à chaque phrase. */
+let cloudOff = false;
+/** File d'attente : une phrase non urgente attend la fin de la précédente. */
+let queue: Promise<void> = Promise.resolve();
+/** Change à chaque coupure : les phrases mises en file avant sont abandonnées. */
+let generation = 0;
+let release: (() => void) | null = null;
+
+// Un seul lecteur réutilisé : iOS n'autorise que l'élément débloqué par un geste.
+const getPlayer = (): HTMLAudioElement => (player ??= new Audio());
+
+function primeAudio(): void {
+  if (unlocked || typeof Audio === 'undefined') return;
+  const p = getPlayer();
+  p.src = SILENCE;
+  p.play().then(() => { unlocked = true; }).catch(() => { /* on retentera au prochain geste */ });
+}
+
+/** Les annonces se répètent d'une séance à l'autre : on les garde pour
+ *  économiser le quota et les rejouer sans réseau. */
+const fetchAudio = async (text: string): Promise<Blob | null> => {
+  const key = `/voix/${encodeURIComponent(text)}`;
+  const cache = typeof caches === 'undefined' ? null : await caches.open(AUDIO_CACHE).catch(() => null);
+  const hit = await cache?.match(key);
+  if (hit) return hit.blob();
+  if (cloudOff || navigator.onLine === false) return null;
+
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), CLOUD_TIMEOUT_MS);
+  try {
+    const res = await fetch('/api/voice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal: abort.signal,
+    });
+    if (res.status === 503 || res.status === 404) cloudOff = true;
+    if (!res.ok || !res.headers.get('Content-Type')?.startsWith('audio/')) return null;
+    const blob = await res.blob();
+    await cache?.put(key, new Response(blob)).catch(() => {});
+    return blob;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 };
+
+const playBlob = (blob: Blob, rate: number): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const p = getPlayer();
+    const url = URL.createObjectURL(blob);
+    const done = () => { release = null; URL.revokeObjectURL(url); resolve(); };
+    release = done;
+    p.src = url;
+    p.onended = done;
+    p.onerror = done;
+    p.playbackRate = rate;
+    p.play().catch((e) => { release = null; URL.revokeObjectURL(url); reject(e); });
+  });
+
+const cancelAll = (): void => {
+  generation++;
+  queue = Promise.resolve();
+  player?.pause();
+  release?.();
+  try { synth()?.cancel(); } catch { /* rien à faire */ }
+};
+
+export const speak = (text: string, opts: SpeakOptions = {}): void => {
+  if (!text) return;
+  if (opts.urgent) cancelAll();
+  const rate = Math.min(2, Math.max(0.5, opts.rate ?? 1.05));
+  if (!opts.natural) { speakDevice(text, rate); return; }
+
+  const mine = generation;
+  queue = queue.then(async () => {
+    if (mine !== generation) return;
+    const blob = await fetchAudio(text);
+    if (mine !== generation) return;
+    if (!blob) { speakDevice(text, rate); return; }
+    await playBlob(blob, rate);
+  }).catch(() => { if (mine === generation) speakDevice(text, rate); });
+};
+
+/** Coupe tout. Appelé quand on quitte la séance ou qu'on éteint le coach. */
+export const stopVoice = (): void => cancelAll();
 
 // ─── Phrases ───────────────────────────────────────────────────────────────
 //

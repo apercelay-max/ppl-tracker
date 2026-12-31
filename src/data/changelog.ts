@@ -14,6 +14,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-31-coach-vocal-malin',
+    title: 'Un coach vocal plus malin',
+    items: [
+      'Il signale tes records et tes progrès par rapport à la dernière fois.',
+      'Deux façons de parler : « Normal » ou « Moins bavard » (seulement le nécessaire).',
+      'Nouvelle option « Voix naturelle » dans Réglages → Coach vocal.',
+    ],
+  },
+  {
     id: '2026-12-30-seance-libre',
     title: 'La séance libre',
     items: [

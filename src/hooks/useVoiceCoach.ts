@@ -26,6 +26,7 @@ import {
   installVoicePrimer, isVoiceSupported, sayDuration, sayExerciseName,
   sayReps, sayWeight, speak, stopVoice,
 } from '../utils/voiceCoach';
+import { remarkOnSet } from '../utils/voiceRemarks';
 
 /** Jalons du repos, en secondes restantes. Au-delà de 45 s de repos seulement :
  *  sur un repos court, annoncer « 30 secondes » juste après « repos 40
@@ -41,8 +42,11 @@ export const useVoiceCoach = (): void => {
   const unit = useWorkoutStore((s) => s.weightUnit);
   const history = useWorkoutStore((s) => s.history);
 
+  const natural = useWorkoutStore((s) => s.voiceNatural);
+  const smart = useWorkoutStore((s) => s.voiceSmart);
+
   const full = verbosity === 'complet';
-  const say = (text: string, urgent = false) => speak(text, { rate, urgent });
+  const say = (text: string, urgent = false) => speak(text, { rate, urgent, natural });
 
   // Ce qu'on a déjà annoncé, pour ne pas répéter à chaque re-render. React
   // re-rend pour des tas de raisons (un champ de saisie, une bascule d'accent) ;
@@ -93,10 +97,10 @@ export const useVoiceCoach = (): void => {
       lastDayId.current = session.dayId;
       lastExIdx.current = null;
       lastSetIdx.current = null;
-      if (full && exercises.length > 0) {
-        say(`${sayExerciseName(workout.name)}. ${exercises.length} exercices. C'est parti.`, true);
-      } else {
-        say(`${sayExerciseName(workout.name)}. C'est parti.`, true);
+      // En « moins bavard », rien ici : l'annonce du premier exercice suffit.
+      if (full) {
+        const count = exercises.length > 0 ? ` ${exercises.length} exercices.` : '';
+        say(`${sayExerciseName(workout.name)}.${count} C'est parti.`, true);
       }
     }
 
@@ -109,10 +113,22 @@ export const useVoiceCoach = (): void => {
     const setChanged = lastSetIdx.current !== setIdx;
     if (!exChanged && !setChanged) return;
 
+    const prevExIdx = lastExIdx.current;
+    const prevSetIdx = lastSetIdx.current;
     lastExIdx.current = exIdx;
     lastSetIdx.current = setIdx;
 
     const parts: string[] = [];
+
+    // La série qu'on vient de quitter : commentée seulement si elle a été faite.
+    if (smart && full && prevExIdx !== null && prevSetIdx !== null) {
+      const prev = exercises[prevExIdx];
+      const prevSets = prev ? session.exerciseProgress[prev.id] : undefined;
+      if (prev && prevSets && !session.exerciseNameOverrides?.[prev.id]) {
+        const remark = remarkOnSet(history, prev.id, prevSets, prevSetIdx, unit);
+        if (remark) parts.push(remark);
+      }
+    }
     const done = session.exerciseProgress[ex.id] ?? [];
     const total = done.length || ex.sets;
 
@@ -124,13 +140,17 @@ export const useVoiceCoach = (): void => {
     if (exChanged) {
       parts.push(sayExerciseName(ex.name));
       const reps = sayReps(ex.targetReps);
-      parts.push(reps ? `${total} séries de ${reps}` : `${total} séries`);
+      parts.push(full && reps ? `${total} séries de ${reps}` : `${total} séries`);
     }
 
     // ── Série à venir ──
-    parts.push(
-      exChanged && setIdx === 0 ? 'Première série' : `Série ${setIdx + 1} sur ${total}`,
-    );
+    if (smart && full && total > 1 && setIdx === total - 1) {
+      parts.push('Dernière série');
+    } else {
+      parts.push(
+        exChanged && setIdx === 0 ? 'Première série' : `Série ${setIdx + 1} sur ${total}`,
+      );
+    }
 
     // ── Charge ──
     // Par ordre de fiabilité décroissante. La série 1 est le cas qui compte :
@@ -164,7 +184,7 @@ export const useVoiceCoach = (): void => {
     if (weight) parts.push(full && source ? `${weight}, ${source}` : weight);
 
     say(`${parts.join('. ')}.`, exChanged);
-  }, [enabled, full, rate, unit, history, session]);
+  }, [enabled, full, rate, natural, smart, unit, history, session]);
 
   // ── Repos : annonce, jalons, reprise ────────────────────────────────────
   useEffect(() => {
@@ -193,7 +213,7 @@ export const useVoiceCoach = (): void => {
       lastRestEnd.current = end;
       marksSaid.current.clear();
       const left = Math.round((end - Date.now()) / 1000);
-      if (left > 0) say(`Repos. ${sayDuration(left)}.`);
+      if (left > 0 && full) say(`Repos. ${sayDuration(left)}.`);
     }
 
     if (timer.isPaused) return;
@@ -207,6 +227,8 @@ export const useVoiceCoach = (): void => {
       const total = timer.totalSeconds;
 
       for (const mark of REST_MARKS) {
+        // « Moins bavard » : seul le signal des 10 secondes reste.
+        if (!full && mark !== 10) continue;
         if (total > 45 && left === mark && !marksSaid.current.has(mark)) {
           marksSaid.current.add(mark);
           say(`${mark} secondes.`, true);
@@ -215,5 +237,5 @@ export const useVoiceCoach = (): void => {
     }, 500);
 
     return () => clearInterval(id);
-  }, [enabled, full, rate, timer.isRunning, timer.endTimestamp, timer.isPaused, timer.totalSeconds]);
+  }, [enabled, full, rate, natural, timer.isRunning, timer.endTimestamp, timer.isPaused, timer.totalSeconds]);
 };
