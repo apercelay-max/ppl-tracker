@@ -1,6 +1,6 @@
 import React from 'react';
 import { useWorkoutStore } from '../store/workoutStore';
-import { WORKOUTS, EXTRA_BUILT_IN_WORKOUTS, CUSTOM_WORKOUTS, getSessionWorkoutOverride } from '../data/workouts';
+import { WORKOUTS, EXTRA_BUILT_IN_WORKOUTS, CUSTOM_WORKOUTS, FREE_WORKOUTS, getSessionWorkoutOverride } from '../data/workouts';
 import { normalize } from '../utils/catalogMatch';
 
 // L'animation se déduit du NOM affiché, jamais de l'identifiant : les identifiants
@@ -37,7 +37,7 @@ export const animationForName = (name: string): string | null => {
 
 /** Nom actuellement affiché pour cet identifiant : remplacement en séance d'abord. */
 const findName = (id: string): string =>
-  [getSessionWorkoutOverride(), ...WORKOUTS, ...EXTRA_BUILT_IN_WORKOUTS, ...CUSTOM_WORKOUTS]
+  [getSessionWorkoutOverride(), ...WORKOUTS, ...EXTRA_BUILT_IN_WORKOUTS, ...CUSTOM_WORKOUTS, ...FREE_WORKOUTS]
     .flatMap((w) => w?.exercises ?? [])
     .find((ex) => ex.id === id)?.name ?? '';
 

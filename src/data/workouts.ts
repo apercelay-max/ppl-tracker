@@ -725,6 +725,15 @@ export const setCustomWorkouts = (days: WorkoutDay[]) => {
   CUSTOM_WORKOUTS.push(...days);
 };
 
+// Séances libres composées par l'utilisateur (voir utils/freeSession.ts),
+// remplies par le store, comme les séances importées.
+export const FREE_WORKOUTS: WorkoutDay[] = [];
+export const setFreeWorkouts = (days: WorkoutDay[]) => {
+  customWorkoutsVersion++;
+  FREE_WORKOUTS.length = 0;
+  FREE_WORKOUTS.push(...days);
+};
+
 // Helper : récupère une séance par son ID, dans n'importe quel programme
 // intégré ou importé (pas seulement Strict V11) — utilisé partout dans
 // l'appli (session, historique, dashboard...) donc reste valable même
@@ -746,7 +755,8 @@ export const getSessionWorkoutOverride = (): WorkoutDay | null => SESSION_WORKOU
 export const getBaseWorkout = (id: string): WorkoutDay | undefined =>
   ALL_KNOWN_WORKOUTS.find((w) => w.id === id)
   ?? EXTRA_BUILT_IN_WORKOUTS.find((w) => w.id === id)
-  ?? CUSTOM_WORKOUTS.find((w) => w.id === id);
+  ?? CUSTOM_WORKOUTS.find((w) => w.id === id)
+  ?? FREE_WORKOUTS.find((w) => w.id === id);
 
 export const getWorkout = (id: string): WorkoutDay | undefined =>
   (SESSION_WORKOUT_OVERRIDE && SESSION_WORKOUT_OVERRIDE.id === id ? SESSION_WORKOUT_OVERRIDE : undefined)

@@ -64,6 +64,7 @@ useWorkoutStore.subscribe((state, prev) => {
 
 /** « 8-12 reps », « 10 reps/jambe » ; une durée ou « AMRAP » restent tels quels. */
 export const targetLabel = (target: string): string => {
+  if (target === 'libre') return 'reps libres';
   const m = target.match(/^(\d+(?:-\d+)?\+?)(\s*(?:\/\s*(?:jambe|bras|côté)|par bras))?$/i);
   return m ? `${m[1]} reps${m[2] ?? ''}` : target;
 };

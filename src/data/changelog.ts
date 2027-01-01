@@ -49,6 +49,37 @@ export const CHANGELOG: ChangelogEntry[] = [
     ],
   },
   {
+    id: '2026-12-31-coach-gemini-38',
+    title: 'Le coach change de modèle',
+    items: ['Il répond maintenant avec Gemini 3.8 Flash, un modèle plus récent.'],
+  },
+  {
+    id: '2026-12-31-coach-vocal-malin',
+    title: 'Un coach vocal plus malin',
+    items: [
+      'Il signale tes records et tes progrès par rapport à la dernière fois.',
+      'Deux façons de parler : « Normal » ou « Moins bavard » (seulement le nécessaire).',
+      'Nouvelle option « Voix naturelle » dans Réglages → Coach vocal.',
+    ],
+  },
+  {
+    id: '2026-12-31-coach-deux-onglets',
+    title: 'Le coach fait peau neuve',
+    items: [
+      'Deux onglets : « Bilan » pour l’essentiel, « Discussion » pour lui parler.',
+      'Une nouvelle animation pendant qu’il réfléchit, et un bouton « Arrêter ».',
+      'La clé, les sources et le coach sans réseau sont derrière le bouton des réglages, en haut à droite.',
+    ],
+  },
+  {
+    id: '2026-12-30-seance-libre',
+    title: 'La séance libre',
+    items: [
+      'Sur l’accueil, touche « Séance libre » : choisis ton temps de repos, puis ajoute tes exercices au fur et à mesure.',
+      'Cherche dans le catalogue ou tape le nom de ton exercice. La séance se termine quand tu le décides.',
+    ],
+  },
+  {
     id: '2026-12-23-barre-balayage',
     title: 'La barre de séance se range d’un geste',
     items: [

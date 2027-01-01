@@ -116,14 +116,14 @@ const WIDGET_PICKER_ICONS: Record<HomeSectionKey, React.ReactNode> = {
 };
 
 interface HomeScreenProps {
-  onOpenSummary?: () => void; onSelectDay: (dayId: string) => void; onOpenDashboard: () => void; onOpenSettings: () => void;
+  onOpenSummary?: () => void; onSelectDay: (dayId: string) => void; onStartFree: () => void; onOpenDashboard: () => void; onOpenSettings: () => void;
   /** Résumé du jour préparé par l'IA (voir hooks/useDailyBrief.ts) : alimente la carte « Coach IA » et les charges du jour. */
   dailyBrief?: DailyBriefState;
   /** Ouvre l'écran Coach (là où l'on branche une clé d'IA). */
   onOpenCoach?: () => void;
 }
 
-export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectDay, onOpenDashboard, onOpenSettings, dailyBrief, onOpenCoach }) => {
+export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectDay, onStartFree, onOpenDashboard, onOpenSettings, dailyBrief, onOpenCoach }) => {
   const firstName = useWorkoutStore((s) => s.trainingProfile?.firstName?.trim());
   const currentWeek = useWorkoutStore((s) => s.currentWeek);
   const setCurrentWeek = useWorkoutStore((s) => s.setCurrentWeek);
@@ -377,6 +377,7 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
             </button>
           );
         })}
+        <button className="home-free" onClick={onStartFree}>Séance libre</button>
       </div>
     </div>
   );
@@ -666,7 +667,8 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
 
   const nextColor = blockColor('nextSession', activeProgram.dayAccents[nextWorkout?.id ?? ''] ?? FALLBACK_ACCENT);
   const nextSessionSection = homeSections.nextSession && !resumeWorkout && nextWorkout && (
-    <button key="nextSession" className="workout-card glass-card" style={{ ...nextSessionBanner, ...(homeSectionColors.nextSession ? { borderLeft: `3px solid ${nextColor}` } : {}) }} onClick={() => onSelectDay(nextWorkout.id)}>
+    <div key="nextSession">
+    <button className="workout-card glass-card" style={{ ...nextSessionBanner, ...(homeSectionColors.nextSession ? { borderLeft: `3px solid ${nextColor}` } : {}) }} onClick={() => onSelectDay(nextWorkout.id)}>
       <div style={{ ...nextSessionIcon, background: `${nextColor}20` }}>
         <span style={{ display: 'inline-flex' }}><IconTarget size={20} color={nextColor} /></span>
       </div>
@@ -690,6 +692,8 @@ export const HomeScreenClassic: React.FC<HomeScreenProps> = ({ onOpenSummary, on
         </div>
       )}
     </button>
+    <button className="home-free" onClick={onStartFree}>Séance libre</button>
+    </div>
   );
 
   // ── Séance précédente ─────────────────────────────────────────────────

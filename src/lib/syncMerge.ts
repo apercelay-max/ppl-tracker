@@ -1,4 +1,4 @@
-import type { BodyWeightEntry, CardioEntry, HistoryEntry, WorkoutSession } from '../data/types';
+import type { BodyWeightEntry, CardioEntry, HistoryEntry, WorkoutDay, WorkoutSession } from '../data/types';
 import type { Program } from '../data/programs';
 import { getBaseWorkout } from '../data/workouts';
 import { HISTORY_LIMIT, longestWeekStreak } from '../store/workoutStore';
@@ -17,6 +17,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 const isDated = (v: unknown): v is Dated => isObject(v) && Number.isFinite(v.date);
 const hasId = (v: unknown): v is { id: string } => isObject(v) && typeof v.id === 'string';
 const isProgram = (v: unknown): v is Program => hasId(v) && Array.isArray((v as unknown as Program).workouts);
+const isDay = (v: unknown): v is WorkoutDay => hasId(v) && Array.isArray((v as unknown as WorkoutDay).exercises);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** Une liste absente est vide (vieille sauvegarde). Une liste devenue autre chose lève :
@@ -216,6 +217,11 @@ export const mergeSnapshots = (local: Snapshot, remote: Snapshot): Snapshot => {
   const archivedPrograms = all.filter((p) =>
     !visible.has(p.id) && (!(deletedIds[p.id] > 0) || p.workouts.some((w) => cited.has(w.id))));
 
+  // Séances libres : chacune ne sert qu'à sa propre séance. Sans celles de l'autre appareil,
+  // l'historique réuni perdrait le nom de leurs exercices. Celle en cours suit son appareil.
+  const freeSides = owner === remote ? [remote, local] : [local, remote];
+  const freeWorkouts = unionById(...freeSides.map((side) => listOf(side, 'freeWorkouts', isDay))).filter((w) => cited.has(w.id));
+
   // Le programme actif a été supprimé sur l'autre appareil : même repli que removeCustomProgram.
   const activeLost = allCustomIds.has(local.activeProgramId as string) && !visible.has(local.activeProgramId as string);
   const activeProgramId = activeLost ? 'strict-v10' : local.activeProgramId;
@@ -244,6 +250,7 @@ export const mergeSnapshots = (local: Snapshot, remote: Snapshot): Snapshot => {
     bodyWeightHistory,
     customPrograms,
     archivedPrograms,
+    freeWorkouts,
     gyms: unionById(listOf(local, 'gyms', hasId), listOf(remote, 'gyms', hasId)),
     customRestSeconds: { ...recordOf(remote, 'customRestSeconds'), ...recordOf(local, 'customRestSeconds') },
     exerciseNotes: { ...recordOf(remote, 'exerciseNotes'), ...recordOf(local, 'exerciseNotes') },

@@ -132,7 +132,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
   const weekData = getProgressionWeek(currentWeek);
   const rir = rirForExercise(weekData.rir, exercise);
   // La consigne d'effort par semaine n'existe que dans le programme Strict.
-  const showRir = useWorkoutStore((s) => s.activeProgramId === 'strict-v10') && exercise.muscleGroup !== 'CARDIO';
+  const showRir = useWorkoutStore((s) => s.activeProgramId === 'strict-v10') && exercise.muscleGroup !== 'CARDIO' && exercise.targetReps !== 'libre';
   const load = loadKind(exercise);
   const completedCount = setEntries.filter((s) => s.completed).length;
   const totalSets = setEntries.length;
@@ -226,7 +226,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
           <div style={{ flex: 1, minWidth: 0 }}>
             <ExerciseNameButton exercise={exercise}><span className="sv2-card-name">{exercise.name}</span></ExerciseNameButton>
             <p style={{ fontSize: 12, color: 'var(--h-muted)', marginTop: 2 }}>
-              {exercise.muscleGroup.toLowerCase()} · {workSets.length || totalSets} × {exercise.targetReps}
+              {exercise.muscleGroup.toLowerCase()} · {workSets.length || totalSets} × {targetLabel(exercise.targetReps)}
               {workDone > 0 ? ` · ${workDone}/${workSets.length} faites` : ''}
             </p>
           </div>
@@ -342,10 +342,10 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = ({
       )}
 
       {/* Exercice déjà fini rouvert depuis le Programme : sinon plus rien à toucher */}
-      {isActive && allDone && (
+      {(isActive || exercise.targetReps === 'libre') && allDone && (onAddSet || (onSwitchTo && nextOpenId)) && (
         <div className="sv2-secondary four">
           {onAddSet && <button onClick={addSetAndFocus} className="plus" aria-label="Ajouter une série">+ Série</button>}
-          {onSwitchTo && nextOpenId && (
+          {isActive && onSwitchTo && nextOpenId && (
             <button onClick={() => useWorkoutStore.getState().switchToExercise(nextOpenId)}>Exercice suivant à faire</button>
           )}
         </div>

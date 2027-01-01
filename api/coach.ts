@@ -83,7 +83,7 @@ const API_REVISION = '2026-05-20';
  * gratuite). Surchargeable par la variable d'environnement `GEMINI_MODEL`
  * pour pouvoir changer de version sans redéployer du code.
  */
-const DEFAULT_MODEL = 'gemini-3.5-flash';
+const DEFAULT_MODEL = 'gemini-3.8-flash';
 
 /**
  * Modèles de secours, essayés dans l'ordre quand le modèle principal répond
@@ -91,7 +91,7 @@ const DEFAULT_MODEL = 'gemini-3.5-flash';
  * ne répond pas à temps. Surchargeable par `GEMINI_FALLBACK_MODELS` (noms
  * séparés par des virgules).
  */
-const DEFAULT_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const DEFAULT_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 
 /** Statuts pour lesquels changer de modèle a une chance de régler le problème. */
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504, 529]);
@@ -741,8 +741,9 @@ const orderProviders = (o: { continuing: boolean; heavy: boolean; preferred?: st
   if (o.continuing) return ['gemini', 'groq'];
   // Programme + catalogue joints : trop gros pour Groq gratuit, Google d'abord.
   if (o.heavy) return ['gemini', 'groq'];
-  // Tout le reste : la vitesse de Groq, avec Google en secours. `COACH_PROVIDER=gemini` inverse l'ordre.
-  return o.preferred === 'gemini' ? ['gemini', 'groq'] : ['groq', 'gemini'];
+  // Tout le reste : Gemini d'abord (choisi pour la qualité des réponses), Groq en secours.
+  // `COACH_PROVIDER=groq` redonne la priorité à la vitesse sans toucher au code.
+  return o.preferred === 'groq' ? ['groq', 'gemini'] : ['gemini', 'groq'];
 };
 
 /** La liste des clés à essayer, dans l'ordre. */
@@ -928,9 +929,7 @@ const callGemini = async (apiKey: string, ctx: CallContext): Promise<CallOutcome
     model: primaryModel,
     input: ctx.input,
     generation_config: {
-      // Bas mais pas nul : on veut des formulations naturelles, pas de la
-      // créativité sur des chiffres.
-      temperature: 0.4,
+      // Pas de `temperature` : Google la déclare abandonnée à partir de Gemini 3.8.
       // Large, et ce n'est pas du gaspillage : les jetons de RÉFLEXION du
       // modèle se déduisent de ce budget avant qu'il écrive quoi que ce soit.
       // Mesuré sur un vrai digest : 1 460 jetons de réflexion pour 469 de

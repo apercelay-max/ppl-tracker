@@ -334,6 +334,10 @@ const setWakeLockEnabled = useWorkoutStore((s) => s.setWakeLockEnabled);
 const badgesEnabled = useWorkoutStore((s) => s.badgesEnabled);
 const setBadgesEnabled = useWorkoutStore((s) => s.setBadgesEnabled);
 const voiceCoachEnabled = useWorkoutStore((s) => s.voiceCoachEnabled);
+const voiceNatural = useWorkoutStore((s) => s.voiceNatural);
+const setVoiceNatural = useWorkoutStore((s) => s.setVoiceNatural);
+const voiceSmart = useWorkoutStore((s) => s.voiceSmart);
+const setVoiceSmart = useWorkoutStore((s) => s.setVoiceSmart);
 const setVoiceCoachEnabled = useWorkoutStore((s) => s.setVoiceCoachEnabled);
 const voiceRate = useWorkoutStore((s) => s.voiceRate);
 const setVoiceRate = useWorkoutStore((s) => s.setVoiceRate);
@@ -1166,7 +1170,7 @@ setVoiceCoachEnabled(next);
 // Le déverrouillage DOIT partir d'un geste de l'utilisateur : sur
 // iPhone, une première phrase déclenchée par du code est ignorée,
 // et la file reste muette pour toute la session.
-if (next) { primeVoice(); speak('Coach vocal activé.', { rate: voiceRate }); }
+if (next) { primeVoice(); speak('Coach vocal activé.', { rate: voiceRate, natural: voiceNatural }); }
 else stopVoice();
 }}
 />
@@ -1178,7 +1182,7 @@ else stopVoice();
 CE QU'IL DIT
 </p>
 <div style={{ ...segmentRow, marginBottom: 14 }}>
-{(['court', 'complet'] as VoiceVerbosity[]).map((v) => (
+{(['complet', 'court'] as VoiceVerbosity[]).map((v) => (
 <button
 key={v}
 onClick={() => setVoiceVerbosity(v)}
@@ -1189,12 +1193,54 @@ background: voiceVerbosity === v ? 'var(--brand-1)' : 'var(--bg-elevated)',
 color: voiceVerbosity === v ? '#fff' : 'var(--text-muted)',
 }}
 >
-<span style={{ fontSize: 13, fontWeight: 800 }}>{v === 'court' ? 'Court' : 'Complet'}</span>
+<span style={{ fontSize: 13, fontWeight: 800 }}>{v === 'court' ? 'Moins bavard' : 'Normal'}</span>
 <span style={{ fontSize: 10, opacity: 0.8 }}>
-{v === 'court' ? "L'essentiel" : '+ contexte'}
+{v === 'court' ? "Le nécessaire" : 'Tout le détail'}
 </span>
 </button>
 ))}
+</div>
+
+<div style={{ ...toggleRow, marginBottom: 8 }}>
+<div style={{ flex: 1 }}>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Coach malin</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
+En mode Normal : signale tes records, tes progrès et la dernière série.
+</p>
+</div>
+<button
+onClick={() => setVoiceSmart(!voiceSmart)}
+aria-pressed={voiceSmart}
+data-switch data-on={String(voiceSmart)}
+style={{
+...switchTrack,
+background: voiceSmart ? 'var(--brand-1)' : 'var(--bg-elevated)',
+justifyContent: voiceSmart ? 'flex-end' : 'flex-start',
+}}
+>
+<span style={switchThumb} />
+</button>
+</div>
+
+<div style={{ ...toggleRow, marginBottom: 8 }}>
+<div style={{ flex: 1 }}>
+<p style={{ color: 'var(--text-secondary)', fontSize: 14, fontWeight: 700 }}>Voix naturelle</p>
+<p style={{ color: 'var(--text-dim)', fontSize: 11, marginTop: 2, lineHeight: '15px' }}>
+Voix ElevenLabs. Le texte des annonces (exercices, charges) est envoyé à ce service. Sans réseau, la voix du téléphone prend le relais.
+</p>
+</div>
+<button
+onClick={() => { primeVoice(); setVoiceNatural(!voiceNatural); }}
+aria-pressed={voiceNatural}
+data-switch data-on={String(voiceNatural)}
+style={{
+...switchTrack,
+background: voiceNatural ? 'var(--brand-1)' : 'var(--bg-elevated)',
+justifyContent: voiceNatural ? 'flex-end' : 'flex-start',
+}}
+>
+<span style={switchThumb} />
+</button>
 </div>
 
 <p style={{ color: 'var(--text-dim)', fontSize: 10, fontWeight: 700, letterSpacing: 1.2, margin: '0 0 8px' }}>
@@ -1218,14 +1264,14 @@ style={{ flex: 1, accentColor: 'var(--brand-1)' }}
 <button
 onClick={() => {
 primeVoice();
-speak('Développé couché. Série 2 sur 4. 80 kilos.', { rate: voiceRate, urgent: true });
+speak('Développé couché. Série 2 sur 4. 80 kilos.', { rate: voiceRate, urgent: true, natural: voiceNatural });
 }}
 style={{ ...restBtn, padding: '12px 8px', marginBottom: 10 }}
 >
 Écouter un exemple
 </button>
 <p style={{ color: 'var(--text-dim)', fontSize: 11, marginBottom: 20, lineHeight: '15px' }}>
-La voix est celle de ton appareil : elle ne consomme aucune donnée et fonctionne hors ligne. Sur iPhone, laisse « Garder l'écran allumé » activé (plus haut dans cette page) — Safari coupe la voix quand le téléphone est verrouillé.
+Sans « Voix naturelle », la voix est celle de ton appareil : aucune donnée consommée, et elle fonctionne hors ligne. Sur iPhone, laisse « Garder l'écran allumé » activé (plus haut dans cette page) — Safari coupe la voix quand le téléphone est verrouillé.
 </p>
 </>
 )}

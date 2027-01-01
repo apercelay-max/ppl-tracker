@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { IconArrowLeft, IconCheck, IconSparkles } from '../components/Icons';
-import { GlassIcon } from '../components/GlassIcon';
+import { IconArrowLeft, IconCheck, IconSettings } from '../components/Icons';
+import { CoachThinking } from '../components/CoachThinking';
 import { useWorkoutStore } from '../store/workoutStore';
 import { getWorkout } from '../data/workouts';
 import { getProgram } from '../data/programs';
@@ -21,6 +21,10 @@ import {
 import type { CachedBrief, ChatNewProgram, ChatProposal } from '../utils/coachAi';
 import { useScreenClass } from '../hooks/useScreenClass';
 import { WordReveal } from '../components/WordReveal';
+import { useSheetBack } from '../components/ExerciseInfoSheet';
+
+/** Le « retour » du téléphone ferme les réglages du coach au lieu de quitter l'écran. */
+const SheetBack: React.FC<{ onBack: () => void }> = ({ onBack }) => { useSheetBack(onBack); return null; };
 
 interface CoachScreenProps { onBack: () => void; }
 
@@ -87,6 +91,11 @@ const screenClass = useScreenClass();
   const clearConversation = () => {
     if (window.confirm('Effacer toute la conversation ? Les propositions en attente seront perdues.')) resetChat();
   };
+  const [tab, setTab] = useState<'bilan' | 'discussion'>('bilan');
+  // Clé, sources et coach sans réseau : consultés rarement, ils ont leur propre page.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Question partie et pas encore répondue : « Arrêter » doit pouvoir la reprendre.
+  const pending = useRef<{ at: number; text: string } | null>(null);
   // Fin de la liste des messages : on y descend à chaque nouveau message,
   // sinon la réponse arrive hors de l'écran sur un téléphone.
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -190,6 +199,7 @@ const screenClass = useScreenClass();
     // Le message part à l'écran tout de suite : attendre la réponse pour
     // l'afficher donnerait l'impression que le bouton n'a rien fait.
     const mineAt = Date.now();
+    pending.current = { at: mineAt, text: clean };
     const epoch = state.epoch;
     const stale = () => useCoachSession.getState().epoch !== epoch;
     // L'échange gardé par Google ne connaît que le programme de son premier tour.
@@ -290,6 +300,25 @@ const screenClass = useScreenClass();
     }
   };
 
+  // La requête déjà partie finit sa course côté serveur, mais sa réponse sera ignorée (l'époque a changé).
+  const stopAsking = () => {
+    // Écran quitté puis rouvert pendant l'attente : la question est la dernière posée.
+    const mine = pending.current ?? [...chat.messages].reverse().find((m) => m.role === 'moi');
+    if (!asking || !mine) return;
+    pending.current = null;
+    commitChat((prev) => ({
+      ...prev,
+      messages: prev.messages.filter((m) => !(m.role === 'moi' && m.at === mine.at && m.text === mine.text)),
+    }));
+    useCoachSession.setState((s) => ({ question: s.question || mine.text, asking: false, epoch: s.epoch + 1 }));
+  };
+
+  const selectTab = (next: 'bilan' | 'discussion') => {
+    // Sinon les réponses déjà lues se réécriraient mot à mot au retour sur l'onglet.
+    initialMessageCount.current = chat.messages.length;
+    setTab(next);
+  };
+
   /** Marque une proposition comme traitée : elle reste visible dans la
    *  conversation, mais ne redemande plus de décision. */
   const settleProposal = (index: number, statut: ChatProposal['statut']) => {
@@ -357,7 +386,7 @@ const screenClass = useScreenClass();
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [chat.messages.length, asking]);
+  }, [chat.messages.length, asking, tab]);
 
   // L'erreur doit être vue : la conversation peut faire plusieurs écrans.
   const chatErrorRef = useRef<HTMLDivElement | null>(null);
@@ -389,97 +418,267 @@ const screenClass = useScreenClass();
   const seancesEnvoyees = history.length > 1 ? `tes ${history.length} séances enregistrées`
     : history.length === 1 ? 'ta séance enregistrée' : 'tes séances enregistrées';
 
+  const openKeySettings = needsKey && (
+    <button type="button" onClick={() => { setKeyOpen(true); setSettingsOpen(true); }} style={linkBtn}>
+      Ouvrir les réglages
+    </button>
+  );
+  const briefErrorBlock = briefError && (
+    <div style={errorCard} role="alert">
+      <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45 }}>{briefError}</p>
+      {openKeySettings}
+    </div>
+  );
+  const chatErrorBlock = chatError && (
+    <div ref={chatErrorRef} style={errorCard} role="alert">
+      <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45 }}>{chatError}</p>
+      <div style={{ display: 'flex', gap: 16 }}>
+        {failedQuestion !== null && (
+          <button type="button" onClick={retry} disabled={asking} style={linkBtn}>Réessayer</button>
+        )}
+        {openKeySettings}
+      </div>
+    </div>
+  );
+
+  if (settingsOpen) {
+    return (
+      <div className={screenClass} style={container}>
+        <div style={scroll}>
+          <div style={headerRow}>
+            <button onClick={() => setSettingsOpen(false)} className="glass-icon" style={backBtn} aria-label="Retour au coach"><IconArrowLeft size={17} /></button>
+            <h1 style={{ ...title, flex: 1 }}>Réglages du coach</h1>
+          </div>
+          <SheetBack onBack={() => setSettingsOpen(false)} />
+
+        {/* ── Coach local ──────────────────────────────────────────────── */}
+        {localBrief && (
+          <>
+            <p style={sectionLabel}>COACH LOCAL (SANS RÉSEAU)</p>
+            <div style={card}>
+              <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45 }}>{localBrief.recap}</p>
+              <p style={{ color: 'var(--text-primary)', fontSize: 13, lineHeight: 1.45, marginTop: 6 }}>{localBrief.focus}</p>
+              <p style={{ color: 'var(--text-primary)', fontSize: 13, lineHeight: 1.45, marginTop: 4 }}>→ {localBrief.action}</p>
+              <p style={metaLine}>
+                Calculé sur ton téléphone, sans réseau — c'est lui qui te conseille pendant la séance.
+              </p>
+            </div>
+          </>
+        )}
+
+        {/* ── Sources ──────────────────────────────────────────────────── */}
+        {/* Les conseils du coach viennent de recommandations officielles, et
+            l'appli doit pouvoir le montrer : sans ça, « le plafond est de 14
+            séries » n'est qu'une phrase de plus sur un écran. */}
+        <p style={sectionLabel}>D'OÙ VIENNENT CES CONSEILS</p>
+        <div style={card}>
+          <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.5 }}>
+            Les seuils du coach ne sont pas inventés : ils viennent de la HAS, de l'OMS, de l'ANSES et du
+            consensus international de la NSCA sur la musculation chez le jeune.
+          </p>
+          <button type="button" onClick={() => setSourcesOpen(!sourcesOpen)} style={linkBtn}>
+            {sourcesOpen ? 'Masquer les sources' : 'Voir les sources et ce qu’elles disent'}
+          </button>
+
+          {sourcesOpen && (
+            <>
+              {AVERTISSEMENTS.map((avert) => {
+                const source = sourceById(avert.sourceId);
+                return (
+                  <div key={avert.titre} style={avertBlock}>
+                    <p style={{ color: 'var(--text-primary)', fontSize: 12.5, fontWeight: 700 }}>{avert.titre}</p>
+                    <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.45, marginTop: 3 }}>
+                      {avert.texte}
+                    </p>
+                    {source && (
+                      <a href={source.url} target="_blank" rel="noreferrer" style={sourceLink}>
+                        {source.organisme} — {source.date}
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+
+              <p style={{ ...sectionLabel, marginTop: 16 }}>RÈGLE PAR RÈGLE</p>
+              {REGLES_SOURCEES.map((regle) => (
+                <div key={regle.regle} style={regleRow}>
+                  <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.4 }}>{regle.regle}</p>
+                  <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
+                    {regle.sourceIds.map((id) => sourceById(id)?.organisme.split(' (')[0]).filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+              ))}
+
+              <p style={{ ...sectionLabel, marginTop: 16 }}>LES DOCUMENTS</p>
+              {SOURCES.map((source) => (
+                <div key={source.id} style={regleRow}>
+                  <a href={source.url} target="_blank" rel="noreferrer" style={sourceTitleLink}>
+                    {source.titre}
+                  </a>
+                  <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
+                    {source.organisme} · {source.date}
+                    {source.reference ? ` · ${source.reference}` : ''}
+                    {source.acces === 'payant' ? ' · article payant' : ''}
+                  </p>
+                  <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.4, marginTop: 3 }}>{source.dit}</p>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+
+        {/* ── Réglage avancé : la clé d'API ────────────────────────────── */}
+        {/* Replié : l'appli a déjà sa clé, et créer la sienne chez un fournisseur
+            est l'affaire d'un adulte. S'ouvre tout seul si une clé manque. */}
+        <div style={{ ...card, marginTop: 18, border: needsKey ? '1px solid var(--brand-1)' : card.border }}>
+          <button type="button" onClick={() => setKeyOpen(!keyOpen)} aria-expanded={keyOpen} style={keyRow}>
+            <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, textAlign: 'left' }}>
+              Réglage avancé (adulte responsable)
+            </span>
+            <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{keyOpen ? 'Masquer' : 'Afficher'}</span>
+          </button>
+
+          {keyOpen && (
+            <>
+              <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45, margin: '8px 0 10px' }}>
+                Facultatif : l'appli fournit déjà une clé par défaut. Un adulte peut coller ici une clé{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>Groq</strong> (elle commence par gsk_, créée sur{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>console.groq.com/keys</strong> : c'est la plus rapide) ou une clé{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>Gemini</strong> (aistudio.google.com/apikey).
+                Elle reste sur ce téléphone, n'est envoyée qu'à la fonction du site au moment d'une demande au coach,
+                et c'est alors elle qui est utilisée.
+              </p>
+              {apiKey && (
+                <p style={{ color: 'var(--text-primary)', fontSize: 12.5, marginBottom: 8 }}>
+                  Clé enregistrée · {maskApiKey(apiKey)}
+                </p>
+              )}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  type="password"
+                  value={keyDraft}
+                  onChange={(e) => setKeyDraft(e.target.value)}
+                  placeholder={apiKey ? 'Nouvelle clé' : 'gsk_… ou AIza…'}
+                  aria-label="Clé d’API"
+                  autoComplete="off"
+                  spellCheck={false}
+                  style={inputStyle}
+                />
+                <button
+                  type="button"
+                  onClick={saveKey}
+                  disabled={!keyDraft.trim()}
+                  style={{ ...iconBtn, opacity: keyDraft.trim() ? 1 : 0.4 }}
+                  aria-label="Enregistrer la clé"
+                >
+                  <IconCheck size={15} />
+                </button>
+              </div>
+              {apiKey && (
+                <button type="button" onClick={clearKey} style={linkBtn}>Supprimer la clé enregistrée</button>
+              )}
+            </>
+          )}
+        </div>
+
+        </div>
+      </div>
+    );
+  }
+
+  const empty = chat.messages.length === 0;
+  const suggestions: { label: string; run: () => void }[] = [
+    ...(history.length > 0 ? quickQuestions.map((q) => ({ label: q, run: () => { void ask(q); } })) : []),
+    { label: 'Propose-moi des changements sur mon programme', run: () => { setQuestion(SUGGEST_PROMPT); chatInputRef.current?.focus(); } },
+    { label: 'Construis-moi un programme complet', run: () => { setQuestion(NEW_PROGRAM_PROMPT); chatInputRef.current?.focus(); } },
+  ];
+
   return (
     <div className={`${screenClass} coach-screen`} style={container}>
       <div style={scroll}>
 
         <div style={headerRow}>
           <button onClick={onBack} className="glass-icon" style={backBtn} aria-label="Retour"><IconArrowLeft size={17} /></button>
-          <GlassIcon size={38} accent><IconSparkles size={19} /></GlassIcon>
-          <div>
-            <h1 style={title}>Coach</h1>
-            <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
-              Un vrai bilan de tes stats, écrit par l’IA (Groq ou Gemini)
-            </p>
-          </div>
+          <h1 style={{ ...title, flex: 1 }}>Coach</h1>
+          <button type="button" onClick={() => setSettingsOpen(true)} className="glass-icon" style={backBtn} aria-label="Réglages du coach">
+            <IconSettings size={18} />
+          </button>
         </div>
 
-        {/* ── Bilan ────────────────────────────────────────────────────── */}
-        <p style={sectionLabel}>BILAN</p>
+        <div style={tabRow} role="group" aria-label="Affichage du coach">
+          {(['bilan', 'discussion'] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={tab === id}
+              onClick={() => selectTab(id)}
+              style={{ ...tabBtn, background: tab === id ? 'var(--coach-tab-on)' : 'transparent' }}
+            >
+              {id === 'bilan' ? 'Bilan' : 'Discussion'}
+            </button>
+          ))}
+        </div>
 
-        {cached ? (
-          <div style={card}>
-            <p style={{ color: 'var(--text-primary)', fontSize: 14, lineHeight: 1.5, fontWeight: 600 }}>
-              {cached.brief.resume}
-            </p>
+        {tab === 'bilan' && briefErrorBlock}
 
-            {cached.brief.points.map((point, i) => (
-              <div key={i} style={pointRow}>
-                <span style={{ ...priorityDot, background: PRIORITY_COLOR[point.priorite] }} aria-hidden="true" />
-                <div style={{ flex: 1 }}>
-                  <p style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 700 }}>{point.titre}</p>
-                  <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45, marginTop: 3 }}>{point.constat}</p>
-                  <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45, marginTop: 5 }}>
-                    → {point.action}
-                  </p>
+        {tab === 'bilan' ? (
+          <>
+            {loading ? (
+              <CoachThinking kind="bilan" />
+            ) : cached ? (
+              <>
+                <p style={headline}>{cached.brief.resume}</p>
+                <div style={card}>
+                  {cached.brief.points.map((point, i) => (
+                    <div key={i} style={i === 0 ? { ...pointRow, marginTop: 0, paddingTop: 0, borderTop: 'none' } : pointRow}>
+                      <span style={{ ...pointNumber, color: PRIORITY_COLOR[point.priorite] }}>{i + 1}</span>
+                      <div style={{ flex: 1 }}>
+                        <p style={{ color: 'var(--text-primary)', fontSize: 14, fontWeight: 700 }}>{point.titre}</p>
+                        <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.45, marginTop: 3 }}>{point.constat}</p>
+                        <p style={{ color: 'var(--text-primary)', fontSize: 13, lineHeight: 1.45, marginTop: 5 }}>→ {point.action}</p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
-            ))}
+                <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.45, marginTop: 8 }}>{cached.brief.encouragement}</p>
+                <p style={metaLine}>
+                  {formatWhen(cached.at)} · {cached.model}
+                  {staleBrief && ` · ${staleBrief}`}
+                </p>
+              </>
+            ) : (
+              <>
+                <p style={headline}>Pas encore de bilan.</p>
+                <p style={{ color: 'var(--text-muted)', fontSize: 13.5, lineHeight: 1.5 }}>
+                  L’appli envoie un résumé chiffré de {seancesEnvoyees} (jamais
+                  ton historique complet) et l’IA le commente.
+                </p>
+              </>
+            )}
 
-            <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45, marginTop: 12, fontStyle: 'italic' }}>
-              {cached.brief.encouragement}
-            </p>
-
-            <p style={metaLine}>
-              {formatWhen(cached.at)} · {cached.model}
-              {staleBrief && ` · ${staleBrief}`}
-            </p>
-          </div>
+            {!loading && (
+              <button
+                type="button"
+                onClick={generate}
+                disabled={history.length === 0}
+                style={{ ...primaryBtn, marginTop: 18, opacity: history.length === 0 ? 0.55 : 1 }}
+              >
+                {cached ? 'Actualiser le bilan' : 'Générer le bilan'}
+              </button>
+            )}
+            {history.length === 0 && (
+              <p style={hintLine}>Enregistre au moins une séance : sans données, il n’y a rien à analyser.</p>
+            )}
+          </>
         ) : (
-          <div style={card}>
-            <p style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.5 }}>
-              Aucun bilan pour l'instant. L'appli envoie un résumé chiffré de {seancesEnvoyees} (jamais
-              ton historique complet) et l’IA le commente.
-            </p>
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={generate}
-          disabled={loading || history.length === 0}
-          style={{ ...primaryBtn, opacity: loading || history.length === 0 ? 0.55 : 1 }}
-        >
-          {loading ? 'Analyse en cours…' : cached ? 'Actualiser le bilan' : 'Générer le bilan'}
-        </button>
-
-        {history.length === 0 && (
-          <p style={hintLine}>Enregistre au moins une séance : sans données, il n'y a rien à analyser.</p>
-        )}
-
-        {briefError && (
-          <div style={errorCard} role="alert">
-            <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45 }}>{briefError}</p>
-          </div>
-        )}
-
-        {/* ── Conversation ─────────────────────────────────────────────── */}
-        <div style={chatHeaderRow}>
-          <p style={{ ...sectionLabel, margin: 0 }}>PARLER AU COACH</p>
-          {chat.messages.length > 0 && (
-            <button type="button" onClick={clearConversation} style={{ ...linkBtn, padding: '0 8px' }}>Effacer</button>
-          )}
-        </div>
-
-        <div style={card}>
-          <p aria-live="polite" style={srOnly}>{announcement}</p>
-          {chat.messages.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.5 }}>
-              Pose-lui ce que tu veux : il a tes stats sous les yeux, et il se souvient de ce qui
-              a été dit avant dans la conversation.
-            </p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <>
+            {!empty && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="button" onClick={clearConversation} style={{ ...linkBtn, padding: '0 0 10px' }}>Effacer</button>
+              </div>
+            )}
+            <p aria-live="polite" style={srOnly}>{announcement}</p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {chat.messages.map((message, i) => (
                 <React.Fragment key={i}>
                   <div style={message.role === 'moi' ? bubbleMineWrap : bubbleCoachWrap}>
@@ -618,209 +817,62 @@ const screenClass = useScreenClass();
                 </React.Fragment>
               ))}
               {asking && (
-                <div style={bubbleCoachWrap}>
-                  <div style={{ ...bubbleCoach, color: 'var(--text-muted)' }} role="status" aria-label="Le coach réfléchit">
-                    <span className="think-dots" aria-hidden="true"><i /><i /><i /></span>
-                  </div>
+                <>
+                  <CoachThinking kind="question" />
+                  <button type="button" onClick={stopAsking} style={stopBtn}>
+                    <span style={stopSquare} aria-hidden="true" />
+                    Arrêter
+                  </button>
+                </>
+              )}
+            </div>
+
+            {!asking && (empty ? (
+              <>
+                <p style={{ ...headline, marginTop: 28 }}>Tu veux savoir quoi ?</p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {suggestions.map((s) => (
+                    <button key={s.label} type="button" onClick={s.run} style={bigChoice}>{s.label}</button>
+                  ))}
                 </div>
-              )}
-              <div ref={chatEndRef} />
+              </>
+            ) : (
+              <div style={chipRow} role="group" aria-label="Questions rapides">
+                {suggestions.map((s) => (
+                  <button key={s.label} type="button" onClick={s.run} style={chipBtn}>{s.label}</button>
+                ))}
+              </div>
+            ))}
+
+            {chatErrorBlock}
+
+            <div className="coach-pill" style={inputPill}>
+              <textarea
+                ref={chatInputRef}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder="Écris ta question"
+                aria-label="Ton message au coach"
+                maxLength={MAX_QUESTION_CHARS}
+                rows={Math.min(4, Math.max(1, Math.ceil(question.length / 32)))}
+                style={pillText}
+              />
+              <button
+                type="button"
+                onClick={() => { void ask(); }}
+                disabled={asking || !question.trim()}
+                aria-label="Envoyer"
+                style={{ ...sendBtn, opacity: asking || !question.trim() ? 0.4 : 1 }}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+              </button>
             </div>
-          )}
-
-          {/* Questions rapides, tirées de TES données : un tap et la question part (avec Groq la réponse
-              arrive en une ou deux secondes). */}
-          {history.length > 0 && (
-            <div style={chipRow} role="group" aria-label="Questions rapides">
-              {quickQuestions.map((q) => (
-                <button key={q} type="button" onClick={() => { void ask(q); }} disabled={asking} style={{ ...chipBtn, opacity: asking ? 0.5 : 1 }}>
-                  {q}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {chatError && (
-            <div ref={chatErrorRef} style={errorCard} role="alert">
-              <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.45 }}>{chatError}</p>
-              {failedQuestion !== null && (
-                <button type="button" onClick={retry} disabled={asking} style={linkBtn}>Réessayer</button>
-              )}
-            </div>
-          )}
-
-          <textarea
-            ref={chatInputRef}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Pourquoi mon développé couché stagne ?"
-            aria-label="Ta question au coach"
-            maxLength={MAX_QUESTION_CHARS}
-            rows={2}
-            style={{ ...textareaStyle, marginTop: chat.messages.length === 0 ? 12 : 14 }}
-          />
-          {question.length >= 400 && (
-            <p style={{ ...hintLine, textAlign: 'right', margin: '4px 2px 0' }}>
-              {question.length} / {MAX_QUESTION_CHARS} caractères
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => { void ask(); }}
-            disabled={asking || !question.trim()}
-            style={{ ...primaryBtn, marginTop: 8, opacity: asking || !question.trim() ? 0.55 : 1 }}
-          >
-            {asking ? 'Le coach réfléchit…' : 'Envoyer'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => { setQuestion(SUGGEST_PROMPT); chatInputRef.current?.focus(); }}
-            disabled={asking}
-            style={suggestBtn}
-          >
-            Propose-moi des changements sur mon programme
-          </button>
-
-          <button
-            type="button"
-            onClick={() => { setQuestion(NEW_PROGRAM_PROMPT); chatInputRef.current?.focus(); }}
-            disabled={asking}
-            style={suggestBtn}
-          >
-            Construis-moi un programme complet
-          </button>
-        </div>
-
-        {/* ── Coach local ──────────────────────────────────────────────── */}
-        {localBrief && (
-          <>
-            <p style={sectionLabel}>COACH LOCAL (SANS RÉSEAU)</p>
-            <div style={card}>
-              <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45 }}>{localBrief.recap}</p>
-              <p style={{ color: 'var(--text-primary)', fontSize: 13, lineHeight: 1.45, marginTop: 6 }}>{localBrief.focus}</p>
-              <p style={{ color: 'var(--text-primary)', fontSize: 13, lineHeight: 1.45, marginTop: 4 }}>→ {localBrief.action}</p>
-              <p style={metaLine}>
-                Calculé sur ton téléphone, sans réseau — c'est lui qui te conseille pendant la séance.
-              </p>
-            </div>
+            {question.length >= 400 && (
+              <p style={hintLine}>{question.length} / {MAX_QUESTION_CHARS} caractères</p>
+            )}
+            <div ref={chatEndRef} />
           </>
         )}
-
-        {/* ── Sources ──────────────────────────────────────────────────── */}
-        {/* Les conseils du coach viennent de recommandations officielles, et
-            l'appli doit pouvoir le montrer : sans ça, « le plafond est de 14
-            séries » n'est qu'une phrase de plus sur un écran. */}
-        <p style={sectionLabel}>D'OÙ VIENNENT CES CONSEILS</p>
-        <div style={card}>
-          <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.5 }}>
-            Les seuils du coach ne sont pas inventés : ils viennent de la HAS, de l'OMS, de l'ANSES et du
-            consensus international de la NSCA sur la musculation chez le jeune.
-          </p>
-          <button type="button" onClick={() => setSourcesOpen(!sourcesOpen)} style={linkBtn}>
-            {sourcesOpen ? 'Masquer les sources' : 'Voir les sources et ce qu’elles disent'}
-          </button>
-
-          {sourcesOpen && (
-            <>
-              {AVERTISSEMENTS.map((avert) => {
-                const source = sourceById(avert.sourceId);
-                return (
-                  <div key={avert.titre} style={avertBlock}>
-                    <p style={{ color: 'var(--text-primary)', fontSize: 12.5, fontWeight: 700 }}>{avert.titre}</p>
-                    <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.45, marginTop: 3 }}>
-                      {avert.texte}
-                    </p>
-                    {source && (
-                      <a href={source.url} target="_blank" rel="noreferrer" style={sourceLink}>
-                        {source.organisme} — {source.date}
-                      </a>
-                    )}
-                  </div>
-                );
-              })}
-
-              <p style={{ ...sectionLabel, marginTop: 16 }}>RÈGLE PAR RÈGLE</p>
-              {REGLES_SOURCEES.map((regle) => (
-                <div key={regle.regle} style={regleRow}>
-                  <p style={{ color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.4 }}>{regle.regle}</p>
-                  <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
-                    {regle.sourceIds.map((id) => sourceById(id)?.organisme.split(' (')[0]).filter(Boolean).join(' · ')}
-                  </p>
-                </div>
-              ))}
-
-              <p style={{ ...sectionLabel, marginTop: 16 }}>LES DOCUMENTS</p>
-              {SOURCES.map((source) => (
-                <div key={source.id} style={regleRow}>
-                  <a href={source.url} target="_blank" rel="noreferrer" style={sourceTitleLink}>
-                    {source.titre}
-                  </a>
-                  <p style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2 }}>
-                    {source.organisme} · {source.date}
-                    {source.reference ? ` · ${source.reference}` : ''}
-                    {source.acces === 'payant' ? ' · article payant' : ''}
-                  </p>
-                  <p style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.4, marginTop: 3 }}>{source.dit}</p>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-
-        {/* ── Réglage avancé : la clé d'API ────────────────────────────── */}
-        {/* Replié : l'appli a déjà sa clé, et créer la sienne chez un fournisseur
-            est l'affaire d'un adulte. S'ouvre tout seul si une clé manque. */}
-        <div style={{ ...card, marginTop: 18, border: needsKey ? '1px solid var(--brand-1)' : card.border }}>
-          <button type="button" onClick={() => setKeyOpen(!keyOpen)} aria-expanded={keyOpen} style={keyRow}>
-            <span style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, textAlign: 'left' }}>
-              Réglage avancé (adulte responsable)
-            </span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{keyOpen ? 'Masquer' : 'Afficher'}</span>
-          </button>
-
-          {keyOpen && (
-            <>
-              <p style={{ color: 'var(--text-muted)', fontSize: 12.5, lineHeight: 1.45, margin: '8px 0 10px' }}>
-                Facultatif : l'appli fournit déjà une clé par défaut. Un adulte peut coller ici une clé{' '}
-                <strong style={{ color: 'var(--text-primary)' }}>Groq</strong> (elle commence par gsk_, créée sur{' '}
-                <strong style={{ color: 'var(--text-primary)' }}>console.groq.com/keys</strong> : c'est la plus rapide) ou une clé{' '}
-                <strong style={{ color: 'var(--text-primary)' }}>Gemini</strong> (aistudio.google.com/apikey).
-                Elle reste sur ce téléphone, n'est envoyée qu'à la fonction du site au moment d'une demande au coach,
-                et c'est alors elle qui est utilisée.
-              </p>
-              {apiKey && (
-                <p style={{ color: 'var(--text-primary)', fontSize: 12.5, marginBottom: 8 }}>
-                  Clé enregistrée · {maskApiKey(apiKey)}
-                </p>
-              )}
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input
-                  type="password"
-                  value={keyDraft}
-                  onChange={(e) => setKeyDraft(e.target.value)}
-                  placeholder={apiKey ? 'Nouvelle clé' : 'gsk_… ou AIza…'}
-                  aria-label="Clé d’API"
-                  autoComplete="off"
-                  spellCheck={false}
-                  style={inputStyle}
-                />
-                <button
-                  type="button"
-                  onClick={saveKey}
-                  disabled={!keyDraft.trim()}
-                  style={{ ...iconBtn, opacity: keyDraft.trim() ? 1 : 0.4 }}
-                  aria-label="Enregistrer la clé"
-                >
-                  <IconCheck size={15} />
-                </button>
-              </div>
-              {apiKey && (
-                <button type="button" onClick={clearKey} style={linkBtn}>Supprimer la clé enregistrée</button>
-              )}
-            </>
-          )}
-        </div>
 
       </div>
     </div>
@@ -854,9 +906,6 @@ const pointRow: React.CSSProperties = {
   display: 'flex', gap: 10, alignItems: 'flex-start',
   marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border-subtle)',
 };
-const priorityDot: React.CSSProperties = {
-  width: 8, height: 8, borderRadius: 4, flexShrink: 0, marginTop: 5,
-};
 const metaLine: React.CSSProperties = {
   color: 'var(--text-muted)', fontSize: 11, marginTop: 12,
 };
@@ -868,18 +917,12 @@ const errorCard: React.CSSProperties = {
   borderRadius: 14, padding: '12px 14px', marginTop: 10,
 };
 const primaryBtn: React.CSSProperties = {
-  width: '100%', marginTop: 6, minHeight: 44,
-  background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',
-  borderRadius: 10, padding: '11px 14px', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer',
+  width: '100%', minHeight: 52, background: 'var(--text-primary)', color: 'var(--bg-base)', border: 'none',
+  borderRadius: 16, padding: '11px 14px', fontSize: 15, fontWeight: 700, cursor: 'pointer',
 };
 const inputStyle: React.CSSProperties = {
   flex: 1, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
   borderRadius: 10, padding: '10px 12px', color: 'var(--text-primary)', fontSize: 14, fontFamily: 'inherit',
-};
-const textareaStyle: React.CSSProperties = {
-  width: '100%', background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
-  borderRadius: 10, padding: '10px 12px', color: 'var(--text-primary)', fontSize: 14,
-  fontFamily: 'inherit', resize: 'vertical',
 };
 const iconBtn: React.CSSProperties = {
   width: 44, height: 44, borderRadius: 10, flexShrink: 0,
@@ -891,10 +934,6 @@ const linkBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', padding: '10px 0 0', minHeight: 44,
   color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline',
 };
-const chatHeaderRow: React.CSSProperties = {
-  display: 'flex', alignItems: 'baseline', justifyContent: 'space-between',
-  gap: 10, margin: '18px 0 10px',
-};
 const bubbleMineWrap: React.CSSProperties = { display: 'flex', justifyContent: 'flex-end' };
 const bubbleCoachWrap: React.CSSProperties = { display: 'flex', justifyContent: 'flex-start' };
 const bubbleBase: React.CSSProperties = {
@@ -902,9 +941,7 @@ const bubbleBase: React.CSSProperties = {
   fontSize: 13, lineHeight: 1.45, whiteSpace: 'pre-wrap',
 };
 const bubbleMine: React.CSSProperties = {
-  ...bubbleBase,
-  background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',
-  color: '#fff', borderBottomRightRadius: 5,
+  ...bubbleBase, background: 'var(--text-primary)', color: 'var(--bg-base)', border: 'none', borderBottomRightRadius: 5,
 };
 const bubbleCoach: React.CSSProperties = {
   ...bubbleBase,
@@ -934,9 +971,8 @@ const rejectBlock: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', gap: 3,
 };
 const applyBtn: React.CSSProperties = {
-  flex: 1, minHeight: 44, background: 'linear-gradient(135deg, var(--brand-1), var(--brand-2))',
-  borderRadius: 10, padding: '10px 12px', color: '#fff',
-  fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
+  flex: 1, minHeight: 44, background: 'var(--text-primary)', color: 'var(--bg-base)', border: 'none',
+  borderRadius: 12, padding: '10px 12px', fontSize: 13, fontWeight: 700, cursor: 'pointer',
 };
 const refuseBtn: React.CSSProperties = {
   flex: 1, minHeight: 44, background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
@@ -947,11 +983,6 @@ const chipRow: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8
 const chipBtn: React.CSSProperties = {
   background: 'rgba(var(--brand-1-rgb), 0.10)', border: '1px solid rgba(var(--brand-1-rgb), 0.35)', borderRadius: 999,
   minHeight: 44, padding: '8px 13px', color: 'var(--text-primary)', fontSize: 12.5, lineHeight: 1.25, cursor: 'pointer', textAlign: 'left',
-};
-const suggestBtn: React.CSSProperties = {
-  width: '100%', marginTop: 8, minHeight: 44, background: 'transparent',
-  border: '1px solid var(--border-strong)', borderRadius: 10, padding: '9px 12px',
-  color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer',
 };
 const avertBlock: React.CSSProperties = {
   marginTop: 12, paddingTop: 11, borderTop: '1px solid var(--border-subtle)',
@@ -970,4 +1001,41 @@ const sourceTitleLink: React.CSSProperties = {
 const keyRow: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
   width: '100%', minHeight: 44, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
+};
+const tabRow: React.CSSProperties = {
+  display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 4,
+  background: 'var(--bg-elevated)', borderRadius: 14, padding: 4, marginBottom: 14,
+};
+const tabBtn: React.CSSProperties = {
+  minHeight: 44, border: 'none', borderRadius: 11, fontSize: 14, fontWeight: 700,
+  color: 'var(--text-primary)', fontFamily: 'inherit', cursor: 'pointer',
+};
+const headline: React.CSSProperties = {
+  color: 'var(--text-primary)', fontSize: 22, fontWeight: 800, lineHeight: 1.3, margin: '6px 0 14px',
+};
+const pointNumber: React.CSSProperties = { fontSize: 20, fontWeight: 800, width: 16, flexShrink: 0 };
+const bigChoice: React.CSSProperties = {
+  minHeight: 52, textAlign: 'left', padding: '10px 16px', borderRadius: 16,
+  border: '1px solid var(--border-mid)', background: 'var(--bg-surface)', color: 'var(--text-primary)',
+  fontSize: 14, fontFamily: 'inherit', cursor: 'pointer',
+};
+const stopBtn: React.CSSProperties = {
+  alignSelf: 'center', minHeight: 44, padding: '0 20px', borderRadius: 999,
+  border: '1px solid var(--border-strong)', background: 'var(--bg-surface)', color: 'var(--text-primary)',
+  fontSize: 14, fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer',
+  display: 'flex', alignItems: 'center', gap: 8,
+};
+const stopSquare: React.CSSProperties = { width: 10, height: 10, borderRadius: 2, background: 'var(--text-primary)' };
+const inputPill: React.CSSProperties = {
+  display: 'flex', alignItems: 'flex-end', gap: 8, marginTop: 14,
+  background: 'var(--bg-surface)', border: '1px solid var(--border-strong)', borderRadius: 26, padding: '5px 5px 5px 18px',
+};
+const pillText: React.CSSProperties = {
+  flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', resize: 'none',
+  color: 'var(--text-primary)', fontSize: 15, lineHeight: '22px', padding: '11px 0', fontFamily: 'inherit',
+};
+const sendBtn: React.CSSProperties = {
+  width: 44, height: 44, borderRadius: 22, flexShrink: 0, border: 'none', cursor: 'pointer',
+  background: 'var(--text-primary)', color: 'var(--bg-base)',
+  display: 'flex', alignItems: 'center', justifyContent: 'center',
 };

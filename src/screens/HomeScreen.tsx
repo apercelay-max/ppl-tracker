@@ -115,14 +115,14 @@ const WIDGET_PICKER_ICONS: Record<HomeSectionKey, React.ReactNode> = {
 };
 
 interface HomeScreenProps {
-  onOpenSummary?: () => void; onSelectDay: (dayId: string) => void; onOpenDashboard: () => void; onOpenSettings: () => void; onOpenSettingsCategory?: (category: 'donnees') => void;
+  onOpenSummary?: () => void; onSelectDay: (dayId: string) => void; onStartFree: () => void; onOpenDashboard: () => void; onOpenSettings: () => void; onOpenSettingsCategory?: (category: 'donnees') => void;
   /** Résumé du jour préparé par l'IA (voir hooks/useDailyBrief.ts) : alimente la carte « Coach IA » et les charges du jour. */
   dailyBrief?: DailyBriefState;
   /** Ouvre l'écran Coach (là où l'on branche une clé d'IA). */
   onOpenCoach?: () => void;
 }
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectDay, onOpenDashboard, onOpenSettings, onOpenSettingsCategory, dailyBrief, onOpenCoach }) => {
+export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectDay, onStartFree, onOpenDashboard, onOpenSettings, onOpenSettingsCategory, dailyBrief, onOpenCoach }) => {
   const firstName = useWorkoutStore((s) => s.trainingProfile?.firstName?.trim());
   const currentWeek = useWorkoutStore((s) => s.currentWeek);
   const setCurrentWeek = useWorkoutStore((s) => s.setCurrentWeek);
@@ -372,6 +372,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
             </button>
           );
         })}
+        <button className="home-free" onClick={onStartFree}>Séance libre</button>
       </div>
     </div>
   );
@@ -731,6 +732,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenSummary, onSelectD
           <button className="home-start" style={homeSectionColors.nextSession ? { background: nextColor } : undefined} onClick={() => onSelectDay(nextWorkout.id)}>
             {playIcon}{isSport ? 'GO' : 'Commencer la séance'}
           </button>
+          <button className="home-free" onClick={onStartFree}>Séance libre</button>
           <span className="home-hero-last">{lastSessionLine}</span>
         </div>
       </div>

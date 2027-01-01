@@ -26,6 +26,7 @@ import {
   installVoicePrimer, isVoiceSupported, sayDuration, sayExerciseName,
   sayReps, sayWeight, speak, stopVoice,
 } from '../utils/voiceCoach';
+import { remarkOnSet } from '../utils/voiceRemarks';
 
 /** Jalons du repos, en secondes restantes. Au-delà de 45 s de repos seulement :
  *  sur un repos court, annoncer « 30 secondes » juste après « repos 40
@@ -41,8 +42,11 @@ export const useVoiceCoach = (): void => {
   const unit = useWorkoutStore((s) => s.weightUnit);
   const history = useWorkoutStore((s) => s.history);
 
+  const natural = useWorkoutStore((s) => s.voiceNatural);
+  const smart = useWorkoutStore((s) => s.voiceSmart);
+
   const full = verbosity === 'complet';
-  const say = (text: string, urgent = false) => speak(text, { rate, urgent });
+  const say = (text: string, urgent = false) => speak(text, { rate, urgent, natural });
 
   // Ce qu'on a déjà annoncé, pour ne pas répéter à chaque re-render. React
   // re-rend pour des tas de raisons (un champ de saisie, une bascule d'accent) ;
@@ -97,12 +101,10 @@ export const useVoiceCoach = (): void => {
       lastSetIdx.current = null;
       // Séance déjà entamée (appli rechargée, coach activé en route) : pas de « C'est parti ».
       const underway = Object.values(session.exerciseProgress).some((sets) => sets.some((s) => s.completed));
-      if (underway) {
-        // On enchaîne directement sur l'exercice en cours.
-      } else if (full) {
-        say(`${sayExerciseName(workout.name)}. ${exercises.length} exercices. C'est parti.`, true);
-      } else {
-        say(`${sayExerciseName(workout.name)}. C'est parti.`, true);
+      // En « moins bavard », rien ici : l'annonce du premier exercice suffit.
+      if (!underway && full) {
+        const count = exercises.length > 0 ? ` ${exercises.length} exercice${exercises.length > 1 ? 's' : ''}.` : '';
+        say(`${sayExerciseName(workout.name)}.${count} C'est parti.`, true);
       }
     }
 
@@ -115,10 +117,22 @@ export const useVoiceCoach = (): void => {
     const setChanged = lastSetIdx.current !== setIdx;
     if (!exChanged && !setChanged) return;
 
+    const prevExIdx = lastExIdx.current;
+    const prevSetIdx = lastSetIdx.current;
     lastExIdx.current = exIdx;
     lastSetIdx.current = setIdx;
 
     const parts: string[] = [];
+
+    // La série qu'on vient de quitter : commentée seulement si elle a été faite.
+    if (smart && full && prevExIdx !== null && prevSetIdx !== null) {
+      const prev = exercises[prevExIdx];
+      const prevSets = prev ? session.exerciseProgress[prev.id] : undefined;
+      if (prev && prevSets && !session.exerciseNameOverrides?.[prev.id]) {
+        const remark = remarkOnSet(history, prev.id, prevSets, prevSetIdx, unit);
+        if (remark) parts.push(remark);
+      }
+    }
     const done = session.exerciseProgress[ex.id] ?? [];
     // Les échauffements ne comptent pas : « série 2 sur 4 » parle des séries de travail.
     const total = done.filter((s) => !isWarmupSet(s)).length || ex.sets;
@@ -137,16 +151,15 @@ export const useVoiceCoach = (): void => {
       parts.push(sayExerciseName(replacement ?? ex.name));
       const reps = sayReps(ex.targetReps);
       const series = `${total} série${total > 1 ? 's' : ''}`;
-      // « 3 séries de au maximum » ne se dit pas.
+      // « 3 séries de au maximum » ne se dit pas, ni « 3 séries de libre ».
       const sep = /^(au|le) /.test(reps) ? ', ' : ' de ';
-      parts.push(reps ? `${series}${sep}${reps}` : series);
+      parts.push(full && reps && ex.targetReps !== 'libre' ? `${series}${sep}${reps}` : series);
     }
 
     // ── Série à venir ──
-    parts.push(
-      warmup ? 'Échauffement'
-        : exChanged && rank === 0 ? 'Première série' : `Série ${rank + 1} sur ${total}`,
-    );
+    if (warmup) parts.push('Échauffement');
+    else if (smart && full && total > 1 && rank === total - 1) parts.push('Dernière série');
+    else parts.push(exChanged && rank === 0 ? 'Première série' : `Série ${rank + 1} sur ${total}`);
 
     // ── Charge ──
     // Par ordre de fiabilité décroissante. La série 1 est le cas qui compte :
@@ -200,7 +213,7 @@ export const useVoiceCoach = (): void => {
 
     // La première annonce s'ajoute à la file : en coupant, elle avalait « C'est parti ».
     say(`${parts.join('. ')}.`, exChanged && !firstAnnounce);
-  }, [enabled, full, rate, unit, history, session]);
+  }, [enabled, full, rate, natural, smart, unit, history, session]);
 
   // ── Repos : annonce, jalons, reprise ────────────────────────────────────
   useEffect(() => {
@@ -229,7 +242,7 @@ export const useVoiceCoach = (): void => {
       lastRestEnd.current = end;
       marksSaid.current.clear();
       const left = Math.round((end - Date.now()) / 1000);
-      if (left > 0) say(`Repos. ${sayDuration(left)}.`);
+      if (left > 0 && full) say(`Repos. ${sayDuration(left)}.`);
     }
 
     if (timer.isPaused) return;
@@ -243,6 +256,8 @@ export const useVoiceCoach = (): void => {
       const total = timer.totalSeconds;
 
       for (const mark of REST_MARKS) {
+        // « Moins bavard » : seul le signal des 10 secondes reste.
+        if (!full && mark !== 10) continue;
         if (total > 45 && left === mark && !marksSaid.current.has(mark)) {
           marksSaid.current.add(mark);
           say(`${mark} secondes.`, true);
@@ -251,5 +266,5 @@ export const useVoiceCoach = (): void => {
     }, 500);
 
     return () => clearInterval(id);
-  }, [enabled, full, rate, timer.isRunning, timer.endTimestamp, timer.isPaused, timer.totalSeconds]);
+  }, [enabled, full, rate, natural, timer.isRunning, timer.endTimestamp, timer.isPaused, timer.totalSeconds]);
 };

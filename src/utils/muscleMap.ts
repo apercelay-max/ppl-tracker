@@ -26,7 +26,7 @@ import {
   LEGACY_LEGS_REHAB_WORKOUTS,
   LEGACY_STRICT_RETIRED_WORKOUTS,
 } from '../data/legacyWorkouts';
-import { CUSTOM_WORKOUTS, customWorkoutsVersion } from '../data/workouts';
+import { CUSTOM_WORKOUTS, FREE_WORKOUTS, customWorkoutsVersion } from '../data/workouts';
 import { findCatalogExercise, normalize } from './catalogMatch';
 import { isTimedTarget } from './weight';
 
@@ -152,7 +152,7 @@ const indexedExercise = (exerciseId: string): IndexedExercise | undefined => {
     customIndexVersion = customWorkoutsVersion;
     contributionCache.clear();
     for (const id of Object.keys(CUSTOM_INDEX)) delete CUSTOM_INDEX[id];
-    for (const workout of CUSTOM_WORKOUTS) {
+    for (const workout of [...CUSTOM_WORKOUTS, ...FREE_WORKOUTS]) {
       for (const ex of workout.exercises) {
         if (CUSTOM_INDEX[ex.id]) continue;
         const guessed = findCatalogExercise(ex.id, ex.name)?.group ?? guessMuscleGroup(ex.name);

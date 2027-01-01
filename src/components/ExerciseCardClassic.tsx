@@ -7,7 +7,7 @@ import { getProgressionWeek } from '../data/workouts';
 import { InfoTip } from './InfoTip';
 import { ExerciseNameButton, ExerciseNoteLine, useReplacementName } from './ExerciseInfoSheet';
 import { SetRowClassic as SetRow } from './SetRowClassic';
-import { drafts, durationUnit, loadKind, formatLoad } from './SetRow';
+import { drafts, targetLabel as repsLabel, durationUnit, loadKind, formatLoad } from './SetRow';
 import { rirForExercise, useNextOpenExercise } from './ExerciseCard';
 import { ExerciseAnimation } from './ExerciseAnimation';
 import { useWorkoutStore, useActiveGym } from '../store/workoutStore';
@@ -106,7 +106,7 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
   const weekData = getProgressionWeek(currentWeek);
   const rir = rirForExercise(weekData.rir, exercise);
   // La consigne d'effort par semaine n'existe que dans le programme Strict.
-  const showRir = useWorkoutStore((s) => s.activeProgramId === 'strict-v10') && exercise.muscleGroup !== 'CARDIO';
+  const showRir = useWorkoutStore((s) => s.activeProgramId === 'strict-v10') && exercise.muscleGroup !== 'CARDIO' && exercise.targetReps !== 'libre';
   const load = loadKind(exercise);
   const completedCount = setEntries.filter((s) => s.completed).length;
   const totalSets = setEntries.length;
@@ -331,7 +331,7 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
         </div>
       ) : (
         <div style={{ padding: '8px 0 12px', textAlign: 'center' }}>
-          <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{workSets.length || totalSets} × {exercise.targetReps}</span>
+          <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{workSets.length || totalSets} × {repsLabel(exercise.targetReps)}</span>
           {onSwitchTo && (
             <button onClick={onSwitchTo} style={switchToBtn}>↪ Faire cet exercice maintenant</button>
           )}
@@ -358,10 +358,10 @@ export const ExerciseCardClassic: React.FC<ExerciseCardProps> = ({
       )}
 
       {/* Exercice déjà fini rouvert depuis le Programme : sinon plus rien à toucher */}
-      {isActive && allDone && (
+      {(isActive || exercise.targetReps === 'libre') && allDone && (onAddSet || (onSwitchTo && nextOpenId)) && (
         <div className="sv2-secondary four" style={{ marginBottom: 10 }}>
           {onAddSet && <button onClick={addSetAndFocus} className="plus" aria-label="Ajouter une série">＋ Série</button>}
-          {onSwitchTo && nextOpenId && (
+          {isActive && onSwitchTo && nextOpenId && (
             <button onClick={() => useWorkoutStore.getState().switchToExercise(nextOpenId)}>Exercice suivant à faire</button>
           )}
         </div>
